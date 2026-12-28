@@ -10,7 +10,6 @@ import (
 	"github.com/theking90000/chomage/packages/credentials"
 	"github.com/theking90000/chomage/packages/network"
 	"github.com/theking90000/chomage/packages/network/topology"
-	"github.com/theking90000/chomage/packages/network/wireguard"
 	"github.com/theking90000/chomage/packages/talos"
 )
 
@@ -32,43 +31,9 @@ func privateKey(ctx context.Context, v network.View) ([]byte, error) {
 	return key, nil
 }
 
-type tunnel struct {
-	revision string
-	device   *wireguard.Network
-}
-type tunnels map[string]tunnel
-
-func (ds tunnels) close() {
-	for _, d := range ds {
-		d.device.Close()
-	}
-}
-
-func (ds tunnels) open(ctx context.Context, t *target) (*wireguard.Network, error) {
-	key, err := privateKey(ctx, t.from)
-	if err != nil {
-		return nil, err
-	}
-	defer clear(key)
-	name := t.accessFrom
-	if d, ok := ds[name]; ok {
-		if d.revision == t.from.Revision {
-			return d.device, nil
-		}
-		d.device.Close()
-		delete(ds, name)
-	}
-	device, err := wireguard.Open(t.from, key)
-	if err != nil {
-		return nil, blocked("cannot open WireGuard for NetworkMember/%s", name)
-	}
-	ds[name] = tunnel{t.from.Revision, device}
-	return device, nil
-}
-
 // The declared peer is the only route to the installed API. In particular,
 // a failed TLS handshake is never a reason to try SSH.
-func (t *target) connect(ctx context.Context, ds tunnels, timeout time.Duration) (*talos.Client, error) {
+func (t *target) connect(ctx context.Context, timeout time.Duration) (*talos.Client, error) {
 	addr, err := netip.ParseAddr(t.node.Address)
 	if err != nil || !addr.Is4() || !t.from.Subnet.Contains(addr) {
 		return nil, blocked("invalid target address")
@@ -80,9 +45,12 @@ func (t *target) connect(ctx context.Context, ds tunnels, timeout time.Duration)
 	if !sameCA(t.config, auth.RootCAs) {
 		return nil, unknown("Talos CA changed during client issuance")
 	}
-	device, err := ds.open(ctx, t)
+	device, err := network.ClientFromContext(ctx, t.accessFrom)
+	if errors.Is(err, network.ErrIncomplete) || err == nil && device.Revision() != t.from.Revision {
+		return nil, unknown("network publication changed for NetworkMember/%s", t.accessFrom)
+	}
 	if err != nil {
-		return nil, err
+		return nil, blocked("access NetworkMember/%s: %v", t.accessFrom, err)
 	}
 	dial, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -101,7 +69,7 @@ func (t *target) connect(ctx context.Context, ds tunnels, timeout time.Duration)
 	return client, nil
 }
 
-func (t *target) installed(ctx context.Context, ds tunnels, boot *attempt) error {
+func (t *target) installed(ctx context.Context, boot *attempt) error {
 	timeout := 6 * time.Second
 	if t.node.Endpoint == "" && t.from.Endpoint != "" {
 		// This side learns the remote endpoint from its 25 second keepalive.
@@ -114,7 +82,7 @@ func (t *target) installed(ctx context.Context, ds tunnels, boot *attempt) error
 	}
 	probe, cancel := context.WithTimeout(ctx, timeout+45*time.Second)
 	defer cancel()
-	client, err := t.connect(probe, ds, timeout)
+	client, err := t.connect(probe, timeout)
 	if err != nil {
 		return err
 	}
@@ -170,7 +138,7 @@ func (t *target) installed(ctx context.Context, ds tunnels, boot *attempt) error
 
 	// Always read back through a fresh connection, even after a lost reply.
 	writeErr := client.Apply(probe, change, talos.NoReboot, false)
-	readback, err := t.connect(probe, ds, 6*time.Second)
+	readback, err := t.connect(probe, 6*time.Second)
 	if err != nil {
 		return unknown("configuration update unconfirmed, check access before retrying")
 	}

@@ -15,14 +15,12 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/rest"
 
-	"github.com/theking90000/chomage/packages/credentials"
-	"github.com/theking90000/chomage/packages/network/wireguard"
+	"github.com/theking90000/chomage/packages/network"
 	"github.com/theking90000/chomage/packages/talos"
 	"github.com/theking90000/chomage/packages/talosenrollment"
 )
 
-// Client is a dynamic Kubernetes client and owns its WireGuard device.
-// Share it within a pass and close it before reusing the management key.
+// Client owns its Kubernetes transport and borrows the management device.
 type Client struct {
 	dynamic.Interface
 	cancel context.CancelFunc
@@ -47,21 +45,16 @@ func ClientFromContext(ctx context.Context) (*Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("issue Kubernetes admin certificate for Cluster/%s: %w", route.Cluster, err)
 	}
-	key, err := credentials.Resolve(ctx, credentials.Ref{Name: route.Source.Key})
+	device, err := network.ClientFromContext(ctx, route.AccessFrom)
 	if err != nil {
 		return nil, fmt.Errorf("open Kubernetes route to Cluster/%s: %w", route.Cluster, err)
 	}
-	defer clear(key)
 	fresh, err := talosenrollment.KubernetesEndpoints(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if !reflect.DeepEqual(route, fresh) {
+	if device.Revision() != route.Source.Revision || !reflect.DeepEqual(route, fresh) {
 		return nil, errors.New("Kubernetes route changed during client setup")
-	}
-	device, err := wireguard.Open(route.Source, key)
-	if err != nil {
-		return nil, fmt.Errorf("open WireGuard for Cluster/%s: %w", route.Cluster, err)
 	}
 	life, cancel := context.WithDeadline(ctx, auth.Certificates[0].Leaf.NotAfter)
 	endpoints := servers{life: life, device: device, addresses: route.Addresses, auth: auth}
@@ -73,7 +66,6 @@ func ClientFromContext(ctx context.Context) (*Client, error) {
 	api, err := dynamic.NewForConfigAndClient(&rest.Config{Host: "https://" + auth.ServerName + ":6443"}, httpClient)
 	if err != nil || life.Err() != nil {
 		cancel()
-		device.Close()
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
@@ -82,7 +74,6 @@ func ClientFromContext(ctx context.Context) (*Client, error) {
 	c := &Client{Interface: api, cancel: cancel, done: make(chan struct{})}
 	context.AfterFunc(life, func() {
 		transport.CloseIdleConnections()
-		device.Close()
 		close(c.done)
 	})
 	return c, nil
@@ -90,10 +81,22 @@ func ClientFromContext(ctx context.Context) (*Client, error) {
 
 type servers struct {
 	life      context.Context
-	device    *wireguard.Network
+	device    *network.Client
 	addresses []netip.Addr
 	auth      *tls.Config
 	next      atomic.Uint32
+}
+
+// Close active requests and watches on client expiry without closing the
+// shared device. Disarm the callback when HTTP closes the connection first.
+type clientConn struct {
+	net.Conn
+	stop func() bool
+}
+
+func (c *clientConn) Close() error {
+	c.stop()
+	return c.Conn.Close()
 }
 
 // Fail over while opening a connection, before any Kubernetes request is
@@ -120,13 +123,14 @@ func (s *servers) dial(ctx context.Context, _, addr string) (net.Conn, error) {
 		attempt, stop := context.WithTimeout(ctx, 5*time.Second)
 		raw, err := s.device.DialTCP(attempt, dst)
 		if err == nil {
-			conn := tls.Client(raw, s.auth)
+			socket := &clientConn{Conn: raw, stop: context.AfterFunc(s.life, func() { raw.Close() })}
+			conn := tls.Client(socket, s.auth)
 			err = conn.HandshakeContext(attempt)
 			if err == nil {
 				stop()
 				return conn, nil
 			}
-			raw.Close()
+			socket.Close()
 			var verify *tls.CertificateVerificationError
 			if errors.As(err, &verify) {
 				stop()

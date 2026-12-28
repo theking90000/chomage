@@ -88,7 +88,8 @@ defer client.Close()
 The [dynamic client](../packages/kubernetes/client.go) uses the Resources
 inventory and age identities already supplied to the pass. It discovers
 one Kubernetes cluster from [control plane enrollments](../packages/talosenrollment/kubernetes.go)
-and opens the WireGuard member named by [`Cluster.spec.accessFrom`](cluster.md).
+and uses [`network.ClientFromContext`](network.md#userspace-connections)
+for the member named by [`Cluster.spec.accessFrom`](cluster.md).
 An ambiguous cluster or missing route stops construction.
 `resources.ClientFromContext(ctx)` continues to address the inventory.
 
@@ -101,6 +102,6 @@ or Talos API connection is needed.
 Each new connection tries the enrolled WireGuard addresses on TCP 6443,
 verifying `kubernetes.default.svc` against the Kubernetes CA. Failover
 happens before the request is sent. A certificate mismatch stops the
-connection. Share the client within the pass and close it before opening
-another device with the same key. Cancellation and certificate expiry
-also close the device. A fresh client reads the current routes and keys.
+connection. Close the client when finished. Cancellation and certificate
+expiry also close its connections. The shared WireGuard device remains
+available to other clients and later rounds.

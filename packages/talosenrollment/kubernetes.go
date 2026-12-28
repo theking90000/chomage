@@ -16,6 +16,7 @@ import (
 // Addresses are WireGuard IPs. The view contains no private keys.
 type KubernetesAPI struct {
 	Cluster, Configuration string
+	AccessFrom             string
 	Source                 network.View
 	Addresses              []netip.Addr
 }
@@ -57,7 +58,7 @@ func KubernetesEndpoints(ctx context.Context) (KubernetesAPI, error) {
 		}
 		if store == "" {
 			store = c.Etcd
-			_, route.Source, err = all.management(ctx, c.Cluster)
+			route.AccessFrom, route.Source, err = all.management(ctx, c.Cluster)
 			if err != nil {
 				return KubernetesAPI{}, err
 			}

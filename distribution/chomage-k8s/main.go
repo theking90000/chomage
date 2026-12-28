@@ -51,6 +51,8 @@ func run() int {
 	defer root.Destroy()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
+	ctx, closeClients := network.WithClients(ctx)
+	defer closeClients()
 	result, err := runner.Run(server.WithChild(ctx, children), &root)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)

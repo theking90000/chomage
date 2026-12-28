@@ -35,8 +35,6 @@ func (r *reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 	if err != nil {
 		return result(ctx, "list TalosEnrollment", err)
 	}
-	devices := make(tunnels)
-	defer devices.close()
 	var results []base.Result
 	var failures []error
 	for i := range requests {
@@ -44,7 +42,7 @@ func (r *reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 			return base.Result{}, ctx.Err()
 		}
 		req := &requests[i]
-		err := r.reconcile(ctx, req, requests, devices)
+		err := r.reconcile(ctx, req, requests)
 		got, err := result(ctx, "TalosEnrollment/"+req.name, err)
 		if err != nil {
 			failures = append(failures, err)
@@ -61,7 +59,7 @@ func (r *reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 	return compose.Merge(results...), errors.Join(append(failures, ctx.Err())...)
 }
 
-func (r *reconciler) reconcile(ctx context.Context, req *request, all requests, devices tunnels) error {
+func (r *reconciler) reconcile(ctx context.Context, req *request, all requests) error {
 	t, err := req.resolve(ctx, all)
 	if err != nil {
 		return err
@@ -71,7 +69,7 @@ func (r *reconciler) reconcile(ctx context.Context, req *request, all requests, 
 	if boot != nil && !boot.matches(t) {
 		return blocked("the enrollment changed during a boot, verify the host before continuing")
 	}
-	err = t.installed(ctx, devices, boot)
+	err = t.installed(ctx, boot)
 	if err == nil {
 		if boot != nil {
 			boot.clear()

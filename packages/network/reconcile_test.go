@@ -6,6 +6,8 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
+	"net"
+	"net/netip"
 	"testing"
 
 	"filippo.io/age"
@@ -36,7 +38,9 @@ func TestPublishedViews(t *testing.T) {
 	var host server.Reconciler
 	defer host.Destroy()
 	var reader observer
-	root := server.WithChild(credentials.WithIdentities(t.Context(), identity), compose.Group{New(), credentials.New(), &reader})
+	run, release := WithClients(t.Context())
+	defer release()
+	root := server.WithChild(credentials.WithIdentities(run, identity), compose.Group{New(), credentials.New(), &reader})
 	pass := func(want base.State) {
 		t.Helper()
 		if got, err := host.Reconcile(root); err != nil || got.State != want {
@@ -103,7 +107,19 @@ func TestPublishedViews(t *testing.T) {
 	}
 	pass(base.Pending)
 	original := get("laptop")
+	probe, cancel := context.WithCancel(reader.ctx)
+	first, err := ClientFromContext(probe, "laptop")
+	cancel()
+	if err != nil {
+		t.Fatal(err)
+	}
 	pass(base.Converged)
+	if _, err := ClientFromContext(ctx, "laptop"); err == nil {
+		t.Fatal("shared device granted access without an identity")
+	}
+	if next, err := ClientFromContext(reader.ctx, "laptop"); err != nil || next != first {
+		t.Fatalf("device not reused across rounds: %v", err)
+	}
 	if get("laptop").GetResourceVersion() != original.GetResourceVersion() {
 		t.Fatal("rewrote unchanged status")
 	}
@@ -126,6 +142,20 @@ func TestPublishedViews(t *testing.T) {
 	if err != nil || rotated.Revision == a.Revision || len(rotated.Topology.Peers) != 1 || rotated.Topology.Peers[0].PublicKey != public {
 		t.Fatalf("after key rotation: %+v, %v", rotated, err)
 	}
+
+	replacement, err := ClientFromContext(reader.ctx, "laptop")
+	if err != nil || replacement == first || replacement.Revision() != rotated.Revision {
+		t.Fatalf("device did not follow peer rotation: %v", err)
+	}
+	checkClosed := func(c *Client) {
+		t.Helper()
+		if _, err := c.DialUDP(ctx, netip.MustParseAddrPort("10.68.0.1:1234")); !errors.Is(err, net.ErrClosed) {
+			t.Fatalf("expected a closed device, got %v", err)
+		}
+	}
+	checkClosed(first)
+	release()
+	checkClosed(replacement)
 
 	// Only one member has the new revision after an interrupted publication.
 	partial := get("laptop")

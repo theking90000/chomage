@@ -126,31 +126,28 @@ publishing a commit.
 
 ## Userspace connections
 
-The [WireGuard library](../packages/network/wireguard/network.go) runs
-inside the caller. It opens a private network in memory without changing
-host interfaces or routes. It reads no resources or credentials on its own.
+The [distribution](../distribution/chomage-k8s/main.go) calls
+`network.WithClients(ctx)` once per Resources inventory before starting
+the runner. It defers the returned cleanup until the run ends.
 
 ```text
-Current source member view ----+
-                               +--> wireguard.Open --> Network
-Matching private key ----------+                        |
-                                                        +-- DialTCP(ctx, dst) --> net.Conn
-                                                        +-- DialUDP(ctx, dst) --> net.Conn
-                                                        +-- Close()
+TalosEnrollment ----+
+                    +--> network.ClientFromContext(ctx, member) --> DialTCP / DialUDP
+Kubernetes client --+
 ```
 
-Pass the [source view](../packages/network/topology/view.go) from
-`network.Current` and the member's `wg genkey` output. `Open` checks
-the key against the derived public key and installs the view's peer
-routes. An advertised endpoint sets the local UDP listen port. Otherwise
-the OS assigns a port.
+[ClientFromContext](../packages/network/client.go) checks the current
+view and resolves the source Credential with the caller's identities on
+every lookup. It shares one [userspace device](../packages/network/wireguard/network.go)
+per member across rounds. A new revision replaces the device on lookup.
+An advertised endpoint sets the local UDP listen port. Otherwise the OS
+assigns a port. Host interfaces and routes stay unchanged.
 
 Each destination is a `netip.AddrPort` with a peer's private address and a
 service port. Only derived /32 destinations are dialable, including
 those routed through a relay. The library never falls back to a host
 route. Opening the network or a UDP connection does not prove reachability.
 
-Share one open network across connections from the same member. Avoid
-running two devices with the same key because peers can switch between
-their endpoints. Close the connections before closing the network. Reopen
-it when the source identity or topology changes.
+Callers close their own connections. Run cancellation or cleanup releases
+the devices. A temporary GRUB handoff uses its own disposable key pair
+and device.

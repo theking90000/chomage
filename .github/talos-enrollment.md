@@ -50,7 +50,7 @@ talos.Current(ctx, configuration) + inspected host + member view and key
                                     v
                          Native machine configuration
 
-accessFrom view and key --> Userspace WireGuard --> member IP, TCP 50000
+network.ClientFromContext(ctx, accessFrom) --> member IP, TCP 50000
                                                          |
 talos.ClientTLS(ctx, configuration, member IP, 10m) ----> Talos client
 ```
@@ -64,9 +64,9 @@ Changing only `Cluster.spec.accessFrom` requires no host write.
 [ClientTLS](talos.md) resolves the selected Cluster's CA and issues an
 in-memory Talos admin certificate. A caller needs explicit access to that
 signing key. There is no talosconfig file. Enrollment verifies the server
-certificate against the same CA and the target's private IP. It shares one
-[userspace device](network.md#userspace-connections) per source member and
-revision during a pass. A TLS failure or denied Talos read stops that target.
+certificate against the same CA and the target's private IP. It shares the
+[management device](network.md#userspace-connections) with Kubernetes
+clients across rounds. A TLS failure or denied Talos read stops that target.
 
 | Operation | Credential resolved with the caller's identities |
 |---|---|
