@@ -29,25 +29,15 @@ func render(role, id string, secret, token, ca credential) ([]byte, error) {
 	if !trustdToken.Match(value) {
 		return nil, fmt.Errorf("invalid trustd token in Credential %s", token.name)
 	}
-	var authority talosx509.PEMEncodedCertificateAndKey
-	err := yaml.Load(ca.data, &authority, yaml.WithKnownFields())
-	defer clear(authority.Key)
-	defer clear(authority.Crt)
+	authority, err := ca.authority()
 	if err != nil {
-		return nil, fmt.Errorf("invalid Talos CA pair in Credential %s", ca.name)
+		return nil, err
 	}
-	pair, err := tls.X509KeyPair(authority.Crt, authority.Key)
-	if err != nil || len(pair.Certificate) != 1 || !validCA(pair.Leaf) {
-		return nil, fmt.Errorf("invalid Talos CA pair in Credential %s", ca.name)
-	}
-
-	// TLS skips unrelated PEM blocks. Forward only the parsed certificate
-	// so a worker can never receive a key embedded in the certificate field.
-	cert := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: pair.Leaf.Raw})
+	defer clear(authority.Key)
 	machine := &v1alpha1.MachineConfig{
 		MachineType:  role,
 		MachineToken: string(value),
-		MachineCA:    &talosx509.PEMEncodedCertificateAndKey{Crt: cert},
+		MachineCA:    &talosx509.PEMEncodedCertificateAndKey{Crt: authority.Crt},
 	}
 	if role == "controlplane" {
 		machine.MachineCA.Key = authority.Key
@@ -57,6 +47,22 @@ func render(role, id string, secret, token, ca credential) ([]byte, error) {
 		MachineConfig: machine,
 		ClusterConfig: &v1alpha1.ClusterConfig{},
 	}, identity)
+}
+
+func (ca credential) authority() (*talosx509.PEMEncodedCertificateAndKey, error) {
+	var authority talosx509.PEMEncodedCertificateAndKey
+	if yaml.Load(ca.data, &authority, yaml.WithKnownFields()) == nil {
+		pair, err := tls.X509KeyPair(authority.Crt, authority.Key)
+		if err == nil && len(pair.Certificate) == 1 && validCA(pair.Leaf) {
+			// TLS skips unrelated PEM blocks. Only forward the parsed certificate.
+			clear(authority.Crt)
+			authority.Crt = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: pair.Leaf.Raw})
+			return &authority, nil
+		}
+	}
+	clear(authority.Key)
+	clear(authority.Crt)
+	return nil, fmt.Errorf("invalid Talos CA pair in Credential %s", ca.name)
 }
 
 func validCA(cert *x509.Certificate) bool {

@@ -4,12 +4,14 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"io/fs"
 	"net"
 	"sync/atomic"
 
 	"github.com/siderolabs/talos/pkg/machinery/api/machine"
 	"github.com/siderolabs/talos/pkg/machinery/client"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/resolver"
 	"google.golang.org/grpc/status"
 )
@@ -107,10 +109,21 @@ func (c *Client) Apply(ctx context.Context, data []byte, mode ApplyMode, dryRun 
 	})
 	if err != nil {
 		// The server may echo sensitive parts of the submitted configuration.
+		switch status.Code(err) {
+		case codes.PermissionDenied, codes.Unauthenticated:
+			return fs.ErrPermission
+		case codes.InvalidArgument, codes.FailedPrecondition:
+			return fs.ErrInvalid
+		}
 		return status.Error(status.Code(err), "Talos configuration request failed")
 	}
-	if len(reply.GetMessages()) != 1 {
+	if len(reply.GetMessages()) != 1 || reply.Messages[0] == nil {
 		return errors.New("expected one Talos configuration response")
+	}
+	m := reply.Messages[0]
+	if m.Metadata.GetError() != "" || m.Metadata.GetStatus() != nil || len(m.Warnings) != 0 ||
+		mode == NoReboot && m.Mode != machine.ApplyConfigurationRequest_NO_REBOOT {
+		return errors.New("Talos did not confirm the requested configuration mode without warnings")
 	}
 	return nil
 }

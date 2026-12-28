@@ -24,9 +24,14 @@ var (
 	clusters       = schema.GroupVersionResource{Group: "chomage.dev", Version: "v1", Resource: "clusters"}
 )
 
-// Current renders the named TalosConfiguration using the caller's Resources
-// access and age identities. The caller must clear the returned YAML after use.
-func Current(ctx context.Context, name string) ([]byte, error) {
+type selection struct {
+	api             dynamic.Interface
+	config, cluster declaration
+	role            string
+	identity        map[string]string
+}
+
+func selectCluster(ctx context.Context, name string) (*selection, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -52,14 +57,21 @@ func Current(ctx context.Context, name string) ([]byte, error) {
 		return nil, fmt.Errorf("missing ID in Cluster %s", cluster.name)
 	}
 
-	secret := credential{name: identity["secret"]}
-	token := credential{name: identity["trustdToken"]}
-	ca := credential{name: identity["talosCA"]}
+	return &selection{api, config, cluster, role, identity}, nil
+}
+
+// Current renders the named TalosConfiguration using the caller's Resources
+// access and age identities. The caller must clear the returned YAML after use.
+func Current(ctx context.Context, name string) ([]byte, error) {
+	s, err := selectCluster(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	secret := credential{name: s.identity["secret"]}
+	token := credential{name: s.identity["trustdToken"]}
+	ca := credential{name: s.identity["talosCA"]}
 	values := []*credential{&secret, &token, &ca}
 	for _, v := range values {
-		if len(validation.IsDNS1123Subdomain(v.name)) != 0 {
-			return nil, fmt.Errorf("invalid Credential reference in Cluster %s", cluster.name)
-		}
 		v.data, err = v.resolve(ctx)
 		if err != nil {
 			return nil, err
@@ -67,11 +79,11 @@ func Current(ctx context.Context, name string) ([]byte, error) {
 		defer clear(v.data)
 	}
 
-	data, err := render(role, identity["id"], secret, token, ca)
+	data, err := render(s.role, s.identity["id"], secret, token, ca)
 	if err != nil {
 		return nil, fmt.Errorf("render TalosConfiguration %s: %w", name, err)
 	}
-	if err := recheck(ctx, api, values, &cluster, &config); err != nil {
+	if err := s.recheck(ctx, values...); err != nil {
 		clear(data)
 		return nil, err
 	}
@@ -122,6 +134,9 @@ type credential struct {
 }
 
 func (v credential) resolve(ctx context.Context) ([]byte, error) {
+	if len(validation.IsDNS1123Subdomain(v.name)) != 0 {
+		return nil, errors.New("invalid Credential reference in Cluster")
+	}
 	data, err := credentials.Resolve(ctx, credentials.Ref{Name: v.name})
 	if err != nil {
 		return nil, fmt.Errorf("resolve Credential %s: %w", v.name, err)
@@ -130,7 +145,7 @@ func (v credential) resolve(ctx context.Context) ([]byte, error) {
 }
 
 // A Credential can rotate without either declaration changing.
-func recheck(ctx context.Context, api dynamic.Interface, values []*credential, declarations ...*declaration) error {
+func (s *selection) recheck(ctx context.Context, values ...*credential) error {
 	for _, v := range values {
 		fresh, err := v.resolve(ctx)
 		if err != nil {
@@ -142,8 +157,8 @@ func recheck(ctx context.Context, api dynamic.Interface, values []*credential, d
 			return fmt.Errorf("Credential %s changed during rendering", v.name)
 		}
 	}
-	for _, d := range declarations {
-		if _, err := d.read(ctx, api); err != nil {
+	for _, d := range []*declaration{&s.cluster, &s.config} {
+		if _, err := d.read(ctx, s.api); err != nil {
 			return err
 		}
 	}
