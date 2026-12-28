@@ -43,6 +43,31 @@ bound its work and summarize outstanding conditions. A tool should
 still reconfirm its facts after losing all execution history. A
 short-lived session cannot prove that a dependency will never return.
 
+## Stop one observation too early
+
+The [Machine definition and its publisher](composition.md) share a
+temporary API. The publisher runs first and sees that the kind is missing.
+The definition owner then establishes the kind and verifies its own work.
+
+```text
+     Publisher          Definition owner             Enclosing session
+     kind missing                                   keep the question
+                        kind now served             can revisit publisher
+     publish instance                               revisit affected work
+     match verified                                 report the result
+```
+
+If the session stops because the last participant is satisfied, the
+requested instance can remain absent. A signal that the kind became
+available is enough to justify another observation. The session needs
+no knowledge of the schema. A change to an unrelated condition may
+also warrant another visit even while part of the work remains blocked.
+
+Now remove the source entirely. No participant in this session can
+restore it. Repeating the round immediately cannot help. Preserve that
+explanation and finish independent work. A continuous owner can arrange
+to observe again when the external condition may have changed.
+
 ## Which mechanisms survive the change?
 
 | Candidate | Remove it first | What could justify keeping it |

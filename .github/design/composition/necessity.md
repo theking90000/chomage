@@ -54,4 +54,5 @@ model, one channel for all interactions or one fixed collection of
 participants.
 
 [Build a larger publication](inside.md) only when someone needs the
-additional behavior.
+additional behavior. Try [letting one existing owner maintain it](control.md)
+before splitting the work.

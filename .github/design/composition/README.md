@@ -76,7 +76,7 @@ correct announcement pointing at the wrong documents.
 
 | What are you trying to understand? | Try this |
 |---|---|
-| Does anything need to run? | [Take every agent away](necessity.md) |
+| Does anything need to run? | [Take every agent away](necessity.md) or [try one instruction](control.md) |
 | Can the participants work together? | [Compare what one supplies with what another needs](boundary.md) |
 | Should two participants even interact? | [Remove a connection and try to make the answer wrong](connections.md) |
 | Who should make a shared decision? | [Put it in different places](cuts.md) and [regroup the participants](regroup.md) |
