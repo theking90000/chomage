@@ -80,6 +80,7 @@ Ask [what the outside must still supply](environment.md). Remove
 the editor's computer, then the serving site. See [what it would
 take to start again](start.md).
 
+[Regroup the participants](regroup.md) without changing their interactions.
 [Trace what crosses a boundary](boundary.md), [check a substitution](substitution.md)
 and [estimate the maintenance cost](maintenance.md).
 Then [change the order of events](interleavings.md),

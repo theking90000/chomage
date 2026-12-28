@@ -2,6 +2,9 @@
 
 [Design index](../../README.md) / [Examples](../README.md)
 
+**Short tour.** [Start with the reader and zoom in to a single record](whole.md).
+Then [follow one accepted change](notes.md) and [lose the installation](rebuild.md).
+
 Suppose a team chooses a private repository, a shared API, some managed
 machines and an ordinary chart. Explore the resulting obligations **if
 those choices are made**. Every substitution is open, including the
