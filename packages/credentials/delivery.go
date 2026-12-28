@@ -11,7 +11,6 @@ import (
 	"k8s.io/client-go/dynamic"
 
 	"github.com/theking90000/chomage/base"
-	auth "github.com/theking90000/chomage/packages/authorization"
 	"github.com/theking90000/chomage/packages/compose"
 	crypto "github.com/theking90000/chomage/packages/cryptography"
 )
@@ -28,7 +27,7 @@ func (c Custodian) Reconcile(ctx context.Context) (base.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return base.Result{}, err
 	}
-	if !auth.Identifier(c.Principal) || !auth.Identifier(c.Handle) {
+	if !validID(c.Principal) || !validID(c.Handle) {
 		return base.Result{}, errInvalid
 	}
 	api, err := c.client(ctx)
@@ -75,11 +74,11 @@ func (c Custodian) reconcile(ctx context.Context, api dynamic.ResourceInterface,
 	if d == nil || d.Releaser != c.Principal {
 		return base.Result{State: base.Converged}, nil
 	}
-	switch d.active() {
-	case auth.Blocked:
-		return c.remove(ctx, api, d)
-	case auth.Unknown:
-		return outcome(auth.Unknown), nil
+	if err := d.active(); err != nil {
+		if err == errExpired {
+			return c.remove(ctx, api, d)
+		}
+		return failure(ctx, err)
 	}
 	if d.sealed != "" {
 		return base.Result{State: base.Converged}, nil
@@ -89,10 +88,7 @@ func (c Custodian) reconcile(ctx context.Context, api dynamic.ResourceInterface,
 		return failure(ctx, err)
 	}
 	if r.Handle != c.Handle {
-		return outcome(auth.Blocked), nil
-	}
-	if v := r.authorize(raw); v != auth.Allowed {
-		return outcome(v), nil
+		return base.Result{State: base.Blocked, Message: "delivery requires a different opening handle"}, nil
 	}
 	data, err := c.Opener.Open(ctx, r.Binding(), raw)
 	if err != nil {
@@ -115,26 +111,23 @@ func (c Custodian) reconcile(ctx context.Context, api dynamic.ResourceInterface,
 		return failure(ctx, err)
 	}
 	if !d.same(fresh) {
-		return outcome(auth.Unknown), nil
+		return failure(ctx, errInvalid)
 	}
 	if fresh.sealed != "" {
 		return base.Result{State: base.Converged}, nil
 	}
 	if fresh.object.GetResourceVersion() != d.object.GetResourceVersion() {
-		return outcome(auth.Unknown), nil
+		return failure(ctx, errInvalid)
 	}
-	if v := fresh.active(); v != auth.Allowed {
-		return outcome(v), nil
+	if err := fresh.active(); err != nil {
+		return failure(ctx, err)
 	}
-	next, record, raw, err := c.release(ctx, fresh.Assignment)
+	next, record, _, err := c.release(ctx, fresh.Assignment)
 	if err != nil {
 		return failure(ctx, err)
 	}
 	if !r.same(next) || record != k {
-		return outcome(auth.Unknown), nil
-	}
-	if v := next.authorize(raw); v != auth.Allowed {
-		return outcome(v), nil
+		return failure(ctx, errInvalid)
 	}
 	fresh.object.Object["status"] = map[string]any{"sealed": base64.StdEncoding.EncodeToString(response)}
 	if err = ctx.Err(); err != nil {
@@ -175,7 +168,7 @@ type Recipient struct {
 // NewRecipient fixes the verified selection, session and producer before
 // creating any public request. life bounds this session across rounds.
 func NewRecipient(life context.Context, c Collection, v Version, principal, session, releaser string, accept func([]byte) error) (*Recipient, error) {
-	if !v.valid() || c.Scope != v.Scope || !auth.Identifier(principal) || !auth.Identifier(session) || !auth.Identifier(releaser) || accept == nil {
+	if !v.valid() || c.Scope != v.Scope || !validID(principal) || !validID(session) || !validID(releaser) || accept == nil {
 		return nil, errInvalid
 	}
 	a := Assignment{Principal: principal, Session: session, Releaser: releaser}
@@ -209,7 +202,7 @@ func (r *Recipient) Reconcile(ctx context.Context) (base.Result, error) {
 	}
 	if r.accept == nil || r.life == nil || r.life.Err() != nil {
 		r.Close()
-		return outcome(auth.Blocked), nil
+		return base.Result{State: base.Blocked, Message: "delivery does not match the active session"}, nil
 	}
 	c, a := r.collection, r.assignment
 	api, err := c.client(ctx)
@@ -233,7 +226,7 @@ func (r *Recipient) Reconcile(ctx context.Context) (base.Result, error) {
 		}
 		if r.life.Err() != nil {
 			r.Close()
-			return outcome(auth.Blocked), nil
+			return base.Result{State: base.Blocked, Message: "delivery does not match the active session"}, nil
 		}
 		out, writeErr := api.Create(ctx, obj, metav1.CreateOptions{FieldValidation: "Strict"})
 		d, err = c.fetch(ctx, api, a.Name)
@@ -245,7 +238,7 @@ func (r *Recipient) Reconcile(ctx context.Context) (base.Result, error) {
 		}
 		if writeErr == nil && out.GetUID() != d.object.GetUID() {
 			r.Close()
-			return outcome(auth.Blocked), nil
+			return base.Result{State: base.Blocked, Message: "delivery does not match the active session"}, nil
 		}
 		created = true
 	}
@@ -253,11 +246,11 @@ func (r *Recipient) Reconcile(ctx context.Context) (base.Result, error) {
 		r.Close()
 		return base.Result{State: base.Blocked, Message: "delivery replaced or withdrawn"}, nil
 	}
-	if v := d.active(); v != auth.Allowed {
-		if v == auth.Blocked {
+	if err := d.active(); err != nil {
+		if err == errExpired {
 			r.Close()
 		}
-		return outcome(v), nil
+		return failure(ctx, err)
 	}
 	if a.ID == "" {
 		if err = r.opener.Bind(d.binding(r.version)); err != nil {
@@ -271,15 +264,12 @@ func (r *Recipient) Reconcile(ctx context.Context) (base.Result, error) {
 	if d.sealed == "" {
 		return base.Result{State: base.Blocked, Message: "waiting for authorized delivery"}, nil
 	}
-	release, _, raw, err := c.release(ctx, d.Assignment)
+	release, _, _, err := c.release(ctx, d.Assignment)
 	if err != nil {
 		return failure(ctx, err)
 	}
 	if release.Version != r.version {
-		return outcome(auth.Blocked), nil
-	}
-	if v := release.receive(raw); v != auth.Allowed {
-		return outcome(v), nil
+		return base.Result{State: base.Blocked, Message: "delivery does not match the active session"}, nil
 	}
 	sealed, err := decode(d.sealed)
 	if err != nil {
@@ -297,18 +287,18 @@ func (r *Recipient) Reconcile(ctx context.Context) (base.Result, error) {
 	if err != nil {
 		return failure(ctx, err)
 	}
-	if !d.same(fresh) || fresh.sealed != d.sealed || fresh.active() != auth.Allowed {
-		return outcome(auth.Unknown), nil
+	if !d.same(fresh) || fresh.sealed != d.sealed {
+		return failure(ctx, errInvalid)
 	}
-	latest, _, raw, err := c.release(ctx, fresh.Assignment)
+	if err := fresh.active(); err != nil {
+		return failure(ctx, err)
+	}
+	latest, _, _, err := c.release(ctx, fresh.Assignment)
 	if err != nil {
 		return failure(ctx, err)
 	}
 	if !release.same(latest) {
-		return outcome(auth.Unknown), nil
-	}
-	if v := latest.receive(raw); v != auth.Allowed {
-		return outcome(v), nil
+		return failure(ctx, errInvalid)
 	}
 	if err = ctx.Err(); err != nil {
 		return base.Result{}, err
@@ -340,7 +330,7 @@ func (r *Recipient) Withdraw(ctx context.Context) (base.Result, error) {
 		return base.Result{State: base.Converged}, nil
 	}
 	if !r.matches(d) || a.ID == "" {
-		return outcome(auth.Blocked), nil
+		return base.Result{State: base.Blocked, Message: "delivery does not match the active session"}, nil
 	}
 	return c.remove(ctx, api, d)
 }

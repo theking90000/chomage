@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"embed"
 	"encoding/base32"
+	"errors"
+	"io/fs"
 	"strings"
 	"time"
 
@@ -18,7 +20,6 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 
 	"github.com/theking90000/chomage/base"
-	auth "github.com/theking90000/chomage/packages/authorization"
 	crypto "github.com/theking90000/chomage/packages/cryptography"
 	"github.com/theking90000/chomage/packages/resources"
 )
@@ -39,6 +40,24 @@ type Request struct {
 	Created                            time.Time
 }
 
+// TimeWindow bounds the observed time of a credential operation.
+type TimeWindow struct{ Earliest, Latest time.Time }
+
+var errExpired = errors.New("credential delivery expired or withdrawn")
+
+func (w TimeWindow) before(end time.Time) error {
+	if w.Earliest.IsZero() || w.Latest.Before(w.Earliest) || end.IsZero() {
+		return errInvalid
+	}
+	if !w.Earliest.Before(end) {
+		return errExpired
+	}
+	if !w.Latest.Before(end) {
+		return errInvalid
+	}
+	return nil
+}
+
 // Assignment binds the authenticated creator, session and exclusive status
 // writer to the original request. Until bounds release by the assignment.
 // Withdrawal and cleanup authority are independent of release authority.
@@ -46,19 +65,23 @@ type Assignment struct {
 	Request
 	Principal, Session, Releaser string
 	Until                        time.Time
-	Time                         auth.Window
+	Time                         TimeWindow
 	Withdrawn                    bool
-	Cleanup                      auth.Verdict
+	Cleanup                      bool
 }
 
-func (a Assignment) active() auth.Verdict {
+func (a Assignment) active() error {
 	if a.Withdrawn {
-		return auth.Blocked
+		return errExpired
 	}
-	if !a.Time.Valid() || a.Time.Earliest.Before(a.Created) || a.Until.IsZero() {
-		return auth.Unknown
+	if a.Time.Earliest.Before(a.Created) || a.Until.IsZero() {
+		return errInvalid
 	}
-	return auth.All(a.Time.Before(a.Created.Add(10*time.Minute)), a.Time.Before(a.Until))
+	end := a.Created.Add(10 * time.Minute)
+	if a.Until.Before(end) {
+		end = a.Until
+	}
+	return a.Time.before(end)
 }
 
 func (a Assignment) binding(v Version) crypto.Binding {
@@ -69,9 +92,11 @@ func (a Assignment) binding(v Version) crypto.Binding {
 }
 
 // Collection uses a protected namespace. Authenticate reads the independent
-// creator and sole-writer assignment for this UID. Observe resolves current
-// protected domain facts through Resources. Neither may trust request fields
-// as provenance. Do not configure this boundary on a shared privileged API.
+// creator and sole-writer assignment for this UID. Observe must verify both
+// the recipient's access and the custodian's access to this exact version
+// before returning a Release. Return fs.ErrPermission on denial. Neither
+// operation may trust request fields as provenance. Do not configure this
+// boundary on a shared privileged API.
 type Collection struct {
 	API              dynamic.Interface
 	Scope, Namespace string
@@ -98,7 +123,7 @@ func Connect(ctx context.Context) (dynamic.Interface, error) {
 }
 
 func (c Collection) client(ctx context.Context) (dynamic.ResourceInterface, error) {
-	if c.API == nil || !auth.Identifier(c.Scope) || len(validation.IsDNS1123Label(c.Namespace)) != 0 || c.UID == "" || c.Authenticate == nil {
+	if c.API == nil || !validID(c.Scope) || len(validation.IsDNS1123Label(c.Namespace)) != 0 || c.UID == "" || c.Authenticate == nil {
 		return nil, errInvalid
 	}
 	ns, err := c.API.Resource(schema.GroupVersionResource{Version: "v1", Resource: "namespaces"}).Get(ctx, c.Namespace, metav1.GetOptions{})
@@ -148,14 +173,14 @@ func (c Collection) fetch(ctx context.Context, api dynamic.ResourceInterface, na
 		return nil, errInvalid
 	}
 	req := Request{c.Scope, name, string(o.GetUID()), spec["key"], spec["recipientKey"], o.GetCreationTimestamp().Time}
-	if !auth.Identifier(req.ID) {
+	if !validID(req.ID) {
 		return nil, errInvalid
 	}
 	a, err := c.Authenticate(ctx, req)
 	if err != nil {
-		return nil, errAccess
+		return nil, err
 	}
-	if a.Request != req || !auth.Identifier(a.Principal) || !auth.Identifier(a.Session) || !auth.Identifier(a.Releaser) {
+	if a.Request != req || !validID(a.Principal) || !validID(a.Session) || !validID(a.Releaser) {
 		return nil, errInvalid
 	}
 	d := &delivery{Assignment: a, object: o}
@@ -190,21 +215,32 @@ func (c Collection) release(ctx context.Context, a Assignment) (Release, Key, []
 	k := Key{spec["owner"], spec["sealed"]}
 	r, err := c.Observe(ctx, a)
 	if err != nil {
-		return Release{}, Key{}, nil, errAccess
+		return Release{}, Key{}, nil, err
 	}
 	if r.Scope != c.Scope || r.Name != a.Key || r.Principal != a.Principal || r.Session != a.Session || r.Releaser != a.Releaser ||
-		r.Receiver.Time != a.Time {
+		r.Time != a.Time {
 		return Release{}, Key{}, nil, errInvalid
 	}
 	raw, err := k.message(r.Version)
-	return r, k, raw, err
+	if err != nil {
+		return Release{}, Key{}, nil, err
+	}
+	if err := r.check(raw); err != nil {
+		return Release{}, Key{}, nil, err
+	}
+	return r, k, raw, nil
 }
 
 func failure(ctx context.Context, err error) (base.Result, error) {
 	if ctx.Err() != nil {
 		return base.Result{}, ctx.Err()
 	}
+	if errors.Is(err, fs.ErrPermission) || apierrors.IsForbidden(err) || apierrors.IsUnauthorized(err) {
+		return base.Result{State: base.Blocked, Message: "credential access denied"}, nil
+	}
 	switch err {
+	case errExpired:
+		return base.Result{State: base.Blocked, Message: errExpired.Error()}, nil
 	case errInvalid:
 		return base.Result{Message: "need verified credential and assignment"}, nil
 	case crypto.ErrLocked:
@@ -216,8 +252,8 @@ func failure(ctx context.Context, err error) (base.Result, error) {
 }
 
 func (c Collection) remove(ctx context.Context, api dynamic.ResourceInterface, d *delivery) (base.Result, error) {
-	if d.Cleanup != auth.Allowed {
-		return outcome(d.Cleanup), nil
+	if !d.Cleanup {
+		return base.Result{State: base.Blocked, Message: "delivery cleanup denied"}, nil
 	}
 	uid, rv := d.object.GetUID(), d.object.GetResourceVersion()
 	if err := ctx.Err(); err != nil {

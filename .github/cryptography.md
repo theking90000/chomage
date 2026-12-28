@@ -18,8 +18,6 @@ There’s no cryptography server, controller or resource to declare.
 
 - [Credentials](credentials.md) chooses who can open each secret, who holds the private
   material and when to release it.
-- [Authorization](authorization.md) checks authenticated evidence against the trusted
-  authority, current time and intended effect supplied by the caller.
 - Cryptography seals and opens data, signs approvals and verifies signatures.
 
 The library doesn’t need to understand a package or a Key declaration. The owner of each
@@ -47,19 +45,14 @@ locked. Anyone with both files and the password can use both keys.
 
 ## Sign and verify
 
-A protected authority can supply its current decisions directly. You can also choose a
-signed profile to publish root grants or to issue separate one-use confirmations. If the
-chosen source is unavailable, Chomage won’t switch to another. The same freshness and
-enforcement checks apply either way.
-
 For signed approvals, Chomage uses Ed25519 and [DSSE][dsse] to sign both the approval and
 its type. Signing and opening use separate keys. A valid signature gives you no means to
 decrypt a secret.
 
 Suppose you sign a one-use confirmation to erase a particular disk during a recovery
 session. Editing the disk identifier invalidates the signature. The original signature can
-still verify in a later session, but Authorization rejects the confirmation because the
-session has changed.
+still verify in a later session. The owner of the operation must reject it when the
+session changes.
 
 If the owner can’t tell whether the disk’s contents are recoverable, it stops. A one-use
 approval applies only to proven irreversible loss.
@@ -89,7 +82,7 @@ The old password can still open old copies.
 
 Replacing an opening key requires sealing the affected secrets for the new identity.
 Verify recovery with the new identity before retiring the old one. Replacing a signing key
-requires updating which signatures Authorization trusts.
+requires updating the verification key trusted by each caller.
 
 If a credential may have been exposed, revoke or replace it at the provider. Changing who
 can open future copies won’t invalidate a credential someone already recovered.

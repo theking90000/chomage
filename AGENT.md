@@ -67,6 +67,16 @@ possible to maintain. Code should express the properties of the architecture
 directly. Before adding a mechanism, ask whether the desired behavior
 already follows from the existing contracts.
 
+### Access constraints for every agent
+
+- Supply access explicitly. Execution location and position in the agent
+  tree alone grant no access.
+- Let each agent run with independently supplied credentials.
+- Never assume administrative privileges, escalate silently or fall back
+  to more powerful credentials.
+- Report missing permissions with the affected operation and target.
+  Keep credentials out of diagnostics.
+
 ### Challenge every architectural exception
 
 **Default to no exceptions.**
@@ -174,14 +184,6 @@ they depend on its internals. A rule change can then leave callers making
 inconsistent decisions. Exchange requests, evidence and results through
 the established public contract. Most modules use Resources. Reconcilers
 that share a Resources API exchange domain data exclusively through it.
-
-For example, RBAC required callers to supply a snapshot through `Observe`
-and decide through `Mandate` whether each proposed write was authorized.
-Even with a working kubeconfig, a caller had to understand RBAC policy.
-The reconciler should read requests and evidence through Resources and
-derive the exact Role and RoleBinding. Kubernetes checks the writer’s
-permissions. The admission guard independently derives the same objects
-from Resources and rejects writes outside the approved grant.
 
 Modules own their domain logic and public definitions. Compose through
 public contracts and observable conditions. Never depend on another

@@ -13,7 +13,6 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/theking90000/chomage/base"
-	auth "github.com/theking90000/chomage/packages/authorization"
 	crypto "github.com/theking90000/chomage/packages/cryptography"
 )
 
@@ -30,29 +29,30 @@ var (
 	errUse       = errors.New("local credential use failed")
 )
 
+// Credential identifiers are printable ASCII without spaces or wildcards.
+func validID(s string) bool {
+	if len(s) == 0 || len(s) > 256 {
+		return false
+	}
+	for i := range len(s) {
+		if s[i] < '!' || s[i] > '~' || s[i] == '*' {
+			return false
+		}
+	}
+	return true
+}
+
 // Version is the independently verified immutable ownership and custody binding.
 type Version struct {
 	Scope, Owner, Name, Custody string
 }
 
 func (v Version) valid() bool {
-	return auth.Identifier(v.Scope) && auth.Identifier(v.Custody) && ownerPattern.MatchString(v.Owner) && len(validation.IsDNS1123Subdomain(v.Name)) == 0
+	return validID(v.Scope) && validID(v.Custody) && ownerPattern.MatchString(v.Owner) && len(validation.IsDNS1123Subdomain(v.Name)) == 0
 }
 
 func (v Version) Binding() crypto.Binding {
 	return crypto.Binding{Purpose: keyPurpose, Context: map[string]string{"scope": v.Scope, "owner": v.Owner, "key": v.Name, "custody": v.Custody}}
-}
-
-func (v Version) Receive() auth.Capability {
-	return auth.Capability{Action: apiVersion + "/receive", Target: map[string]string{"scope": v.Scope, "owner": v.Owner, "key": v.Name}}
-}
-func (v Version) Provision() auth.Capability {
-	return auth.Capability{Action: apiVersion + "/provision", Target: v.Binding().Context}
-}
-func (v Version) Open(handle string) auth.Capability {
-	return auth.Capability{Action: "cryptography.chomage.dev/v1/open", Target: map[string]string{
-		"scope": v.Scope, "handle": handle, "purpose": keyPurpose, "record": v.Name,
-	}}
 }
 
 // Key is the complete immutable spec. The version name is metadata.name.
@@ -120,24 +120,14 @@ type Publication interface {
 }
 
 // Enrollment is used by the trusted importer, outside normal delivery.
-// Authorize checks the material's provider scope for all effective holders.
+// Authorize must verify the importer and all effective holders for the exact
+// reservation. Return fs.ErrPermission on denial. A missing check blocks import.
 // Import returns a disposable local copy and never issues a new provider key.
 type Enrollment struct {
 	Expected  Reservation
 	Store     Publication
-	Authorize func(context.Context, Reservation) (auth.Evidence, error)
+	Authorize func(context.Context, Reservation) error
 	Import    func(context.Context) ([]byte, error)
-}
-
-func (p Enrollment) check(ctx context.Context, r Reservation) (base.Result, error) {
-	e, err := p.Authorize(ctx, r)
-	if err != nil {
-		return base.Result{}, errAccess
-	}
-	if e.Scope != r.Scope || e.Intent == nil || e.Intent.Session == "" {
-		return base.Result{Message: "need authenticated importer"}, nil
-	}
-	return outcome(auth.Check(r.Producer, r.Provision(), e).Verdict), nil
 }
 
 func (p Enrollment) Reconcile(ctx context.Context) (base.Result, error) {
@@ -145,7 +135,7 @@ func (p Enrollment) Reconcile(ctx context.Context) (base.Result, error) {
 		return base.Result{}, err
 	}
 	want := p.Expected
-	if !want.valid() || !auth.Identifier(want.Attempt) || !auth.Identifier(want.Revision) || !auth.Identifier(want.Producer) ||
+	if !want.valid() || !validID(want.Attempt) || !validID(want.Revision) || !validID(want.Producer) ||
 		!crypto.ValidRecipient(want.Recovery) || want.Committed != nil || want.Abandoned || p.Store == nil ||
 		(want.Online != "" && (!crypto.ValidRecipient(want.Online) || want.Online == want.Recovery)) {
 		return base.Result{State: base.Blocked, Message: "invalid issuance reservation"}, nil
@@ -154,7 +144,7 @@ func (p Enrollment) Reconcile(ctx context.Context) (base.Result, error) {
 	if err != nil {
 		return base.Result{}, errAccess
 	}
-	if !auth.Identifier(r.Revision) {
+	if !validID(r.Revision) {
 		return base.Result{Message: "need verified reservation history"}, nil
 	}
 	if r.Version != want.Version || r.Attempt != want.Attempt || r.Producer != want.Producer || r.Recovery != want.Recovery || r.Online != want.Online || r.Abandoned {
@@ -172,8 +162,8 @@ func (p Enrollment) Reconcile(ctx context.Context) (base.Result, error) {
 	if r != want || p.Authorize == nil || p.Import == nil {
 		return base.Result{State: base.Blocked, Message: "need current approved import"}, nil
 	}
-	if result, err := p.check(ctx, r); err != nil || result.State != base.Converged {
-		return result, err
+	if err := p.Authorize(ctx, r); err != nil {
+		return failure(ctx, err)
 	}
 	if err = ctx.Err(); err != nil {
 		return base.Result{}, err
@@ -200,8 +190,8 @@ func (p Enrollment) Reconcile(ctx context.Context) (base.Result, error) {
 	if current != want {
 		return base.Result{State: base.Blocked, Message: "issuance reservation changed"}, nil
 	}
-	if result, err := p.check(ctx, current); err != nil || result.State != base.Converged {
-		return result, err
+	if err := p.Authorize(ctx, current); err != nil {
+		return failure(ctx, err)
 	}
 	if err = ctx.Err(); err != nil {
 		return base.Result{}, err
@@ -225,19 +215,8 @@ func (p Enrollment) Reconcile(ctx context.Context) (base.Result, error) {
 	winner.Committed = nil
 	revision := winner.Revision
 	winner.Revision = want.Revision
-	if stored != candidate || winner != want || !auth.Identifier(revision) || revision == want.Revision {
+	if stored != candidate || winner != want || !validID(revision) || revision == want.Revision {
 		return base.Result{State: base.Blocked, Message: "conflicting durable publication"}, nil
 	}
 	return base.Result{State: base.Pending}, nil
-}
-
-func outcome(v auth.Verdict) base.Result {
-	switch v {
-	case auth.Allowed:
-		return base.Result{State: base.Converged}
-	case auth.Blocked:
-		return base.Result{State: base.Blocked, Message: "credential operation denied"}
-	default:
-		return base.Result{Message: "need current credential evidence"}
-	}
 }

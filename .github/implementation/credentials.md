@@ -11,7 +11,6 @@ merely moves encrypted resources must not receive the credential.
 |---|---|---|
 | Domain | Why a credential exists, its intended account and authority, active selection, provider changes and consumer adoption | Verified operation by the intended consumer against the expected provider |
 | Credentials | Immutable sealed versions and protected release of an exact version | Verified durable record and an exact response for the authorized request |
-| Authorization | Evaluate the caller, capability and current evidence | One complete allowed path for each required effect |
 | Cryptography | Seal and open bytes in an exact context using selected identities | Fully verified result under the intended handle and context |
 | Resources | Authenticated publication, protected readers and writers, conditional changes | Current object and protected provenance at the observed revision |
 
@@ -133,7 +132,7 @@ are adapters on current observations, not additional user-facing resource types.
 | Holder | Authenticated principal, current verified release or session, and authorization to receive this version |
 | Custody | Designated releaser for this Key, protected opening identity and availability of that authority |
 | Request | Scope, exact immutable object identity, trusted creation time, authenticated creator, protected public recipient and immutable spec |
-| Authority | Current approvals, trusted relationships and mandatory protections for each effect |
+| Access | Independently verified access for the importer, recipient and custodian for their respective operations |
 
 The consumer requests only for itself. Authenticate the creating principal at the resource
 boundary and bind its public delivery key to that exact principal and current session. A
@@ -159,18 +158,20 @@ the recipient’s code, trust or keys if it is meant to be excluded.
 
 ### Connect the observations
 
-Use these protected relationship conventions at the Resources boundary. For example, let
-`P` be the authenticated Machine reconciler assigned to one host and `C` its requested
-`receive` capability with target `{scope: home, owner: machine/ssh, key: host-access-b}`.
-The example names stand for immutable references. A new domain can use the same contract
-with its own publishers.
+The credential owner verifies the importer against the exact reservation before
+import and again before publication. For delivery, the owner verifies both the
+recipient and the custodian before returning a release. A request alone cannot
+establish access. Report a refusal with `fs.ErrPermission` and withhold the material
+if verification fails.
 
-| Source | Subject | Relation | Object | Protected inputs |
-|---|---|---|---|---|
-| Domain owner | C | `credentials.chomage.dev/v1/selected` | `machine/ssh` | Exact owner revision, authorized provider binding, credential identity and purpose |
-| Durable publisher | C | `credentials.chomage.dev/v1/committed` | `machine/ssh` | Approved producer, provider credential identity, custody plan, committed revision and SHA-256 of sealed bytes |
-| Independent recipient verifier | P | `credentials.chomage.dev/v1/assigned` | C | Verified code, current account and exclusive session |
-| Provider verifier | P | `credentials.chomage.dev/v1/withinScope` | C | Exact committed credential, audience, effective provider powers and recipient assignment |
+A release binds four observations to one version and session.
+
+| Observation | Verified inputs |
+|---|---|
+| Selection | Intended provider account and credential |
+| Commit | Account, credential, custody and digest of the sealed record |
+| Assignment | Independent verifier, account, assignment identity and session |
+| Provider | Account, credential, assignment identity and digest covered by the provider check |
 
 All four observations must agree before release. Join the selection and commit by exact
 scope, owner, Key, provider account and credential identity. Compare the sealed digest to
@@ -179,45 +180,10 @@ identity to this exact verified recipient assignment. If the provider offers no 
 require an equivalent independently verified binding to the exact material. Do not
 silently substitute an account name.
 
-A [delegated grant](authorization.md#inherit-restrictions-by-intersection) can add
-conditions, but must preserve these checks on the final recipient. Permission to arrange
-delivery cannot replace permission to receive or open the material. Authenticate the grant
-chain through the selected source. A trust decision about a publisher does not establish
-custody.
-
-A standing approval may cover replacements under that owner while the required
-observations agree. The owner selects the version in its own authoritative resource. The
-publisher reads back the committed record and checks the authorized producer. The verifier
-of the recipient cannot be controlled by the requester. The provider owner must confirm
-that the authority is safe for this holder. All requirements must be true for the same
-key, purpose and current assignment. Use trusted configuration to select sources. A
-user-supplied reference to the verifier does not select it.
-
-Before a release, match the exact Delivery creator and immutable spec to that session, not
-merely to the Machine name. Candidate test authorization is separate and must identify the
-authorized test recipient. A proven negative eliminates its path. Stale or incomplete
-producer or provider evidence cannot authorize a new disclosure.
-
-### Capabilities
-
-Use the [Authorization](../authorization.md) checker with the following domain-owned
-actions. Scope every target to the current trust domain. Only the owner may map its own
-stable purpose to a provider account. Approval of a package installation alone confers no
-right to that account’s credential.
-
-| Caller | Check | Exact target and effect |
-|---|---|---|
-| Importer or authorized producer | `credentials.chomage.dev/v1/provision` | `{scope, owner, key, custody}` for this new version and approved immutable plan |
-| Authorized custodian | Cryptography’s open permission | The precise handle and record context selected for this version |
-| Actual recipient | `credentials.chomage.dev/v1/receive` | `{scope, owner, key}` for the current authenticated request |
-| Application caller | Action owned by its domain | Only the intended operation, including the resolved account, destination and consequences |
-| Resource readers and writers | Resources permissions | Their own exact observations, requests and authorized writes |
-
-An approval for a particular version applies to that version only. To authorize future
-rotations, use a protected relationship tying the concrete capability to the approved,
-independently verified owner and unchanged scope. Bind any authorized recipient conditions
-to the same selection. Do not infer this from a common name prefix. A new customer,
-broader repository scope or a different provider identity must independently qualify.
+Use current observations from independently trusted sources. The requester cannot
+choose its verifier. Reject expired observations and withhold release if the time
+window straddles the deadline. Recheck the assignment and all four observations
+before publishing or handing over the material. A replacement needs its own request.
 
 Classify **all** effective privileges of the real credential before any disclosure,
 including sealing for a new custodian. Use a fresh provider observation or independently
@@ -569,10 +535,8 @@ the release, scope, isolation, mount and actual workload adoption. A workload cr
 often obtain data without direct Secret read access. Kubernetes Secret encoding alone
 gives no confidentiality.
 
-Use a separate narrowly scoped provider identity for that workload, not a master
-credential. Keep the provider revocation path independent. If the target cannot enforce
-the holder set, block delivery. The [Kubernetes RBAC package](../kubernetes-rbac.md) does
-not issue general Secret permissions to solve this problem.
+Use a separate narrowly scoped provider identity for that workload. Keep the provider
+revocation path independent. If the target cannot enforce the holder set, block delivery.
 
 ## Recovery
 

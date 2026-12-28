@@ -1,11 +1,11 @@
 # Implement Cryptography as a local library
 
-Read the [design](../cryptography.md),
-[Credentials contract](credentials.md#seal-and-deliver) and
-[Authorization design](../authorization.md). The acceptance case is a clean replacement
-computer. An operator with an independently authenticated checkout and the right password
-can recover selected sealed material without a cluster or previous workstation. The same
-operator can verify approvals without opening private material.
+Read the [design](../cryptography.md) and
+[Credentials contract](credentials.md#seal-and-deliver).
+On a replacement computer, an operator with an independently authenticated checkout
+and the right password can recover selected sealed material without a cluster or
+previous workstation. The same operator can verify approvals without opening private
+material.
 
 ## Decision and scope
 
@@ -21,13 +21,11 @@ decryption service.
 | Credentials owner | Version, recipient set, custody, context, publisher and permission to disclose | Seal bytes or open them with the designated identity |
 | Recipient | Exclusive session identity and verified response context | Generate a local recipient and open one delivery |
 | Approval issuer | Exact reviewed decision bytes and purpose | Sign a typed statement with a separate signing identity |
-| Authorization verifier | Independently pinned signer, expected type and current trust | Verify the signature and return the exact signed bytes |
+| Signature verifier | Independently pinned signer, expected type and current trust | Verify the signature and return the exact signed bytes |
 
 No API endpoint accepts arbitrary content for signing or opening. The caller must enforce
 current authority before a private operation and before dispatching its result. The
-library enforces handle type, identity, scope, lifetime and data integrity. Do not import
-Authorization from Cryptography. The signed source needs public verification to establish
-its first decision.
+library enforces handle type, identity, scope, lifetime and data integrity.
 
 ### Dependencies
 
@@ -309,27 +307,16 @@ remote disclosure.
 
 ## Signatures
 
-Use this adapter only for inputs whose independently configured source requires
-signatures. Root publication and one-use confirmation may choose different sources. The
-[direct source](authorization.md#authenticate-the-two-inputs) needs no signer, DSSE
-envelope or signature verification. It requires authenticated publisher provenance and
-equivalent freshness checks. Never infer the source from incoming bytes or retry a
-rejected signature as direct input.
+The caller independently selects the expected signer and payload type. Never infer
+them from incoming bytes or retry a rejected signature as unsigned input.
 
 Use [DSSE v1](https://github.com/dsse-lf/dsse/blob/master/protocol.md) envelopes over
 **exact bytes** from the reviewing owner. The supported signing profile is one pinned
 Ed25519 signer per envelope. No key discovery, certificate chain processing or threshold
 policy is required.
 
-| Decision | Required authenticated payload type |
-|---|---|
-| Current root grants | `application/vnd.chomage.approval-set.v1+json` |
-| One-use authorization | `application/vnd.chomage.confirmation.v1+json` |
-
-The [Authorization adapter](authorization.md#root-authority) owns the meaning of the body
-and its acceptance rules. Keep this table at the signing and verification call sites. The
-library treats the approved type and bytes as opaque. Never take the expected type or
-issuer identity from the received envelope.
+The caller owns the meaning of the body and its acceptance rules. The library treats
+the approved type and bytes as opaque.
 
 1. At trusted review time, validate the entire typed decision and freeze its bytes.
    Present exactly that decision to the operator. Reject changes after review. A daemon
@@ -418,7 +405,6 @@ pinned packages. No master keys, test passwords or private encodings belong in f
 
 | Scenario | Expected result |
 |---|---|
-| Direct source for roots and confirmations | Check protected decisions without a signing key. Never accept unsigned input on a signed route |
 | Only recovery material present | Recover selected records offline without ever loading the signer |
 | Signing file unlocked alone | A typed statement can be signed. No recovery opener becomes accessible |
 | Two independently generated roles | Distinct public pins and role-specific handle capabilities |
@@ -435,7 +421,7 @@ pinned packages. No master keys, test passwords or private encodings belong in f
 | Correct, incorrect and changed local passwords | Recover only the intended record. Old copies retain their original protection |
 | Password change interrupted at publication | Inspect the independently trusted winning version. No mixed replacement |
 | Same signature verified twice | Both checks can succeed cryptographically. Only one successful claim can authorize the effect |
-| Correctly signed historical approval | Signature verification can succeed. Authority rejects stale scope or revision |
+| Correctly signed historical approval | Signature verification can succeed. The caller rejects stale scope or revision |
 | Unexpected signer, altered body or valid signature under a different payload type | No verified decision |
 | Two operations competing for the last permitted use | One authorized dispatch at most. Closure and cancellation release no late plaintext |
 | Inaccessible session or custodian after restart | Known lock reported. No operator fallback or replacement of durable keys |

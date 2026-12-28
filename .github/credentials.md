@@ -15,14 +15,9 @@ If a caller needs only one operation, let the package that understands it perfor
 example, the Editor can validate and publish an authorized change to Git. The caller never
 needs the Git writer credential.
 
-[Authorization](authorization.md) checks who may receive a particular version and who may
-open it. Cryptography seals material to selected identities and opens it for them. A
-signed approval supplies no decryption key. Standing approval cannot grant permissions at
-the provider. Trusting a Registry gives its packages no general access to credentials.
-
-A standing approval can authorize automatic delivery. It defines which holders and
-versions qualify. Check both at each release. A package installed later qualifies only if
-it meets the same conditions.
+The credential owner verifies which recipient may receive a particular version and
+which custodian may open it. Check both again before each handoff. [Cryptography](cryptography.md)
+seals and opens the material. The provider controls what the credential can do.
 
 ![A custodian releases the credential to the verified Editor. A caller requests an edit without receiving the credential. The provider controls actual repository access.](diagrams/credentials.svg)
 

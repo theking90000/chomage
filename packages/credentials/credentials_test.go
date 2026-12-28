@@ -6,10 +6,8 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
-	"encoding/json"
 	"io"
-	"maps"
+	"io/fs"
 	"testing"
 	"time"
 
@@ -26,13 +24,12 @@ import (
 	ktest "k8s.io/client-go/testing"
 
 	"github.com/theking90000/chomage/base"
-	auth "github.com/theking90000/chomage/packages/authorization"
 	crypto "github.com/theking90000/chomage/packages/cryptography"
 )
 
 var (
 	now     = time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
-	window  = auth.Window{Earliest: now, Latest: now}
+	window  = TimeWindow{Earliest: now, Latest: now}
 	version = Version{"home", "owner/access", "key-1", "plan-1"}
 )
 
@@ -52,25 +49,6 @@ func TestDefinitions(t *testing.T) {
 			t.Fatal(name, errs)
 		}
 	}
-}
-
-func authority(t *testing.T) *auth.Policy {
-	root := func(who string, c auth.Capability) auth.Root {
-		return auth.Root{ID: who, Grant: auth.Grant{Subject: who, Use: true, Capability: &c}}
-	}
-	set := auth.ApprovalSet{Scope: "home", Issuer: "root", Revision: 1, Grants: []auth.Root{
-		root("consumer", version.Receive()), root("custodian", version.Open("handle")), root("importer", version.Provision()),
-	}}
-	body, _ := json.Marshal(set)
-	p, err := (auth.Source{Publisher: "root"}).VerifyPolicy(t.Context(), "home", auth.Document{Publisher: "root", Bytes: body})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return p
-}
-func live(p *auth.Policy, who string, c auth.Capability) auth.Evidence {
-	return auth.Evidence{Scope: "home", Time: window, Policy: p, Complete: true, Mandatory: auth.Allowed,
-		Intent: &auth.Intent{Recipient: who, Capability: c, Session: "session"}}
 }
 
 func opener(t *testing.T) (crypto.Opener, string) {
@@ -121,13 +99,21 @@ func TestEnrollment(t *testing.T) {
 	store := &publisher{record: expected}
 	material := []byte(rand.Text())
 	n := 0
-	p := authority(t)
+	allowed := false
 	enrollment := Enrollment{Expected: expected, Store: store,
-		Authorize: func(context.Context, Reservation) (auth.Evidence, error) {
-			return live(p, "importer", version.Provision()), nil
+		Authorize: func(_ context.Context, actual Reservation) error {
+			if !allowed || actual != expected {
+				return fs.ErrPermission
+			}
+			return nil
 		},
 		Import: func(context.Context) ([]byte, error) { n++; return bytes.Clone(material), nil },
 	}
+	pass(t, enrollment, base.Blocked)
+	if n != 0 || store.record.Committed != nil {
+		t.Fatal("imported despite denied access")
+	}
+	allowed = true
 	pass(t, enrollment, base.Pending)
 	pass(t, enrollment, base.Converged)
 	if n != 1 {
@@ -162,7 +148,7 @@ type fixture struct {
 	request          *Recipient
 	custodian        Custodian
 	writes, accepted int
-	time             auth.Window
+	time             TimeWindow
 }
 
 func setup(t *testing.T) *fixture {
@@ -172,24 +158,14 @@ func setup(t *testing.T) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sum := sha256.Sum256(sealed)
-	digest := hex.EncodeToString(sum[:])
-	p := authority(t)
-	c := version.Receive()
-	r := Release{Version: version, Sources: Sources{"domain", "publisher", "verifier", "provider"},
-		Principal: "consumer", Session: "session", Releaser: "custodian", Handle: "handle",
-		Receiver: live(p, "consumer", c), Opening: live(p, "custodian", version.Open("handle"))}
-	op, owner, holder := auth.Endpoint{Capability: &c}, auth.Endpoint{Ref: version.Owner}, auth.Endpoint{Ref: r.Principal}
-	fact := func(by, rel string, s, o auth.Endpoint, inputs map[string]string) auth.Observation {
-		return auth.Observation{By: by, Relationship: auth.Relationship{Subject: s, Relation: apiVersion + "/" + rel, Object: o},
-			Status: auth.Status{State: "Present", Inputs: inputs, ValidUntil: "2030-01-01T01:00:00Z"}, Current: maps.Clone(inputs)}
-	}
-	r.Receiver.Facts = []auth.Observation{
-		fact("domain", "selected", op, owner, map[string]string{"account": "account", "credential": "id"}),
-		fact("publisher", "committed", op, owner, map[string]string{"account": "account", "credential": "id", "custody": "plan-1", "sealed": digest}),
-		fact("verifier", "assigned", holder, op, map[string]string{"session": "session", "assignment": "1", "account": "account"}),
-		fact("provider", "withinScope", holder, op, map[string]string{"credential": "id", "account": "account", "assignment": "1", "sealed": digest}),
-	}
+	r := Release{Version: version, Time: window, Until: now.Add(time.Hour),
+		Principal: "consumer", Session: "session", Releaser: "custodian", Handle: "handle"}
+	r.Selected.Account, r.Selected.Credential = "account", "id"
+	r.Committed.Account, r.Committed.Credential = "account", "id"
+	r.Committed.Custody, r.Committed.Digest = version.Custody, sha256.Sum256(sealed)
+	r.Assigned.By, r.Assigned.Account, r.Assigned.ID, r.Assigned.Session = "verifier", "account", "1", r.Session
+	r.Provider.Account, r.Provider.Credential = "account", "id"
+	r.Provider.Assignment, r.Provider.Digest = "1", r.Committed.Digest
 	f.release = r
 	ns := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "v1", "kind": "Namespace"}}
 	ns.SetName("vault")
@@ -234,7 +210,7 @@ func setup(t *testing.T) *fixture {
 	})
 	collection := Collection{API: api, Scope: "home", Namespace: "vault", UID: "vault-uid",
 		Authenticate: func(_ context.Context, q Request) (Assignment, error) {
-			return Assignment{Request: q, Principal: "consumer", Session: "session", Releaser: "custodian", Time: f.time, Until: now.Add(time.Hour), Cleanup: auth.Allowed}, nil
+			return Assignment{Request: q, Principal: "consumer", Session: "session", Releaser: "custodian", Time: f.time, Until: now.Add(time.Hour), Cleanup: true}, nil
 		},
 		Observe: func(context.Context, Assignment) (Release, error) { return f.release, nil }}
 	f.custodian = Custodian{collection, "custodian", "handle", o}
@@ -266,7 +242,7 @@ func TestDelivery(t *testing.T) {
 	if f.writes != 1 || f.accepted != 1 {
 		t.Fatal("repeated disclosure")
 	}
-	f.time = auth.Window{Earliest: now.Add(10 * time.Minute), Latest: now.Add(10 * time.Minute)}
+	f.time = TimeWindow{Earliest: now.Add(10 * time.Minute), Latest: now.Add(10 * time.Minute)}
 	pass(t, f.custodian, base.Pending)
 	pass(t, f.custodian, base.Converged)
 	if _, err := f.api.Resource(keys).Namespace("vault").Get(t.Context(), version.Name, metav1.GetOptions{}); err != nil {
@@ -280,26 +256,30 @@ func TestWithhold(t *testing.T) {
 		change func(*fixture)
 		want   base.State
 	}{
-		{"receive", func(f *fixture) { f.release.Receiver.Mandatory = auth.Blocked }, base.Blocked},
-		{"open", func(f *fixture) { f.release.Opening.Mandatory = auth.Blocked }, base.Blocked},
+		{"access denied", func(f *fixture) {
+			f.custodian.Observe = func(context.Context, Assignment) (Release, error) {
+				return Release{}, fs.ErrPermission
+			}
+		}, base.Blocked},
+		{"missing observer", func(f *fixture) { f.custodian.Observe = nil }, base.Unknown},
+		{"self assignment", func(f *fixture) { f.release.Assigned.By = f.release.Principal }, base.Unknown},
+		{"wrong opener", func(f *fixture) { f.release.Handle = "other" }, base.Blocked},
 		{"locked", func(f *fixture) { f.custodian.Opener.Close() }, base.Blocked},
-		{"different assignment", func(f *fixture) {
-			p := &f.release.Receiver.Facts[3]
-			p.Inputs["assignment"] = "2"
-			p.Current = maps.Clone(p.Inputs)
-		}, base.Unknown},
-		{"stale evidence", func(f *fixture) { f.release.Receiver.Facts[0].Current = nil }, base.Unknown},
+		{"different assignment", func(f *fixture) { f.release.Provider.Assignment = "2" }, base.Unknown},
+		{"different credential", func(f *fixture) { f.release.Selected.Credential = "other" }, base.Unknown},
+		{"different record", func(f *fixture) { f.release.Committed.Digest[0] ^= 1 }, base.Unknown},
+		{"unverified selection", func(f *fixture) { f.release.Selected.Account = "" }, base.Unknown},
+		{"expired", func(f *fixture) { f.release.Until = now }, base.Blocked},
 		{"time uncertainty", func(f *fixture) { f.time.Latest = now.Add(10 * time.Minute) }, base.Unknown},
 		{"replacement", func(f *fixture) { f.release.Principal = "other" }, base.Unknown},
 		{"revoked during opening", func(f *fixture) {
 			n := 0
 			f.custodian.Observe = func(context.Context, Assignment) (Release, error) {
 				n++
-				r := f.release
 				if n == 2 {
-					r.Receiver.Mandatory = auth.Blocked
+					return Release{}, fs.ErrPermission
 				}
-				return r, nil
+				return f.release, nil
 			}
 		}, base.Blocked},
 	} {
@@ -374,7 +354,7 @@ func TestLocalHandoff(t *testing.T) {
 	if err != nil || got.State != base.Converged || seen != 1 {
 		t.Fatal("local release failed")
 	}
-	f.release.Receiver.Mandatory = auth.Blocked
+	observe = func(context.Context) (Release, Key, error) { return Release{}, Key{}, fs.ErrPermission }
 	got, err = Local(t.Context(), f.custodian.Opener, observe, output)
 	if err != nil || got.State != base.Blocked || seen != 1 {
 		t.Fatal("unauthorized local handoff")

@@ -166,10 +166,10 @@ dependency. A failed inventory read cannot establish withdrawal.
 
 ## What does “when authorized” mean?
 
-**Open question.** Does the proposed [Authorization](authorization.md)
-model fit enrollment? Review it alongside [Credentials](credentials.md)
-using the example of `beacon`, whose Machine references the SSH key
-`beacon-ssh-1`. Declaring how to reach a host grants no permission to act.
+**Open question.** What access does enrollment need for each operation?
+Consider `beacon`, whose Machine references the SSH key `beacon-ssh-1`.
+Declaring how to reach a host grants no permission to act. Review these
+questions alongside [Credentials](credentials.md).
 
 - Who may request inspection of `beacon`, and who verifies that request?
 - Who may receive the key? If it grants root access, where can a narrower
