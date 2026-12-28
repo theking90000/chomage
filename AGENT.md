@@ -6,6 +6,9 @@ a time. Give both goals equal weight in every design decision.
 
 See [Engineering workflow](.github/engineering-workflow.md) for task scope,
 proportionate verification and review against the agreed design.
+Start with the [system design](.github/design/README.md) for operator
+outcomes, agent interactions and open questions. Treat proposals as
+candidates until their contracts are agreed.
 
 ## Philosophy
 

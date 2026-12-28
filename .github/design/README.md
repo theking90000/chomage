@@ -1,0 +1,52 @@
+# Chomage, from desired outcomes to independent agents
+
+**Design proposal for `next`.** An operator should be able to describe an
+entire infrastructure in one private Git repository. A maintainer should
+be able to explain one small feedback loop at a time.
+
+Start with a change an operator can see. Follow the evidence back to the
+agents responsible for it. Chomage earns its place wherever the public
+contracts of existing tools leave a condition without an owner.
+
+```text
+ Operator, editor or automation
+              |
+              | accepted change
+              v
+    Versioned declarations                Evidence for the operator
+              |                                       ^
+              | pull                                  | observe
+              v                                       |
+      Independent agents <---- fresh facts ----- Actual systems
+              |                                       ^
+              +--------- owned corrections -----------+
+```
+
+This picture describes the GitOps product. The same reasoning applies to
+one agent working from a single declaration without Git, a cluster or a
+shared API.
+
+## Start here
+
+| Question | Read |
+|---|---|
+| What should an operator be able to do? | [Five outcomes](outcomes.md) |
+| What does one agent promise? | [The feedback loop](agent.md) |
+| Where does an agent get its inputs and powers? | [The environment](environment.md) |
+| How can small loops work together? | [Composition and interaction](composition.md) |
+| When should Chomage own new code? | [The deletion test](deletion-test.md) |
+
+## How to read the designs
+
+An **owner** is responsible for a specific effect within a scope. A name
+in a diagram can stand for an existing tool, a person, a small reconciler
+or an entire composition. An arrow names an interaction. Its direction
+alone gives no authority and imposes no startup order.
+
+Examples use synthetic names. They describe contracts to assess. A box
+does not commit the project to a package, service or CRD. A question marked
+**Open** identifies a decision or missing proof that matters to the outcome.
+
+The [operator and maintainer objectives](../../AGENT.md#philosophy) are
+the review criteria. The existing code is one candidate for delivering
+them. These documents make no claims about what a released binary supports.
