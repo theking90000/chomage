@@ -56,6 +56,7 @@ below explore one installation from different points of view.
 | Question | Read |
 |---|---|
 | Which actor is actually involved? | [Identity](identity.md) |
+| Should unlocking an identity require a reconciler? | [Sessions and renewal](session.md) |
 | What makes this particular change permissible? | [Conditions on an effect](permission.md) |
 | Is a separate policy, grant or relationship needed? | [Try removing all three](policy.md) |
 | Can a writer act indirectly through another agent? | [Indirect access](indirect-access.md) |
@@ -94,7 +95,8 @@ separately.
 [first access](initial-access.md), [child lifetimes](lifetime.md),
 [interactions across targets](two-targets.md) and [ownership handover](handover.md).
 Use [feedback and progress](progress.md) to explain why an arrangement
-settles or stalls. Try [removing the common runtime](execution.md).
+settles or stalls. Try [removing the common runtime](execution.md) and
+[disconnecting the original computer](absence.md).
 
 ## Reach an application
 

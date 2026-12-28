@@ -51,7 +51,7 @@ Move selected responsibilities to agents with their own access to the
 required inputs and targets. Prove that the previous writers can no longer
 compete for the same effects.
 
-**Acceptance.** Disconnect the computer. Commit an ordinary release update,
+**Acceptance.** [Disconnect the computer](absence.md). Commit an ordinary release update,
 restart the responsible agents and introduce drift in a managed field.
 They apply the update and correct the drift without an interactive unlock.
 They preserve unrelated fields.

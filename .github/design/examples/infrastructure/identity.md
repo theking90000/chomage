@@ -55,4 +55,5 @@ across independent issuers, identify the verifier that could actually
 prove it. Until that is known, a generic Identity declaration would supply
 a name without resolving the trust question.
 
-See [the environment](environment.md) and [authority over effects](permission.md).
+See [opening and renewing a session](session.md),
+[the environment](environment.md) and [authority over effects](permission.md).
