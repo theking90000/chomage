@@ -36,8 +36,9 @@ that the API accepted a write. Reading a field named `verified` cannot
 establish who wrote it. Ordinary declarations cannot appoint their own
 trusted verifier.
 
-See [definitions](definitions.md) for schema changes and
-[ownership](ownership.md) for the limits of each writer.
+See [definitions](definitions.md) for schema changes,
+[ownership](ownership.md) for the limits of each writer and
+[a reader's decision](observations.md) for the evidence it can trust.
 
 ## Where the boundary lies
 
@@ -65,6 +66,7 @@ the same API would grant authority by accident.
 A fresh API may be empty while declarations are being replayed. Secrets,
 destructive confirmations, ownership records and irreplaceable data need
 independent durability wherever their loss would change a decision.
+Try [ending a session and losing all temporary state](temporary-api.md).
 
 **Open.** For each deployment, establish which evidence the service actually
 protects. If it cannot prove the identity of a writer or [completeness of

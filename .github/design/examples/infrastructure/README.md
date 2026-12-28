@@ -43,7 +43,8 @@ marks a decision or missing proof.
 |---|---|
 | Publish an edit | [Authoring](authoring.md), [Git publication](git.md), [checkout](checkout.md), [what the repository can prove](repository-boundary.md) |
 | Change Git hosts | [Host requirements](git-host.md), [source transfer](move-source.md), [self-hosting](self-hosting.md) |
-| Share observations | [Resources](resources.md), [definitions](definitions.md), [complete sets](publication.md), [broken input](partial.md), [activation](activation.md) |
+| Share observations | [Resources](resources.md), [temporary API](temporary-api.md), [trusted observations](observations.md) |
+| Publish related inputs | [Definitions](definitions.md), [complete sets](publication.md), [broken input](partial.md), [activation](activation.md) |
 | Limit powers | [Identity](identity.md), [sessions](session.md), [permission](permission.md), [delegation](delegation.md), [indirect access](indirect-access.md) |
 | Check a decision | [Removing policy records](policy.md), [expiry](expiry.md), [confirmation](confirmation.md), [recovered history](history.md) |
 | Manage credentials | [Versions](credentials.md), [creation](credential-creation.md), [publication](credential-publication.md), [rotation](credential-rotation.md) |
