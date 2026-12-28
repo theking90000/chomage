@@ -1,0 +1,108 @@
+import { Story, Intro, Feature, Gallery, Art, Exit } from "@/sections/story";
+import { ScrollScene } from "@/sections/story/Scene";
+import { Kicker } from "@/components/Kicker";
+
+export const metadata = {
+  title: "Architecture — Chomage",
+  description:
+    "Meet the helpers behind your machines, private networks and apps.",
+  alternates: { canonical: "/architecture" },
+};
+export default function Architecture() {
+  return (
+    <Story>
+      <Intro
+        label="Architecture"
+        title="Meet the"
+        accent="team."
+        text="Small helpers work together to look after your servers."
+        art="studio"
+        points={["Helpers", "Your server"]}
+      />
+      <Gallery
+        id="first"
+        number="01"
+        label="The workshop"
+        title="Everyone has a job."
+        variant="crew"
+        items={[
+          ["claw", "Machines", "Keep each server ready."],
+          ["dish", "Networks", "Connect your machines."],
+          ["belt", "Applications", "Keep your apps running."],
+        ]}
+      />
+      <Feature
+        number="02"
+        label="Cooperation"
+        title="Word gets around."
+        text="When a server is ready, every helper can see it on a shared noticeboard."
+        scene="switchboard"
+        reverse
+      >
+        <Art name="phone" />
+        <span className="pin">Home ready</span>
+        <span className="pin">Paris ready</span>
+      </Feature>
+      <Feature
+        number="03"
+        label="Your website"
+        title="One site. Two homes."
+        text="Each server runs a copy of your website. One private connection links them."
+        scene="twins"
+        tone="ice"
+      >
+        <Art name="web" />
+        <Art name="house" />
+        <Art name="rack" />
+        <svg viewBox="0 0 100 80" aria-hidden="true">
+          <path d="M50 20V42H21V61H79V42H50" />
+        </svg>
+      </Feature>
+      <ScrollScene kind="handover">
+        <div className="wrap">
+          <div className="head spread">
+            <div>
+              <Kicker number="04">Independence</Kicker>
+              <h2>Close your laptop.</h2>
+            </div>
+            <p>
+              Chomage can start on your computer. Once your servers take over,
+              they look after themselves.
+            </p>
+          </div>
+          <div className="transfer">
+            <Art name="notebook" />
+            <Art name="closed" />
+            <Art name="cluster" />
+            <i />
+            <div>
+              <Art name="machines" />
+              <Art name="networks" />
+              <Art name="apps" />
+            </div>
+          </div>
+        </div>
+      </ScrollScene>
+      <Feature
+        number="05"
+        label="Growth"
+        title="Room to grow."
+        text="Start at home. Add a rented server in another city when you need more space."
+        scene="growth"
+        reverse
+        tone="cream"
+      >
+        <Art name="house" />
+        <span className="pin">At home</span>
+        <span className="pin">Paris</span>
+        <Art name="rack" />
+      </Feature>
+      <Exit
+        title="Choose your team."
+        link="Explore packages"
+        href="/packages"
+        art="case"
+      />
+    </Story>
+  );
+}

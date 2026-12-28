@@ -1,0 +1,113 @@
+.reconcileLoop {
+  background: #ede9ff;
+  padding: clamp(64px, 7vw, 124px) 0;
+}
+.reconcileLoop .wrap {
+  display: grid;
+  grid-template-columns: 49% 45%;
+  gap: 6%;
+  align-items: center;
+}
+.reconcileLoop .side {
+  grid-column: 2;
+  grid-row: 1;
+}
+.reconcileLoop .num {
+  background: #fffaf0;
+}
+.cycle {
+  width: min(100%, 620px);
+  justify-self: center;
+  position: relative;
+  aspect-ratio: 1;
+  container-type: inline-size;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(#57449833 1px, transparent 1.3px) center/18px 18px;
+  mask-image: radial-gradient(circle, black 70%, transparent 100%);
+}
+.cycle svg,
+.cyclePointer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  color: var(--blue);
+}
+.motion-enabled .cyclePointer {
+  transition: transform 0.75s cubic-bezier(0.45, 0, 0.25, 1);
+}
+.cyclePointer:before {
+  content: "";
+  position: absolute;
+  top: 15%;
+  left: 50%;
+  translate: -50% -50%;
+  width: 4%;
+  aspect-ratio: 1;
+  background: #ff782f;
+  border: 2px solid white;
+  border-radius: 50%;
+}
+.cycle[data-done="true"] .cyclePointer {
+  visibility: hidden;
+}
+.cycle span {
+  position: absolute;
+  translate: -50% -50%;
+  background: #fffaf2;
+  border: 2px solid var(--ink);
+  box-shadow: 0 0.7cqw var(--ink);
+  border-radius: 5cqw;
+  font: 700 4.3cqw var(--display);
+  padding: 1.55cqw 3cqw;
+}
+.cycle span:nth-of-type(1) {
+  left: 50%;
+  top: 15%;
+}
+.cycle span:nth-of-type(2) {
+  left: 85%;
+  top: 50%;
+}
+.cycle span:nth-of-type(3) {
+  left: 50%;
+  top: 85%;
+}
+.cycle span:nth-of-type(4) {
+  left: 15%;
+  top: 50%;
+}
+.cycle span[data-current="true"] {
+  background: var(--blue);
+  color: white;
+}
+.cycleSite {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 1cqw;
+}
+.cycleSite img {
+  width: 35cqw;
+  height: auto;
+  filter: drop-shadow(0 2cqw 2cqw #37256125);
+}
+.cycleSite strong {
+  font: 700 4cqw var(--display);
+}
+.cycle[data-done="true"] strong {
+  color: #116434;
+}
+@media (max-width: 850px) {
+  .reconcileLoop .wrap {
+    grid-template-columns: 100%;
+    gap: 30px;
+  }
+  .reconcileLoop .side {
+    grid-column: 1;
+  }
+  .cycle {
+    max-width: 470px;
+  }
+}

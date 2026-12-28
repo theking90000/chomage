@@ -1,208 +1,118 @@
-#vpn .num {
-  background: #b9edd2;
-}
 #vpn {
-  grid-template-columns: 1.24fr 0.86fr;
-  gap: 7%;
+  background: #e8e4ff;
+  overflow: hidden;
+  padding: clamp(64px, 7vw, 125px) 0;
 }
-#vpn .side {
+.tunnelLayout {
+  display: grid;
+  grid-template-columns: 55% 41%;
+  gap: 4%;
+  align-items: center;
+}
+.tunnelLayout .side {
   grid-column: 2;
   grid-row: 1;
 }
-.vpnboard {
-  background:
-    radial-gradient(ellipse at 50% 100%, #f2fff9 0%, transparent 90%), #cdf2e2;
-  padding: 4% 2.5% 5%;
-  grid-row: 1;
-  grid-column: 1;
+#vpn .num {
+  background: #fffaf0;
 }
-.mapinner {
+#vpn em,
+#updates em {
+  font-style: normal;
+  color: var(--blue);
+}
+#vpn h2 {
+  font-size: clamp(43px, 4.7vw, 81px);
+}
+.tunnelArt {
   position: relative;
-  aspect-ratio: 1.44;
+  isolation: isolate;
 }
-.route {
+.tunnelArt img {
   width: 100%;
-  height: 100%;
+  height: auto;
+  display: block;
+  filter: drop-shadow(0 20px 16px #2c165821);
+}
+.tunnelArt:before {
+  content: "";
   position: absolute;
-  inset: 0;
+  inset: -12% -3%;
+  z-index: -1;
+  background: radial-gradient(#493a8a40 1px, transparent 1.15px) center/18px
+    18px;
+  mask-image: radial-gradient(ellipse, #000 38%, transparent 73%);
 }
-.route path {
-  fill: none;
-  stroke: #108458;
-  stroke-width: 3;
-  stroke-linecap: round;
-  stroke-dasharray: 6 9;
-  animation: dash 5s linear infinite;
-}
-.route .lastpath {
-  stroke: #82978c;
-  animation: none;
-}
-#map.linking .lastpath,
-#map.connected .lastpath {
-  stroke: #574aff;
-  animation: dash 3s linear infinite;
-}
-#map.connected .lastpath {
-  stroke: #108458;
-  animation-duration: 5s;
-}
-.site {
-  position: absolute;
-  width: 34%;
-  text-align: center;
-  display: grid;
-  justify-items: center;
-  gap: 4px;
-  line-height: 1.22;
-}
-.site .model {
-  width: 76%;
-  margin-bottom: 5px;
-}
-.site b {
-  font: 700 clamp(17px, 1.35vw, 23px)/1.2 var(--display);
-  letter-spacing: -0.025em;
-}
-.site span {
-  font-size: clamp(13px, 1vw, 17px);
-  color: #36544a;
-}
-.site.relay {
-  left: 33%;
-  top: 0;
-}
-.site.relay .model {
-  width: 64%;
-}
-.homebase {
-  left: 0;
-  bottom: 0;
-}
-.cafe {
-  right: 0;
-  bottom: 0;
-}
-.tunnel {
+.journey {
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 9px;
-  border-radius: 40px;
-  padding: 9px 16px;
-  background: #ffffffdf;
-  box-shadow: 0 3px 15px #132a2112;
+  gap: 12px;
+  width: min(100%, 360px);
+  margin-top: 32px;
+  font: 650 clamp(15px, 1.3vw, 20px) var(--display);
+}
+.journey svg {
+  width: 23px;
+  fill: none;
+  stroke: var(--blue);
+  stroke-width: 2;
+}
+.journey i {
+  height: 2px;
+  flex: 1;
+  background: var(--blue);
+  position: relative;
+}
+.journey i:after {
+  content: "";
+  background: var(--blue);
+  border-radius: 50%;
+  width: 9px;
+  height: 9px;
   position: absolute;
+  top: -3.5px;
   left: 50%;
-  top: 76%;
-  transform: translate(-50%, -50%);
-  white-space: nowrap;
-  font-size: 14px;
-  font-weight: 600;
+  box-shadow: 0 0 0 4px #c8bfff;
 }
-.tunnel .dot {
-  background: #8c9295;
+.motion-enabled .journey:not([data-step="0"]) i:after {
+  animation: travel 3.2s ease-in-out infinite;
 }
-.connected .dot {
-  background: #13b96a;
+.motion-enabled .journey i:last-of-type:after {
+  animation-delay: 1.6s;
 }
-.linking .dot {
-  background: #6751f0;
-}
-.connected .tunnel {
-  box-shadow: 0 0 0 6px #47c78626;
-}
-.cafe .model {
-  transition:
-    opacity 0.6s,
-    translate 0.65s;
-}
-#map.waiting .cafe .model {
-  opacity: 0.25;
-  translate: 0 12px;
-}
-.tunnel {
-  transition: box-shadow 0.3s;
-}
-
-@media (max-width: 1050px) {
-  .site span {
-    font-size: 12px;
+@keyframes travel {
+  0%,
+  50%,
+  100% {
+    opacity: 0;
   }
-  .tunnel {
-    font-size: 12px;
-    padding: 7px 10px;
+  0% {
+    left: 0;
   }
-  .site b {
-    font-size: 16px;
+  8%,
+  42% {
+    opacity: 1;
+  }
+  50% {
+    left: 95%;
   }
 }
-@media (max-width: 900px) {
-  #vpn {
-    grid-template-columns: 100%;
-    gap: 34px;
+@media (max-width: 850px) {
+  .tunnelLayout {
+    display: flex;
+    flex-direction: column;
+    gap: 40px;
   }
-  #vpn .side {
-    grid-row: 1;
-    grid-column: 1;
+  .tunnelLayout .side {
+    width: 100%;
   }
-  #vpn .vpnboard {
-    grid-row: 2;
+  #vpn h2 {
+    font-size: clamp(39px, 10.5vw, 60px);
   }
-  .mapinner {
-    max-width: 590px;
-    margin: auto;
+  .tunnelArt {
+    max-width: 620px;
   }
-  .site b {
-    font-size: 18px;
-  }
-  .site span {
-    font-size: 14px;
-  }
-}
-@media (max-width: 620px) {
-  .vpnboard {
-    padding: 18px 3px 23px;
-  }
-  .mapinner {
-    aspect-ratio: 1.15;
-  }
-  .site.relay {
-    width: 44%;
-    left: 28%;
-  }
-  .site .model {
-    width: 88%;
-  }
-  .site.relay .model {
-    width: 56%;
-  }
-  .site b {
-    font-size: 14px;
-  }
-  .site span {
-    font-size: 11.5px;
-  }
-  .tunnel {
-    font-size: 11px;
-    padding: 7px 9px;
-    gap: 5px;
-    top: 69%;
-  }
-  .tunnel .dot {
-    height: 6px;
-    width: 6px;
-  }
-}
-@media (max-width: 370px) {
-  .site b {
-    font-size: 13px;
-  }
-  .site span {
-    font-size: 10px;
-  }
-  .tunnel {
-    font-size: 10px;
-    padding: 6px 7px;
+  .journey {
+    margin-top: 20px;
   }
 }

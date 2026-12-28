@@ -1,230 +1,177 @@
 #mesh {
-  display: grid;
-  grid-template-columns: 37% 62%;
-  gap: 1%;
-  align-items: center;
-  padding-block: clamp(64px, 7.8vw, 130px);
+  padding-block: clamp(64px, 7vw, 118px);
+  text-align: center;
+}
+#mesh .kicker {
+  justify-content: center;
+  margin-bottom: 20px;
 }
 #mesh .num {
-  background: #dcd3ff;
+  background: #ffdfa8;
 }
-#mesh h2 {
-  max-width: 11ch;
+#mesh h2 span {
+  color: var(--blue);
 }
 #mesh p {
+  font-size: clamp(17px, 1.42vw, 24px);
+  color: #49484b;
+  max-width: 45ch;
+  margin: 22px auto 0;
+  line-height: 1.4;
   text-wrap: balance;
-  max-width: 26ch;
-  margin-bottom: 0;
 }
-
-#fabric {
+.cityscape {
+  position: relative;
+  isolation: isolate;
+  aspect-ratio: 2.22;
+  max-width: 1260px;
+  margin: clamp(20px, 2.4vw, 48px) auto 0;
+}
+.cityscape:before {
+  content: "";
+  position: absolute;
+  inset: -4% -3%;
+  z-index: -1;
+  background: radial-gradient(#493a8a38 1px, transparent 1.15px) center/18px
+    18px;
+  mask-image: radial-gradient(ellipse, #000 38%, transparent 73%);
+}
+.island {
+  position: absolute;
+  width: 23%;
+  margin: 0;
+  top: 3%;
+  left: 4%;
+}
+.island-berlin {
+  left: auto;
+  right: 4%;
+}
+.island-home {
+  width: 26%;
+  left: 37%;
+  top: 26%;
+}
+.island img {
+  display: block;
   width: 100%;
-  max-width: max(600px, 132svh);
-  justify-self: center;
-  background:
-    radial-gradient(#4d32951e 1px, transparent 1px) 0 0 / 18px 18px,
-    #f1ecff;
+  height: auto;
+  filter: drop-shadow(0 1.2vw 0.65vw #3822421c);
 }
-#fabric .ports {
+.island:before {
+  content: "";
+  position: absolute;
+  bottom: -4%;
+  left: 3%;
+  width: 94%;
+  height: 13%;
+  border-radius: 50%;
+  background: radial-gradient(ellipse, #38225535, transparent 70%);
+  filter: blur(5px);
+  z-index: -1;
+}
+.island figcaption {
+  position: absolute;
+  top: 108%;
+  left: 50%;
+  translate: -50% 0;
+  font: 650 clamp(16px, 1.52vw, 25px)/1.2 var(--display);
+  letter-spacing: -0.03em;
+}
+.cityscape .routes {
+  position: absolute;
+  inset: 0;
   width: 100%;
+  height: 100%;
+  fill: none;
+  stroke-linecap: round;
+  stroke-width: 3;
+  stroke: var(--blue);
 }
-#fabric .sites {
-  filter: drop-shadow(0 16px 14px #2c164629);
+.routes path {
+  vector-effect: non-scaling-stroke;
 }
-#fabric .parcel {
-  filter: drop-shadow(0 7px 5px #240e3966);
+.routes .signal,
+.routes .return {
+  stroke: #ff6b22;
+  stroke-width: 8;
+  stroke-dasharray: 1 99;
+  stroke-dashoffset: -57;
 }
-#fabric .parcel use {
-  transform: translateX(-112px);
+.routes .return {
+  stroke: var(--blue);
+  stroke-width: 6;
+  stroke-dashoffset: -38;
 }
-#fabric .leftLink,
-#fabric .rightLink {
-  --movement: visitServer;
-  offset-distance: 50%;
-  offset-rotate: 0deg;
+.cityscape[data-active="true"] .signal,
+.cityscape[data-active="true"] .return {
+  animation: city-route 4.5s cubic-bezier(0.36, 0.1, 0.64, 0.9) infinite;
 }
-#fabric .leftLink {
-  offset-path: url(#paris-link);
+.cityscape[data-active="true"] .return {
+  animation-direction: reverse;
+  animation-delay: -1.3s;
 }
-#fabric .rightLink {
-  offset-path: url(#berlin-link);
+.cityscape[data-active="true"] g + g .signal {
+  animation-delay: -2.3s;
 }
-#fabric .homeLink {
-  --movement: homeTransit;
-  opacity: 0;
+.cityscape[data-active="true"] g + g .return {
+  animation-delay: -3.6s;
 }
-#fabric .stranger {
-  --movement: deniedTransit;
-  opacity: 0;
-}
-#fabric .refused {
-  --movement: blockShield;
-  opacity: 0;
-}
-#fabric .allowed {
-  --movement: acceptShield;
-}
-#fabric .rightLink use {
-  transform: translateX(-2128px);
-}
-#fabric[data-active="true"] :is(.parcel, .refused, .allowed) {
-  animation: var(--movement) 9s linear 0.92s infinite both;
-}
-#fabric[data-active="true"] .parcel use {
-  animation: turnPacket 2.25s steps(18) 0.92s infinite alternate both;
-}
-#fabric[data-active="true"] .rightLink use {
-  animation-direction: alternate-reverse;
-}
-@keyframes turnPacket {
+@keyframes city-route {
   from {
-    transform: translateX(-112px);
+    stroke-dashoffset: 0;
   }
   to {
-    transform: translateX(-2128px);
+    stroke-dashoffset: -100;
   }
 }
-/* A lock travels up from the house, through the gateway and out to the two sites.
-   Its return follows the same connections in reverse. */
-@keyframes homeTransit {
-  0%,
-  72%,
-  100% {
-    opacity: 0;
-    transform: translate(640px, 620px) scale(0.3);
-  }
-  3%,
-  69% {
-    opacity: 1;
-    transform: translate(640px, 580px);
-  }
-  8%,
-  64% {
-    opacity: 1;
-    transform: translate(640px, 554px);
-  }
-  10%,
-  62% {
-    opacity: 0;
-    transform: translate(640px, 512px) scale(0.3);
-  }
-  12%,
-  60% {
-    opacity: 0;
-    transform: translate(640px, 412px) scale(0.3);
-  }
-  15%,
-  57% {
-    opacity: 1;
-    transform: translate(640px, 374px);
-  }
-  18%,
-  54% {
-    opacity: 1;
-    transform: translate(640px, 344px);
-  }
-  21%,
-  51% {
-    opacity: 0;
-    transform: translate(640px, 292px) scale(0.3);
-  }
+.cityscape .compact {
+  display: none;
 }
-@keyframes visitServer {
-  0%,
-  21%,
-  51%,
-  100% {
-    opacity: 0;
-    offset-distance: 0%;
-  }
-  24%,
-  48% {
-    opacity: 1;
-    offset-distance: 20%;
-  }
-  32%,
-  40% {
-    opacity: 1;
-    offset-distance: 76%;
-  }
-  35%,
-  37% {
-    opacity: 0;
-    offset-distance: 96%;
-  }
-}
-@keyframes deniedTransit {
-  0%,
-  77% {
-    opacity: 0;
-    transform: translate(640px, 292px) scale(0.35);
-  }
-  80% {
-    opacity: 1;
-    transform: translate(640px, 342px);
-  }
-  85% {
-    opacity: 1;
-    transform: translate(640px, 371px);
-  }
-  88% {
-    opacity: 1;
-    transform: translate(640px, 345px) rotate(12deg);
-  }
-  91%,
-  100% {
-    opacity: 0;
-    transform: translate(640px, 294px) rotate(20deg) scale(0.55);
-  }
-}
-@keyframes acceptShield {
-  0%,
-  8%,
-  21%,
-  59%,
-  72%,
-  100% {
-    opacity: 0;
-  }
-  10%,
-  18%,
-  61%,
-  69% {
-    opacity: 1;
-  }
-}
-@keyframes blockShield {
-  0%,
-  84%,
-  99%,
-  100% {
-    opacity: 0;
-  }
-  86%,
-  96% {
-    opacity: 1;
-  }
-}
-@media (max-width: 850px) {
-  #mesh {
-    grid-template-columns: 100%;
-    gap: 32px;
-  }
-  #fabric {
-    width: 100%;
-    max-width: 590px;
-    margin: auto;
-  }
-  #mesh h2 {
-    max-width: 100%;
+@media (max-width: 740px) {
+  #mesh h2 span {
+    display: block;
   }
   #mesh p {
-    max-width: 38ch;
+    max-width: 34ch;
     margin-top: 16px;
   }
-}
-@media (max-width: 540px) {
-  #mesh h2 {
-    max-width: 11ch;
+  .cityscape {
+    aspect-ratio: 1.02;
+    margin-top: 32px;
+  }
+  .cityscape .wide {
+    display: none;
+  }
+  .cityscape .compact {
+    display: block;
+    stroke-width: 2;
+  }
+  .routes .signal,
+  .routes .return {
+    stroke-width: 5;
+  }
+  .island {
+    top: 0;
+    width: 38%;
+    left: 1%;
+  }
+  .island-berlin {
+    left: auto;
+    right: 1%;
+  }
+  .island-home {
+    width: 39%;
+    left: 30.5%;
+    top: 51%;
+  }
+  .island figcaption {
+    top: 106%;
+  }
+  .island:not(.island-home) figcaption {
+    left: 28%;
+  }
+  .island-berlin.island figcaption {
+    left: 74%;
   }
 }

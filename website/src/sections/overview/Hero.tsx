@@ -14,7 +14,7 @@ const layers = [
   },
   {
     href: "#vpn",
-    label: "WireGuard",
+    label: "Private network",
     x: 194,
     y: 274,
     lead: "150 230H70",
@@ -22,7 +22,7 @@ const layers = [
   },
   {
     href: "#cluster",
-    label: "Talos OS",
+    label: "Servers",
     x: 389,
     y: 416,
     lead: "420 385H475",
@@ -78,8 +78,8 @@ export function Hero() {
             Your stack, <span>in sync.</span>
           </h1>
           <p>
-            Manage machines, private networks, and Kubernetes apps from one Git
-            repository.
+            Connect your servers, run your favorite apps and manage it all from
+            one Git repository.
           </p>
           <div className="actions row">
             <a className="btn" href="#cluster">

@@ -1,5 +1,6 @@
 "use client";
 import Link from "next/link";
+import Image from "next/image";
 import { Fragment, useRef, useState } from "react";
 import { Icon } from "@/components/Icon";
 import { Kicker } from "@/components/Kicker";
@@ -8,8 +9,8 @@ import "./servers.css";
 
 const machines = [
   { model: "desktop", label: "Spare", type: "PC" },
-  { model: "mini", label: "Home", type: "server" },
-  { model: "rental", label: "Rented", type: "server" },
+  { model: "house", label: "Home", type: "server" },
+  { model: "rack", label: "Rented", type: "server" },
 ];
 const joinTimes = [350, 1200];
 
@@ -29,7 +30,18 @@ function Fleet() {
               </div>
             )}
             <div className="machine">
-              <i aria-hidden="true" className={`model ${model}`} />
+              <Image
+                className={"unit unit-" + model}
+                width={600}
+                height={600}
+                src={
+                  model === "desktop"
+                    ? "/images/models/desktop.webp"
+                    : "/images/story/" + model + ".webp"
+                }
+                alt=""
+                unoptimized
+              />
               <h3>
                 {label} <span>{type}</span>
               </h3>
@@ -97,7 +109,7 @@ export function Servers() {
     >
       <div className="head">
         <Kicker number="01">Servers</Kicker>
-        <h2 id="servers-title">Connect your existing servers.</h2>
+        <h2 id="servers-title">Start with what you have.</h2>
       </div>
       <Fleet />
       <Requirements />

@@ -10,7 +10,7 @@ export function Footer() {
 
   return (
     <footer className="site-footer wrap spread">
-      <Brand />
+      <Brand href="/" />
       <div className="row">
         <button id="motion" className="more" type="button" onClick={toggle}>
           {paused ? "Resume motion" : "Pause motion"}

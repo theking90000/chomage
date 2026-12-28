@@ -1,111 +1,64 @@
 "use client";
-
-import { Fragment } from "react";
-import { Icon } from "@/components/Icon";
+import Image from "next/image";
 import { Kicker } from "@/components/Kicker";
 import { useSequence } from "@/hooks/useDemo";
 import "./healing.css";
 
-const phases = [
-  { at: 0, label: "In sync", ready: 3 },
-  { at: 600, label: "Copy lost", ready: 2, action: "Detect" },
-  { at: 1550, label: "One short", ready: 2, action: "Compare" },
-  { at: 2650, label: "Starting…", ready: 2, action: "Replace" },
-  { at: 4100, label: "Checking…", ready: 2, action: "Check" },
-  { at: 5700, label: "In sync", ready: 3 },
-];
-const transitionsMs = phases.slice(1).map(({ at }) => at);
-const actions = phases.flatMap(({ action }) => (action ? [action] : []));
-const target = phases[0].ready;
-
-function ReplicaChart({
-  started,
-  complete,
-}: {
-  started: boolean;
-  complete: boolean;
-}) {
-  return (
-    <div className="plot">
-      <div className="spread">
-        <div className="row legend">
-          <span>Running</span>
-          <span>Target</span>
-        </div>
-        <span className="micro">Time →</span>
-      </div>
-      <svg
-        viewBox="0 0 400 75"
-        preserveAspectRatio="none"
-        role="img"
-        aria-label="The number of running copies drops from three to two and returns to the target of three."
-      >
-        <path
-          d="M0 17H400"
-          stroke="#18182085"
-          strokeWidth="2"
-          strokeDasharray="4 5"
-        />
-        <path d="M0 59H400" stroke="#18182055" strokeDasharray="4 5" />
-        <path
-          className={started && !complete ? "trace" : undefined}
-          d={started ? "M0 17H65V59H335V17H400" : "M0 17H400"}
-          pathLength="1"
-          fill="none"
-          stroke="var(--blue)"
-          strokeWidth="3"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          vectorEffect="non-scaling-stroke"
-        />
-      </svg>
-    </div>
-  );
-}
-
+const times = [1400, 3000, 4900, 6300];
+const stages = ["Running", "Offline", "Replacing", "Checking", "Running"];
 export function SelfHealing() {
-  const { ref, step } = useSequence<HTMLDivElement>(transitionsMs);
-  const phase = phases[step];
-
+  const { ref, step } = useSequence<HTMLDivElement>(times);
   return (
-    <section className="block split wrap" id="how" aria-labelledby="how-title">
-      <div className="side">
-        <Kicker number="06">Self-healing</Kicker>
-        <h2 id="how-title">What if it crashes?</h2>
-        <p>
-          You want three copies of your site running. If one fails, Kubernetes
-          starts a replacement.
-        </p>
-      </div>
-      <div ref={ref} className="board" id="loop" data-action={phase.action}>
-        <div className="spread">
-          <b id="count">
-            <span>Copies running</span> {phase.ready} / {target}
-          </b>
-          <span className={phase.ready === target ? "pill" : "pill alert"}>
-            <i className="dot" aria-hidden="true" />
-            {phase.label}
-          </span>
+    <section id="how" aria-labelledby="healing-title">
+      <div className="wrap">
+        <div className="head spread">
+          <div>
+            <Kicker number="06">Self-healing</Kicker>
+            <h2 id="healing-title">Still open for business.</h2>
+          </div>
+          <p>
+            One copy of your shop crashes. The other two keep serving visitors
+            while Kubernetes replaces it.
+          </p>
         </div>
-        <div className="center pods" aria-hidden="true">
-          {Array.from({ length: target }, (_, index) => (
-            <div key={index} className="pod" />
-          ))}
+        <div ref={ref} className="storefront" data-step={step}>
+          <div className="shopWindow">
+            <Image
+              src="/images/story/storefront.webp"
+              alt="An online shop on a computer with a striped awning"
+              width={1254}
+              height={1254}
+              unoptimized
+            />
+            <strong>Shop online</strong>
+          </div>
+          <svg
+            className="feeds"
+            aria-hidden="true"
+            viewBox="0 0 300 300"
+            preserveAspectRatio="none"
+          >
+            {[44, 150, 256].map((y) => (
+              <g key={y}>
+                <path d={"M0 150 C150 150 148 " + y + " 300 " + y} />
+                <path
+                  className="delivery"
+                  pathLength="100"
+                  d={"M0 150 C150 150 148 " + y + " 300 " + y}
+                />
+              </g>
+            ))}
+          </svg>
+          <div className="shopCopies">
+            {[1, 2, 3].map((n) => (
+              <div key={n}>
+                <i aria-hidden="true" />
+                <span>Copy 0{n}</span>
+                <b>{n === 2 ? stages[step] : "Running"}</b>
+              </div>
+            ))}
+          </div>
         </div>
-        <div className="steps">
-          {actions.map((action, index) => (
-            <Fragment key={action}>
-              <b className={action === phase.action ? "on" : undefined}>
-                {action}
-              </b>
-              <Icon name={index === actions.length - 1 ? "i-loop" : "arr"} />
-            </Fragment>
-          ))}
-        </div>
-        <ReplicaChart
-          started={step > 0}
-          complete={step === transitionsMs.length}
-        />
       </div>
     </section>
   );
