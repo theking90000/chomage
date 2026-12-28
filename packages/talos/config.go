@@ -1,4 +1,5 @@
-// Package talos builds native Talos configurations and calls one Talos API.
+// Package talos maintains the Cluster and TalosConfiguration definitions,
+// builds native Talos configurations and calls the Talos API.
 package talos
 
 import (

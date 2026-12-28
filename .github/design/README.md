@@ -91,12 +91,11 @@ provides access to a shared API for a single child. That child is a
            |-- Git                  publishes declarations
            |-- Machine              maintains its definition
            |-- Credentials          maintains its definition
-           |-- Cluster              maintains its definition
-           |-- TalosConfiguration   maintains its definition
+           |-- Talos                maintains Cluster and TalosConfiguration definitions
            +-- Identity             supplies unlocked age identities
                 +-- Group
                      |-- Network            publishes member views
-                     +-- TalosEnrollment    manages the installation
+                     +-- TalosEnrollment    maintains its definition
 ```
 
 The tree shows who runs whom. The references above show who needs what.

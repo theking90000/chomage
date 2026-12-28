@@ -1,0 +1,30 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: talosconfigurations.talos.chomage.dev
+spec:
+  group: talos.chomage.dev
+  scope: Cluster
+  names: {kind: TalosConfiguration, plural: talosconfigurations, singular: talosconfiguration}
+  versions:
+    - name: v1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          properties:
+            spec:
+              type: object
+              required: [cluster, type]
+              properties:
+                cluster:
+                  description: Name of the Cluster supplying the Talos identity.
+                  type: string
+                  minLength: 1
+                  maxLength: 253
+                type:
+                  description: Native Talos machine type.
+                  type: string
+                  enum: [controlplane, worker]

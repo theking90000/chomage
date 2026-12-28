@@ -48,9 +48,9 @@ TalosEnrollment "beacon"
   +-- network.accessFrom -> NetworkMember "laptop" -----------+
 ```
 
-`configuration` names a proposed [TalosConfiguration](talos-configuration.md).
-It selects the [Cluster](cluster.md) and supplies native Talos documents.
-The enrollment CRD accepts the reference before that definition exists.
+`configuration` names a [TalosConfiguration](talos-configuration.md).
+It selects the [Cluster](cluster.md) and machine type. The enrollment
+CRD accepts the reference before the target declaration exists.
 
 `member` selects the identity installed on the host. `accessFrom` selects
 the identity the reconciler uses to reach it. The schema requires distinct
@@ -74,7 +74,7 @@ belong to only one cluster at a time. Several targets can share an
 `accessFrom` member. Continue checking independent targets.
 
 Obtain native documents for `spec.configuration` through the proposed
-`talosconfiguration.Current(ctx, name)` reader. Enrollment alone combines
+`talos.Current(ctx, name)` reader. Enrollment alone combines
 them with the machine's verified installation and network settings and
 writes to the host. It never writes to the referenced declarations.
 An unavailable configuration leaves the installation untouched.

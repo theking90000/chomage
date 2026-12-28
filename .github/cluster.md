@@ -1,8 +1,8 @@
 # Cluster
 
-**Design proposal.** An operator should be able to enroll a second machine
-in the same Talos cluster as the first, even from a new workstation.
-Declare the shared identity once. A cluster can exist before any machine boots.
+A [Cluster](../packages/talos/crds/clusters.yaml) declares the Talos
+identity shared by its machines. The operator can declare it before
+any machine boots and recover it from a different workstation.
 
 ```text
 TalosConfiguration "beacon-os" ---+
@@ -46,16 +46,15 @@ Losing access to an existing secret must never generate a replacement.
 
 ## Ownership
 
-Like [Machine](machine.md), Cluster maintains only its cluster-scoped
-definition. The operator owns each declaration. The definition converges
-when the API serves the expected schema. Cluster needs no decryption
-access, membership list, status or connection to a host.
+The [Talos reconciler](talos.md#resource-definitions) maintains the
+Cluster definition. The operator owns each declaration. A Cluster has
+no membership list or status.
 
 Each [TalosConfiguration](talos-configuration.md) selects one Cluster.
 For example, `beacon-os` and `quay-os` can use different machine types
 while sharing `harbor`. Adding either configuration leaves `harbor`
-unchanged. [TalosEnrollment](talos-enrollment.md) checks that only one
-enrollment claims a given machine.
+unchanged. The [enrollment plan](talos-enrollment.md) assigns the check
+for competing claims on a machine to TalosEnrollment.
 
 Removing a Cluster leaves its machines and Credentials intact. Consumers
 report the missing dependency. Changing a reference cannot authorize

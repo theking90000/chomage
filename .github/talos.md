@@ -1,8 +1,26 @@
 # Talos
 
-[`packages/talos`](../packages/talos) is a Go library. It is the only
-Chomage package that imports the Talos SDK. Its public contract uses native
-YAML, standard Go types and two apply modes.
+[`packages/talos`](../packages/talos) maintains the resource definitions
+for Talos identity and configuration. It is the only Chomage package
+that imports the Talos SDK.
+
+## Resource definitions
+
+[`talos.New()`](../packages/talos/reconcile.go) maintains two cluster-scoped
+definitions through [Resources](../packages/resources/definitions.go).
+
+- [Cluster](cluster.md) identifies a Talos cluster and references its credentials.
+- [TalosConfiguration](talos-configuration.md) selects a Cluster and a machine type.
+
+The operator owns the declarations. The reconciler needs only Resources
+access. It returns `Pending` after a change and converges when the API
+serves both expected definitions. It never decrypts credentials or
+contacts a machine. [TalosEnrollment](talos-enrollment.md) maintains its
+own definition independently.
+
+## Native configuration and API client
+
+Callers can use the library functions without running the reconciler.
 
 ```text
 Caller supplies                         Talos library
@@ -44,8 +62,6 @@ If standard verification is disabled, the caller must supply a
 exact bytes supplied. Choose `Auto` to let Talos determine whether to reboot,
 or `NoReboot` to require a live change. Set `dryRun` to preview the request.
 
-The caller owns connectivity, trust, authorization and reconciliation.
+The caller owns connectivity, trust, authorization and host reconciliation.
 An acknowledgement alone cannot establish convergence. After an uncertain
 response, observe the target before deciding whether another change is needed.
-
-The library has no CRD, reconciliation loop or persistent state.

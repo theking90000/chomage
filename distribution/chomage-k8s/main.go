@@ -16,6 +16,7 @@ import (
 	"github.com/theking90000/chomage/packages/machine"
 	"github.com/theking90000/chomage/packages/network"
 	"github.com/theking90000/chomage/packages/resources/server"
+	"github.com/theking90000/chomage/packages/talos"
 	"github.com/theking90000/chomage/packages/talosenrollment"
 	"github.com/theking90000/chomage/runner"
 )
@@ -36,6 +37,7 @@ func run() int {
 		source,
 		machine.New(),
 		credentials.New(),
+		talos.New(),
 		identity.New(compose.Group{
 			network.New(),
 			talosenrollment.New(),

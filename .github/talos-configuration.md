@@ -1,9 +1,8 @@
 # TalosConfiguration
 
-**Design proposal.** An operator selects the Talos identity and machine
-type independently of the disk, provisioning connection and WireGuard
-peers. [TalosEnrollment](talos-enrollment.md) consumes the resulting
-native configuration and owns the writes to the machine.
+A [TalosConfiguration](../packages/talos/crds/talosconfigurations.yaml)
+selects a Talos cluster and machine type. [TalosEnrollment](talos-enrollment.md)
+references it alongside the machine and WireGuard peers.
 
 Each arrow follows a reference in the inventory.
 
@@ -41,13 +40,13 @@ determines which secrets can reach a host. A control plane requires the
 Talos CA signing key. A worker must receive only the public CA certificate
 and needs a reachable issuer. Never promote a worker to obtain access.
 
-## What enrollment consumes
+The [Talos reconciler](talos.md#resource-definitions) maintains both
+definitions. It does not render configurations or write status.
 
-The reconciler maintains only the TalosConfiguration definition. It
-converges when Resources serves the expected schema. Enrollment can then
-read the selected configuration without waiting for a status update.
+## Proposed reader for enrollment
 
-The proposed reader in the TalosConfiguration package has this signature.
+The proposed `talos.Current` function would render a named configuration
+on demand using the caller's context.
 
 ```go
 func Current(ctx context.Context, name string) ([]byte, error)
