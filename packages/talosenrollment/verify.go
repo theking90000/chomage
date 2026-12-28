@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"maps"
 	"net/netip"
 	"reflect"
 	"regexp"
@@ -138,11 +139,7 @@ func uplinkMatches(o *talos.Observation, f debian.Facts) bool {
 
 // A matching CA alone identifies a cluster. Require the exact machine,
 // configured WireGuard identity and hardware-backed uplink on this boot.
-func (t *target) verifyIdentity(o *talos.Observation, docs documents) error {
-	base, err := parse(t.config)
-	if err != nil {
-		return err
-	}
+func (t *target) verifyIdentity(o *talos.Observation, docs, base documents) error {
 	want, actual := child(base.find("", ""), "machine"), child(docs.find("", ""), "machine")
 	for _, field := range []string{"type", "token", "ca"} {
 		if want[field] == nil || !reflect.DeepEqual(want[field], actual[field]) {
@@ -289,6 +286,35 @@ func normalizedNetwork(v network.View, key string) (documents, error) {
 	return parse(raw)
 }
 
+// Current owns the default discovery service. Other named services and
+// unrelated machine features are preserved.
+func reconcileDiscovery(docs, base documents) (documents, bool, error) {
+	want := base.find("DiscoveryServiceConfig", "default")
+	if want == nil {
+		return nil, false, blocked("missing Talos discovery configuration")
+	}
+	actual := docs.find("DiscoveryServiceConfig", "default")
+	changed := !reflect.DeepEqual(actual, want)
+	if actual == nil {
+		docs = append(docs, want)
+	} else if changed {
+		clear(actual)
+		maps.Copy(actual, want)
+	}
+	machine := child(docs.find("", ""), "machine")
+	features := child(machine, "features")
+	wantedFeatures := child(child(base.find("", ""), "machine"), "features")
+	if wantedFeatures["trustdCheckExtKeyUsage"] == true && features["trustdCheckExtKeyUsage"] != true {
+		if features == nil {
+			features = object{}
+			machine["features"] = features
+		}
+		features["trustdCheckExtKeyUsage"] = true
+		changed = true
+	}
+	return docs, changed, nil
+}
+
 // Only replace a known owned baseline. No live edit migrates an identity,
 // removes a peer on incomplete publication or rewrites unrelated documents.
 func (t *target) compare(ctx context.Context, o *talos.Observation) ([]byte, error) {
@@ -296,7 +322,11 @@ func (t *target) compare(ctx context.Context, o *talos.Observation) ([]byte, err
 	if err != nil {
 		return nil, err
 	}
-	if err = t.verifyIdentity(o, docs); err != nil {
+	base, err := parse(t.config)
+	if err != nil {
+		return nil, err
+	}
+	if err = t.verifyIdentity(o, docs, base); err != nil {
 		return nil, err
 	}
 	wg := docs.find("WireguardConfig", "wg0")
@@ -316,29 +346,21 @@ func (t *target) compare(ctx context.Context, o *talos.Observation) ([]byte, err
 	if err = checkLink(o, before); err != nil {
 		return nil, err
 	}
-	if reflect.DeepEqual(before.Topology, t.node.Topology) {
+	docs, discoveryChanged, err := reconcileDiscovery(docs, base)
+	if err != nil {
+		return nil, err
+	}
+	docs, ingressChanged, err := t.ingress.reconcile(docs, o.MachineType, t.node)
+	if err != nil {
+		return nil, err
+	}
+	topologyChanged := !reflect.DeepEqual(before.Topology, t.node.Topology)
+	if !topologyChanged && !discoveryChanged && !ingressChanged {
 		return nil, nil
 	}
-	for _, peer := range before.Topology.Peers {
-		if !slices.ContainsFunc(t.node.Topology.Peers, func(p network.Peer) bool {
-			return p.PublicKey == peer.PublicKey && p.Endpoint == peer.Endpoint &&
-				!slices.ContainsFunc(peer.AllowedIPs, func(ip string) bool { return !slices.Contains(p.AllowedIPs, ip) })
-		}) {
-			return nil, blocked("peer removal or replacement requires confirmed withdrawal and recovery access")
-		}
-	}
-	key, err := privateKey(ctx, t.node)
-	if err != nil {
-		return nil, err
-	}
-	defer clear(key)
-	want, err := normalizedNetwork(t.node, string(bytes.TrimSpace(key)))
-	if err != nil {
-		return nil, err
-	}
-	for i, d := range docs {
-		if replacement := want.find(text(d, "kind"), text(d, "name")); replacement != nil {
-			docs[i] = replacement
+	if topologyChanged {
+		if err = t.updateTopology(ctx, docs, before); err != nil {
+			return nil, err
 		}
 	}
 	data, err := docs.build()
@@ -348,11 +370,37 @@ func (t *target) compare(ctx context.Context, o *talos.Observation) ([]byte, err
 	encoded, err := parse(data)
 	if err != nil || !reflect.DeepEqual(docs, encoded) {
 		clear(data)
-		return nil, blocked("cannot preserve the exact unrelated configuration during a network edit")
+		return nil, blocked("cannot preserve the exact unrelated configuration during a Talos edit")
 	}
 	if bytes.Equal(data, o.Active) {
 		clear(data)
-		return nil, fmt.Errorf("Talos did not encode the planned network change")
+		return nil, fmt.Errorf("Talos did not encode the planned configuration change")
 	}
 	return data, nil
+}
+
+func (t *target) updateTopology(ctx context.Context, docs documents, before network.View) error {
+	for _, peer := range before.Topology.Peers {
+		if !slices.ContainsFunc(t.node.Topology.Peers, func(p network.Peer) bool {
+			return p.PublicKey == peer.PublicKey && p.Endpoint == peer.Endpoint &&
+				!slices.ContainsFunc(peer.AllowedIPs, func(ip string) bool { return !slices.Contains(p.AllowedIPs, ip) })
+		}) {
+			return blocked("peer removal or replacement requires confirmed withdrawal and recovery access")
+		}
+	}
+	key, err := privateKey(ctx, t.node)
+	if err != nil {
+		return err
+	}
+	defer clear(key)
+	want, err := normalizedNetwork(t.node, string(bytes.TrimSpace(key)))
+	if err != nil {
+		return err
+	}
+	for i, d := range docs {
+		if replacement := want.find(text(d, "kind"), text(d, "name")); replacement != nil {
+			docs[i] = replacement
+		}
+	}
+	return nil
 }

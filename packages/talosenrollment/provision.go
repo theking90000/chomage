@@ -29,7 +29,7 @@ type attempt struct {
 func (a *attempt) expired() bool { return !time.Now().Before(a.expires) }
 
 func (a *attempt) matches(t *target) bool {
-	return a.request == t.request && a.machineRev == t.machineRev &&
+	return a.request.same(t.request) && a.machineRev == t.machineRev &&
 		a.networkRevision == t.node.Revision && a.baseHash == sha256.Sum256(t.config)
 }
 

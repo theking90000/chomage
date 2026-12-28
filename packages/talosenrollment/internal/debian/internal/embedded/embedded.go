@@ -1,5 +1,5 @@
 // Package embedded builds the embedded-config layer consumed by Talos
-// v1.14.8 init. It accepts a caller-verified machine configuration and
+// v1.15.0 init. It accepts a caller-verified machine configuration and
 // never opens an artifact, contacts a guest or starts a boot.
 package embedded
 

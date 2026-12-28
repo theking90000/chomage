@@ -85,7 +85,7 @@ type ipRoute struct {
 
 var interfaceName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}$`)
 
-// Talos v1.14.8 unconditionally trusts these interfaces before evaluating
+// Talos v1.15.0 unconditionally trusts these interfaces before evaluating
 // the early ingress policy. None may be the external management interface.
 func uplink(name string) bool {
 	return interfaceName.MatchString(name) && name != "lo" && name != "siderolink" && name != "siderolinktun" && name != "kubespan"

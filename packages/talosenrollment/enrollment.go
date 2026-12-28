@@ -44,7 +44,7 @@ func (r *reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 			return base.Result{}, ctx.Err()
 		}
 		req := &requests[i]
-		err := r.reconcile(ctx, req, devices)
+		err := r.reconcile(ctx, req, requests, devices)
 		got, err := result(ctx, "TalosEnrollment/"+req.name, err)
 		if err != nil {
 			failures = append(failures, err)
@@ -61,8 +61,8 @@ func (r *reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 	return compose.Merge(results...), errors.Join(append(failures, ctx.Err())...)
 }
 
-func (r *reconciler) reconcile(ctx context.Context, req *request, devices tunnels) error {
-	t, err := req.resolve(ctx)
+func (r *reconciler) reconcile(ctx context.Context, req *request, all requests, devices tunnels) error {
+	t, err := req.resolve(ctx, all)
 	if err != nil {
 		return err
 	}

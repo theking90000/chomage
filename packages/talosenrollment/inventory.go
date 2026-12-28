@@ -29,8 +29,9 @@ type spec struct {
 	Machine       string `json:"machine"`
 	Configuration string `json:"configuration"`
 	Network       struct {
-		Member     string `json:"member"`
-		AccessFrom string `json:"accessFrom"`
+		Member            string   `json:"member"`
+		AccessFrom        string   `json:"accessFrom"`
+		KubernetesClients []string `json:"kubernetesClients,omitempty"`
 	} `json:"network"`
 }
 
@@ -47,6 +48,10 @@ type request struct {
 	sourceClaimed bool
 }
 type requests []request
+
+func (r request) same(other request) bool {
+	return reflect.DeepEqual(r, other)
+}
 
 func (rs requests) contains(name string) bool {
 	return slices.ContainsFunc(rs, func(r request) bool { return r.name == name })
@@ -104,6 +109,7 @@ type target struct {
 	provisioning *machine.Provisioning
 	node, from   network.View
 	config       []byte
+	ingress      clusterIngress
 }
 
 func denied(err error) bool {
@@ -121,34 +127,37 @@ func member(ctx context.Context, name string) (network.View, error) {
 	return view, nil
 }
 
-func (r request) resolve(ctx context.Context) (*target, error) {
+func readMachine(ctx context.Context, api dynamic.Interface, name string) (machine.Spec, revision, error) {
+	var m machine.Spec
+	o, err := api.Resource(machine.Machines).Get(ctx, name, metav1.GetOptions{})
+	if denied(err) {
+		return m, revision{}, blocked("get Machine/%s: access denied", name)
+	}
+	if apierrors.IsNotFound(err) {
+		return m, revision{}, blocked("missing Machine/%s", name)
+	}
+	if err != nil || o.GetName() != name || o.GetDeletionTimestamp() != nil {
+		return m, revision{}, unknown("cannot verify Machine/%s", name)
+	}
+	rev, err := decode(o, machine.Machines, "Machine", &m)
+	return m, rev, err
+}
+
+func (r request) resolve(ctx context.Context, all requests) (*target, error) {
 	if r.sourceClaimed {
 		return nil, blocked("cannot open NetworkMember/%s as accessFrom while its WireGuard identity is assigned to a host", r.Network.AccessFrom)
 	}
 	if r.conflict {
 		return nil, blocked("competing claims on Machine/%s or NetworkMember/%s", r.Machine, r.Network.Member)
 	}
-	for _, name := range []string{r.Machine, r.Configuration, r.Network.Member, r.Network.AccessFrom} {
-		if len(validation.IsDNS1123Subdomain(name)) != 0 {
-			return nil, blocked("invalid resource reference")
-		}
+	if !r.validReferences() {
+		return nil, blocked("invalid resource reference")
 	}
 	api, err := resources.ClientFromContext(ctx)
 	if err != nil {
 		return nil, err
 	}
-	o, err := api.Resource(machine.Machines).Get(ctx, r.Machine, metav1.GetOptions{})
-	if denied(err) {
-		return nil, blocked("get Machine/%s: access denied", r.Machine)
-	}
-	if apierrors.IsNotFound(err) {
-		return nil, blocked("missing Machine/%s", r.Machine)
-	}
-	if err != nil || o.GetName() != r.Machine || o.GetDeletionTimestamp() != nil {
-		return nil, unknown("cannot verify Machine/%s", r.Machine)
-	}
-	var m machine.Spec
-	rev, err := decode(o, machine.Machines, "Machine", &m)
+	m, rev, err := readMachine(ctx, api, r.Machine)
 	if err != nil {
 		return nil, err
 	}
@@ -166,11 +175,24 @@ func (r request) resolve(ctx context.Context) (*target, error) {
 	if node.Revision != from.Revision {
 		return nil, unknown("network publication changed during lookup")
 	}
+	ingress, err := r.clusterIngress(ctx, api, all, node)
+	if err != nil {
+		return nil, err
+	}
 	data, err := talos.Current(ctx, r.Configuration)
 	if err != nil {
 		return nil, blocked("read TalosConfiguration/%s: %v", r.Configuration, err)
 	}
-	return &target{r, rev, m.Provisioning, node, from, data}, nil
+	return &target{request: r, machineRev: rev, provisioning: m.Provisioning, node: node, from: from, config: data, ingress: ingress}, nil
+}
+
+func (r request) validReferences() bool {
+	for _, name := range []string{r.Machine, r.Configuration, r.Network.Member, r.Network.AccessFrom} {
+		if len(validation.IsDNS1123Subdomain(name)) != 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // Check the whole set of claims again. A new competing enrollment need
@@ -185,16 +207,16 @@ func (t *target) recheck(ctx context.Context) error {
 		return err
 	}
 	for _, r := range all {
-		if r != t.request {
+		if !r.same(t.request) {
 			continue
 		}
-		current, err := r.resolve(ctx)
+		current, err := r.resolve(ctx, all)
 		if err != nil {
 			return err
 		}
 		defer clear(current.config)
 		if current.machineRev != t.machineRev || !reflect.DeepEqual(current.node, t.node) ||
-			!reflect.DeepEqual(current.from, t.from) || !bytes.Equal(current.config, t.config) {
+			!reflect.DeepEqual(current.from, t.from) || !reflect.DeepEqual(current.ingress, t.ingress) || !bytes.Equal(current.config, t.config) {
 			return unknown("installation inputs changed during observation")
 		}
 		key, err := privateKey(ctx, t.from)

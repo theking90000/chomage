@@ -32,7 +32,7 @@ TalosEnrollment "install-beacon"
   +-- network.accessFrom -> NetworkMember "laptop" -----------+
 ```
 
-The operator owns all four references. [Inventory](../packages/talosenrollment/inventory.go)
+The operator owns the references. [Inventory](../packages/talosenrollment/inventory.go)
 checks every enrollment for competing claims before contacting a host.
 Each machine and installed member may have only one enrollment. Multiple
 targets can share the same client member. Using an installed member as a
@@ -58,9 +58,9 @@ talos.ClientTLS(ctx, configuration, member IP, 10m) ----> Talos client
 ```
 
 [Current](talos-configuration.md#read-a-configuration) supplies the cluster
-identity and machine type. Enrollment adds the private certificate address,
+identity, discovery service and machine type. Enrollment adds the private certificate address,
 hostname, pinned installer, disk selector, physical uplink, WireGuard peers,
-routes and ingress rules. The target's own view determines its configuration.
+routes and ingress rules. The target's view determines the WireGuard routes.
 Changing only `accessFrom` requires no host write.
 
 [ClientTLS](talos.md) resolves the selected Cluster's CA and issues an
@@ -77,6 +77,34 @@ revision during a pass. A TLS failure or denied Talos read stops that target.
 | Open the private route | `accessFrom` member's WireGuard key |
 | Render the installed interface | Target member's WireGuard key |
 | Inspect a provisional host | `Machine.spec.provisioning.ssh.key` |
+
+### Control-plane ingress
+
+The [firewall](../packages/talosenrollment/firewall.go) defaults to
+blocking ingress. In addition to the Talos API on TCP 50000 and the
+WireGuard transport, only installed control-plane configurations receive
+the following rules. A rule with no eligible sources is omitted.
+
+| TCP port | Service | Allowed WireGuard sources |
+|---|---|---|
+| 50001 | trustd | Other nodes in this cluster |
+| 2379, 2380 | etcd | Other control planes in this cluster |
+| 6443 | Kubernetes API | Other nodes in this cluster and explicitly named clients |
+
+Enrollment matches declared machines by Cluster reference, role and
+network. It uses individual routed `/32` addresses from one Network
+revision. It never waits for a peer to boot. These rules do not start
+etcd or Kubernetes. Workers and temporary GRUB boots receive none of them.
+
+On a control plane, set `spec.network.kubernetesClients: [laptop]` to
+allow that NetworkMember to reach TCP 6443. The list defaults to empty.
+`accessFrom` grants no such permission. The API still authenticates and
+authorizes each request.
+
+[Talos ingress rules](https://docs.siderolabs.com/talos/v1.15/reference/configuration/network/networkruleconfig)
+match source addresses, protocol and destination port. They cannot bind a
+rule to `wg0`. Block spoofed tunnel addresses and direct cluster traffic
+on the physical network upstream.
 
 ### Verification and updates
 
@@ -96,8 +124,9 @@ member keys and their agreement with the authenticated host.
 
 The active and saved configurations must agree. On an initial installed
 boot Talos may expose only active version 1. A staged change or trial
-prevents an edit. Enrollment can add peers and routes to a recognized
-configuration while preserving unrelated documents. It previews with
+prevents an edit. Enrollment can add peers and routes, reconcile the
+default discovery service and update its named firewall rules even
+when the routes stay unchanged. It preserves unrelated documents and previews with
 `NoReboot`, rechecks the boot, live network, current declarations and
 credentials, applies once and reads back over a new connection. A later
 pass verifies the live effect. Peer withdrawal, identity replacement,
@@ -106,25 +135,23 @@ evidence. Enrollment leaves them blocked.
 
 ## First installation
 
-[Provisioning](../packages/talosenrollment/provision.go) uses the Talos
-v1.14.8 release pins and [Debian checks from main](https://github.com/theking90000/chomage/tree/300a158e2b1867d0486b99550f97833b9a6e7cd7/infrastructure/machines/debian).
+[Provisioning](../packages/talosenrollment/provision.go) pins kernel
+and initramfs sizes and SHA-256 digests from the [Talos v1.15.0 release](https://github.com/siderolabs/talos/releases/tag/v1.15.0).
+The metal installer uses the Linux platform manifest digest from the
+[Image Factory index](https://factory.talos.dev/v2/metal-installer/376567988ad370138ad8b2698212367b8edcb69b5fd68c80be1f2ec7d603b4ba/manifests/v1.15.0).
 This path supports Debian 13 KVM guests on amd64 or arm64, a single plain
 root disk and a verified IPv4 uplink. Enrollment applies the machine type
 from `talos.Current` in any order. It never requires another machine to
 exist or checks cluster readiness. Kubernetes and etcd are outside this
 contract.
 
-A worker can be installed first. Its [Talos API certificate controller](https://github.com/siderolabs/talos/blob/e3d06c54ff647f9d532478881b710e6d02f25853/internal/app/machined/pkg/controllers/secrets/api.go#L256-L284)
-needs a reachable signing service before the installed API can be used.
+A worker can be installed first. Its [Talos API certificate controller](https://github.com/siderolabs/talos/blob/v1.15.0/internal/app/machined/pkg/controllers/secrets/api.go#L264-L295)
+observes discovered control planes and requests a certificate from
+`trustd` over the configured network. Declare the WireGuard peers before
+installation so the worker can reach a control plane when it comes online.
 If that API is unavailable after dispatch, the installation remains
 `Unknown`. Other targets continue. A later pass verifies the machine
 without repeating an erase or checking the health of its cluster.
-
-The current [ingress rules](../packages/talosenrollment/configuration.go)
-allow the API on TCP 50000 and block `trustd` on TCP 50001. Installing a
-control plane alone therefore cannot provide worker certificate issuance
-over this network. Workers need a discoverable endpoint and permission
-to reach it. See [Talos API connectivity](https://docs.siderolabs.com/talos/v1.14/troubleshooting/troubleshooting#talos-api).
 
 A private API timeout leaves the installation unknown. With optional
 [provisioning access](machine.md#optional-provisioning-access), the

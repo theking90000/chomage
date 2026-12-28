@@ -2,7 +2,7 @@
 
 [`packages/talos`](../packages/talos) maintains the resource definitions
 for Talos identity and configuration. It is the only Chomage package
-that imports the Talos SDK.
+that imports the Talos SDK. Talos v1.15.0 requires Go 1.27 or later.
 
 ## Resource definitions
 
@@ -24,16 +24,21 @@ Callers can use the library functions without running the reconciler.
 
 ```text
 Caller supplies                         Talos library
-                                        +-------------------+
-Context and TalosConfiguration name --> | Current           | --> Native YAML or error
-  plus server name and lifetime ------> | ClientTLS         | --> In-memory TLS settings
-Native YAML documents ----------------> | Build, Validate   | --> Native YAML or error
-                                        |                   |
-Open net.Conn and TLS settings -------> | NewClient         |
-                                        |   Observe, Apply  | <--> Talos API
-                                        |   Close           |
-                                        +-------------------+
+                                        +---------------------+
+Context and TalosConfiguration name --> | LookupConfiguration | --> Cluster name and role
+Context and TalosConfiguration name --> | Current             | --> Native YAML or error
+  plus server name and lifetime ------> | ClientTLS           | --> In-memory TLS settings
+Native YAML documents ----------------> | Build, Validate     | --> Native YAML or error
+                                        |                     |
+Open net.Conn and TLS settings -------> | NewClient           |
+                                        |   Observe, Apply    | <--> Talos API
+                                        |   Close             |
+                                        +---------------------+
 ```
+
+[`LookupConfiguration`](../packages/talos/current.go) reads the declared
+cluster name and role without resolving any credentials. Enrollment uses
+these fields to classify WireGuard peers for control-plane ingress.
 
 [Current](talos-configuration.md#read-a-configuration) reads a configuration
 and its Cluster from Resources and resolves the referenced Credentials

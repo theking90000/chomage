@@ -35,12 +35,13 @@ required. `cluster` names a [Cluster](cluster.md) in the same inventory.
 This example uses `controlplane` to let the machine issue Talos API
 certificates while Kubernetes and etcd are disabled.
 
-The [Talos machine type](https://github.com/siderolabs/talos/blob/e3d06c54ff647f9d532478881b710e6d02f25853/pkg/machinery/config/types/v1alpha1/v1alpha1_validation.go#L149-L189)
+The [Talos machine type](https://github.com/siderolabs/talos/blob/v1.15.0/pkg/machinery/config/types/v1alpha1/v1alpha1_validation.go#L154-L194)
 determines which secrets can reach a host. A control plane requires the
 Talos CA signing key. A worker receives the public CA certificate and
-generates its own private key. Its [Talos controller](https://github.com/siderolabs/talos/blob/e3d06c54ff647f9d532478881b710e6d02f25853/internal/app/machined/pkg/controllers/secrets/api.go#L353-L435)
-uses the token to request a server certificate from `trustd`. This affects
-when the worker can serve the API. It imposes no installation order.
+generates its own private key. Its [Talos controller](https://github.com/siderolabs/talos/blob/v1.15.0/internal/app/machined/pkg/controllers/secrets/api.go#L359-L440)
+uses the token to request a server certificate from `trustd`. Workers
+check the trustd-specific certificate usage introduced in Talos 1.15.
+Older control planes cannot satisfy that check.
 
 The [Talos reconciler](talos.md#resource-definitions) maintains both
 definitions. It does not render configurations or write status.
@@ -58,9 +59,17 @@ if err != nil {
 defer clear(documents)
 ```
 
-The result contains two native YAML documents, the `v1alpha1` machine
-configuration and `DiscoveryIdentityConfig`. The caller owns the bytes.
-No plaintext configuration is published in Resources.
+The result contains the `v1alpha1` machine configuration,
+`DiscoveryIdentityConfig` and a `DiscoveryServiceConfig` named `default`.
+The caller owns the bytes. No plaintext configuration is published in
+Resources.
+
+Both roles use the [Talos discovery service](https://docs.siderolabs.com/talos/v1.15/configure-your-talos-cluster/system-configuration/discovery)
+at `https://discovery.talos.dev/` over outbound TCP 443. Talos encrypts
+membership data with the shared secret. The service sees the cluster ID
+and encrypted records. Each worker learns control-plane addresses directly
+from Talos. Discovery requires no Kubernetes API, etcd or static endpoint
+list. WireGuard routes and peer keys must already permit communication.
 
 ```text
 TalosConfiguration + Cluster + referenced Credentials
@@ -87,7 +96,7 @@ It generates no credentials, installation instructions or network settings.
 
 | Owner | Contribution to the final configuration |
 |---|---|
-| TalosConfiguration | One native `v1alpha1` root with the machine type, trustd token and role-appropriate CA material, plus the cluster discovery identity. |
+| TalosConfiguration | Machine type, trustd token, role-appropriate CA material, discovery identity and service. |
 | TalosEnrollment | Verified installation target and image, physical uplink, WireGuard interface, routes and management access for this machine. |
 
 Enrollment adds the host's private address to the certificate names in

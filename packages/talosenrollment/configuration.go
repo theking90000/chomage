@@ -15,12 +15,12 @@ import (
 	"github.com/theking90000/chomage/packages/talosenrollment/internal/debian"
 )
 
-// Platform-specific metal installers from main's Talos v1.14.8 catalogue.
+// Linux platform manifests from Image Factory's v1.15.0 metal installer.
 const installer = "factory.talos.dev/metal-installer/376567988ad370138ad8b2698212367b8edcb69b5fd68c80be1f2ec7d603b4ba@sha256:"
 
 var images = map[string]string{
-	"amd64": installer + "5509544dd47cae11637fc0f24d4373dddd1c35b586cee8c66edb52ba50ad2788",
-	"arm64": installer + "1ce8874025e57d7fd2ed4f26e8ad4c0acdbf2f9edcf06103c6b12f357e321a1a",
+	"amd64": installer + "4fbdead750db25ec5ad215570b0eb5639668db16a10fe833663261b455997012",
+	"arm64": installer + "c6322961b1335d266d80ad641f70410f887aca42d82704a1a9fa71aeefaf4a93",
 }
 
 type object = map[string]any
@@ -113,9 +113,14 @@ func uplink(link debian.Link) documents {
 	return append(docs, doc("ResolverConfig", object{"nameservers": servers}))
 }
 
-func rule(name, protocol string, port int, allowed []object) object {
+func rule(name, protocol string, allowed []any, ports ...int) object {
+	// Match the untyped lists returned by parse for a direct comparison.
+	numbers := make([]any, len(ports))
+	for i, port := range ports {
+		numbers[i] = port
+	}
 	return doc("NetworkRuleConfig", object{"name": name, "portSelector": object{
-		"protocol": protocol, "ports": []int{port},
+		"protocol": protocol, "ports": numbers,
 	}, "ingress": allowed})
 }
 
@@ -124,7 +129,8 @@ const mtu = 1420
 // The member's published view already includes the routes through relays.
 // accessFrom chooses a client and never participates in rendering this view.
 func wireguardDocs(node network.View, key, udpSource string) (documents, error) {
-	var peers, routes, sources []object
+	var peers, routes []object
+	var sources []any
 	for _, p := range node.Topology.Peers {
 		peer := object{"publicKey": p.PublicKey, "allowedIPs": p.AllowedIPs}
 		if p.Endpoint != "" {
@@ -142,14 +148,14 @@ func wireguardDocs(node network.View, key, udpSource string) (documents, error) 
 	}
 	wg := doc("WireguardConfig", object{"name": "wg0", "up": true, "mtu": mtu, "privateKey": key,
 		"addresses": []object{{"address": node.Topology.Address}}, "peers": peers, "routes": routes})
-	docs := documents{wg, doc("NetworkDefaultActionConfig", object{"ingress": "block"}), rule("chomage-talos", "tcp", apiPort, sources)}
+	docs := documents{wg, doc("NetworkDefaultActionConfig", object{"ingress": "block"}), rule("chomage-talos", "tcp", sources, apiPort)}
 	if node.Endpoint != "" {
 		ep, err := netip.ParseAddrPort(node.Endpoint)
 		if err != nil || ep.Port() == 0 {
 			return nil, blocked("invalid WireGuard endpoint")
 		}
 		wg["listenPort"] = int(ep.Port())
-		docs = append(docs, rule("chomage-wireguard", "udp", int(ep.Port()), []object{{"subnet": udpSource}}))
+		docs = append(docs, rule("chomage-wireguard", "udp", []any{object{"subnet": udpSource}}, int(ep.Port())))
 	}
 	return docs, nil
 }
@@ -175,5 +181,6 @@ func (t *target) installConfig(ctx context.Context, f debian.Facts) ([]byte, err
 	}
 	docs = append(docs, diskConfig(f.Arch, f.Identity.Disk), doc("HostnameConfig", object{"hostname": t.Machine}))
 	docs = append(docs, uplink(f.Link)...)
-	return append(docs, wg...).build()
+	docs = append(docs, wg...)
+	return append(docs, t.ingress.rules(text(machine, "type"), t.node)...).build()
 }

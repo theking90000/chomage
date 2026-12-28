@@ -31,7 +31,23 @@ type selection struct {
 	identity        map[string]string
 }
 
-func selectCluster(ctx context.Context, name string) (*selection, error) {
+// ConfigurationSpec identifies the declared cluster and role of a machine.
+type ConfigurationSpec struct {
+	Cluster string
+	Type    string
+}
+
+// LookupConfiguration reads only the TalosConfiguration. A caller classifying
+// peers needs neither their Cluster credentials nor access to the hosts.
+func LookupConfiguration(ctx context.Context, name string) (ConfigurationSpec, error) {
+	s, err := selectConfiguration(ctx, name)
+	if err != nil {
+		return ConfigurationSpec{}, err
+	}
+	return ConfigurationSpec{Cluster: s.cluster.name, Type: s.role}, nil
+}
+
+func selectConfiguration(ctx context.Context, name string) (*selection, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -49,15 +65,25 @@ func selectCluster(ctx context.Context, name string) (*selection, error) {
 		return nil, fmt.Errorf("invalid machine type in TalosConfiguration %s", name)
 	}
 	cluster := declaration{resource: clusters, kind: "Cluster", name: spec["cluster"]}
-	identity, err := cluster.read(ctx, api)
+	if len(validation.IsDNS1123Subdomain(cluster.name)) != 0 {
+		return nil, fmt.Errorf("invalid Cluster name in TalosConfiguration %s", name)
+	}
+	return &selection{api: api, config: config, cluster: cluster, role: role}, nil
+}
+
+func selectCluster(ctx context.Context, name string) (*selection, error) {
+	s, err := selectConfiguration(ctx, name)
 	if err != nil {
 		return nil, err
 	}
-	if identity["id"] == "" {
-		return nil, fmt.Errorf("missing ID in Cluster %s", cluster.name)
+	s.identity, err = s.cluster.read(ctx, s.api)
+	if err != nil {
+		return nil, err
 	}
-
-	return &selection{api, config, cluster, role, identity}, nil
+	if s.identity["id"] == "" {
+		return nil, fmt.Errorf("missing ID in Cluster %s", s.cluster.name)
+	}
+	return s, nil
 }
 
 // Current renders the named TalosConfiguration using the caller's Resources

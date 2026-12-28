@@ -24,7 +24,7 @@ var ramBoot string
 //go:embed grubboot.py
 var grubBoot string
 
-const Version = "v1.14.8"
+const Version = "v1.15.0"
 
 type asset struct {
 	name   string
@@ -32,15 +32,15 @@ type asset struct {
 	digest string
 }
 
-// Fixed release pins from infrastructure/bootstrap/artifacts on main.
+// Sizes and SHA-256 digests from the immutable Talos v1.15.0 release.
 var images = map[string][2]asset{
 	"amd64": {
-		{"vmlinuz-amd64", 19374592, "c5538f6efa67fd3315710557942823bcb46e10b50da2394fa73711643071f3d3"},
-		{"initramfs-amd64.xz", 96710144, "fb0bc89cf7010243f0a361c6037aa0be5c8a877272540e0164aefdb7098eaa83"},
+		{"vmlinuz-amd64", 20165120, "6d9e24eea19f13fdb3f37d3422962acb1c8087f013fa46f012424e4736aadc78"},
+		{"initramfs-amd64.xz", 94479261, "ea1f12a52f1cf4e4fe006fb5da128a5cbf8bfe30346ba90000d3913092ba5cf0"},
 	},
 	"arm64": {
-		{"vmlinuz-arm64", 19227136, "a42a77e80ad8449e0339d2d8284b8b04f0354abb453c3f589e427ca52e668bea"},
-		{"initramfs-arm64.xz", 86896653, "cda7beef3a175f3ea35565475a1bc635f7140bf18c20a08acce39e6b0e153d47"},
+		{"vmlinuz-arm64", 20271616, "00f5c330620b9d07e2b8d4c5bd173290ad23a60affc8bcdfead89c3e14f7019c"},
+		{"initramfs-arm64.xz", 84802897, "68ac5c6f753b815ccfd21985649731893c9067ce1269896cfd394ec91451eeac"},
 	},
 }
 

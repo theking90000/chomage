@@ -43,7 +43,7 @@ inventory.
 surrounding whitespace from the secret and token. Supply the CA pair
 as one YAML document with `crt` and `key` at the top level.
 
-These are the [Talos 1.14.8 generation inputs](https://github.com/siderolabs/talos/blob/e3d06c54ff647f9d532478881b710e6d02f25853/pkg/machinery/config/generate/secrets/bundle.go#L474-L565)
+These are the [Talos 1.15.0 generation inputs](https://github.com/siderolabs/talos/blob/v1.15.0/pkg/machinery/config/generate/secrets/bundle.go#L390-L475)
 with Kubernetes and etcd disabled. The operator supplies them and preserves
 the encrypted values and recovery identities independently of Resources.
 Losing access to an existing secret must never generate a replacement.

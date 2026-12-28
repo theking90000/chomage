@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"crypto/x509"
 	"encoding/base64"
+	"fmt"
 	"net/netip"
+	"reflect"
 	"testing"
 	"time"
 
@@ -18,6 +20,7 @@ import (
 	"github.com/theking90000/chomage/packages/compose"
 	"github.com/theking90000/chomage/packages/credentials"
 	"github.com/theking90000/chomage/packages/cryptography"
+	"github.com/theking90000/chomage/packages/machine"
 	"github.com/theking90000/chomage/packages/network"
 	"github.com/theking90000/chomage/packages/resources"
 	"github.com/theking90000/chomage/packages/resources/server"
@@ -39,7 +42,9 @@ func TestEnrollmentConfiguration(t *testing.T) {
 	var host server.Reconciler
 	defer host.Destroy()
 	var reader observer
-	root := server.WithChild(credentials.WithIdentities(t.Context(), id), compose.Group{talos.New(), credentials.New(), &reader})
+	root := server.WithChild(credentials.WithIdentities(t.Context(), id), compose.Group{
+		talos.New(), credentials.New(), machine.New(), network.New(), resources.Definitions(definitions), &reader,
+	})
 	_, err = host.Reconcile(root)
 	check(err)
 	ctx := reader.ctx
@@ -68,8 +73,9 @@ func TestEnrollmentConfiguration(t *testing.T) {
 	key, pub, err := temporaryKey()
 	check(err)
 	secret("node-key", key)
-	_, peer, err := temporaryKey()
+	laptopKey, peer, err := temporaryKey()
 	check(err)
+	secret("laptop-key", laptopKey)
 	create("chomage.dev", "clusters", "Cluster", "harbor", object{"id": "2Q5PVnBhK8c9r3qWJv8E5cRXywOTKlLjjDQ8Zuwc7vU=", "secret": "secret", "trustdToken": "token", "talosCA": "ca"})
 	var target target
 	target.Machine, target.Configuration = "beacon", "worker"
@@ -84,20 +90,35 @@ func TestEnrollmentConfiguration(t *testing.T) {
 	create("talos.chomage.dev", "talosconfigurations", "TalosConfiguration", "worker", object{"type": "worker", "cluster": "harbor"})
 	target.config, err = talos.Current(ctx, target.Configuration)
 	check(err)
+	checkDiscovery := func(data []byte) {
+		t.Helper()
+		docs, err := parse(data)
+		check(err)
+		if text(docs.find("DiscoveryServiceConfig", "default"), "endpoint") != "https://discovery.talos.dev/" ||
+			docs.find("DiscoveryIdentityConfig", "") == nil || docs.find("StaticEndpointsConfig", "") != nil {
+			t.Fatal("expected automatic Talos discovery with the cluster identity")
+		}
+	}
+	checkDiscovery(target.config)
 	worker, err := target.installConfig(ctx, f)
 	check(err)
 	docs, err := parse(worker)
 	check(err)
 	machine := child(docs.find("", ""), "machine")
-	if text(machine, "type") != "worker" || text(child(machine, "ca"), "key") != "" {
+	if text(machine, "type") != "worker" || text(child(machine, "ca"), "key") != "" ||
+		child(machine, "features")["trustdCheckExtKeyUsage"] != true {
 		t.Fatal("worker role or CA material changed during enrollment")
 	}
-	auth, err := talos.ClientTLS(ctx, target.Configuration, target.node.Address, 3*time.Minute)
+	// Talos 1.15 backdates NotBefore to account for clock skew. The requested
+	// lifetime determines expiry relative to the time of issuance.
+	const lifetime = 3 * time.Minute
+	earliest := time.Now().Add(lifetime).Truncate(time.Second)
+	auth, err := talos.ClientTLS(ctx, target.Configuration, target.node.Address, lifetime)
 	check(err)
 	leaf := auth.Certificates[0].Leaf
 	_, err = leaf.Verify(x509.VerifyOptions{Roots: auth.RootCAs, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}})
 	check(err)
-	if !sameCA(target.config, auth.RootCAs) || leaf.NotAfter.Sub(leaf.NotBefore) != 3*time.Minute {
+	if !sameCA(target.config, auth.RootCAs) || leaf.NotAfter.Before(earliest) || leaf.NotAfter.After(time.Now().Add(lifetime)) {
 		t.Fatal("wrong client issuer or lifetime")
 	}
 
@@ -105,10 +126,11 @@ func TestEnrollmentConfiguration(t *testing.T) {
 	target.Configuration = "os"
 	target.config, err = talos.Current(ctx, target.Configuration)
 	check(err)
+	checkDiscovery(target.config)
 	temp, n, err := target.maintenanceConfig(f)
 	check(err)
 	defer clear(n.key)
-	for _, value := range [][]byte{key, n.key, []byte("UnattendedInstallConfig"), []byte("DiscoveryIdentityConfig"), []byte("machine:")} {
+	for _, value := range [][]byte{key, n.key, []byte("UnattendedInstallConfig"), []byte("DiscoveryIdentityConfig"), []byte("DiscoveryServiceConfig"), []byte("machine:")} {
 		if bytes.Contains(temp, value) {
 			t.Fatal("leaked install data into GRUB")
 		}
@@ -133,17 +155,81 @@ func TestEnrollmentConfiguration(t *testing.T) {
 		t.Fatal("freshly rendered installation requires a write")
 	}
 
-	// An additive live edit must yield the same documents as a new install.
-	_, added, err := temporaryKey()
+	// Use a real publication to distinguish a second control plane, a worker,
+	// an explicit API client, the operator and a node of another cluster.
+	create("talos.chomage.dev", "talosconfigurations", "TalosConfiguration", "other", object{"type": "controlplane", "cluster": "other"})
+	create("networking.chomage.dev", "networks", "Network", "backbone", object{"subnet": subnet.String()})
+	for i, name := range []string{"node", "laptop", "second", "compute", "client", "unrelated"} {
+		if i >= 2 {
+			k, _, err := temporaryKey()
+			check(err)
+			secret(name+"-key", k)
+		}
+		spec := object{"network": "backbone", "key": name + "-key", "address": fmt.Sprintf("10.68.0.%d", i+1)}
+		if name != "laptop" {
+			spec["endpoint"] = fmt.Sprintf("192.0.2.%d:51820", i+1)
+		}
+		create("networking.chomage.dev", "networkmembers", "NetworkMember", name, spec)
+	}
+	for name, config := range map[string]string{"node": "os", "second": "os", "compute": "worker", "unrelated": "other"} {
+		want := object{"member": name, "accessFrom": "laptop"}
+		hostName := name
+		if name == "node" {
+			want["kubernetesClients"] = []any{"client"}
+			hostName = "beacon"
+		}
+		create("chomage.dev", "machines", "Machine", hostName, object{})
+		create("talos.chomage.dev", "talosenrollments", "TalosEnrollment", name, object{
+			"machine": hostName, "network": want, "configuration": config,
+		})
+	}
+	_, err = host.Reconcile(root)
 	check(err)
-	target.node.Topology.Peers = append(target.node.Topology.Peers, network.Peer{
-		PublicKey: added, Endpoint: "192.0.2.3:51820", AllowedIPs: []string{"10.68.0.3/32"},
-	})
+	all, err := inventory(ctx, api)
+	check(err)
+	for _, r := range all {
+		if r.name == "node" {
+			current, err := r.resolve(ctx, all)
+			check(err)
+			target = *current
+		}
+	}
+	if target.ingress.incomplete || len(target.ingress.roles) != 3 {
+		t.Fatal("unexpected cluster ingress membership")
+	}
+	// An additive live edit must yield the same documents as a new install.
 	change, err = target.compare(ctx, o)
 	check(err)
 	fresh, err := target.installConfig(ctx, f)
 	check(err)
 	if !bytes.Equal(change, fresh) {
 		t.Fatal("live edit and fresh configuration disagree")
+	}
+	docs, err = parse(fresh)
+	check(err)
+	cp, workerIP := object{"subnet": "10.68.0.3/32"}, object{"subnet": "10.68.0.4/32"}
+	for _, want := range []object{
+		rule(trustRule, "tcp", []any{cp, workerIP}, 50001),
+		rule(etcdRule, "tcp", []any{cp}, 2379, 2380),
+		rule(kubeRule, "tcp", []any{cp, workerIP, object{"subnet": "10.68.0.5/32"}}, 6443),
+	} {
+		name := text(want, "name")
+		if !reflect.DeepEqual(docs.find("NetworkRuleConfig", name), want) {
+			t.Fatalf("incorrect sources or ports for %s", name)
+		}
+		if bytes.Contains(worker, []byte(name)) || bytes.Contains(temp, []byte(name)) {
+			t.Fatalf("unexpected %s on worker or maintenance", name)
+		}
+	}
+	_, changed, err := target.ingress.reconcile(docs, "controlplane", target.node)
+	check(err)
+	if changed {
+		t.Fatal("matching firewall required another write")
+	}
+	target.ingress.roles["10.68.0.3/32"] = "worker"
+	updated, changed, err := target.ingress.reconcile(docs, "controlplane", target.node)
+	check(err)
+	if !changed || updated.find("NetworkRuleConfig", etcdRule) != nil {
+		t.Fatal("stale etcd access after role change")
 	}
 }

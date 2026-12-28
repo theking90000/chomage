@@ -141,7 +141,7 @@ func (t *target) installed(ctx context.Context, ds tunnels, boot *attempt) error
 		return err
 	}
 	if err = client.Apply(probe, change, talos.NoReboot, true); err != nil {
-		return blocked("preview Talos network update: %v", err)
+		return blocked("preview Talos configuration update: %v", err)
 	}
 	latest, err := observe(probe, client)
 	if err != nil {
@@ -162,7 +162,7 @@ func (t *target) installed(ctx context.Context, ds tunnels, boot *attempt) error
 		return err
 	}
 	if !bytes.Equal(change, again) {
-		return unknown("live network changed during preview")
+		return unknown("planned configuration changed during preview")
 	}
 	if err = t.recheck(probe); err != nil {
 		return err
@@ -172,7 +172,7 @@ func (t *target) installed(ctx context.Context, ds tunnels, boot *attempt) error
 	writeErr := client.Apply(probe, change, talos.NoReboot, false)
 	readback, err := t.connect(probe, ds, 6*time.Second)
 	if err != nil {
-		return unknown("network update unconfirmed, check access before retrying")
+		return unknown("configuration update unconfirmed, check access before retrying")
 	}
 	defer readback.Close()
 	after, err := observe(probe, readback)
@@ -184,11 +184,11 @@ func (t *target) installed(ctx context.Context, ds tunnels, boot *attempt) error
 	if after.BootID != o.BootID || after.UUID != o.UUID || !bytes.Equal(after.Active, change) ||
 		!bytes.Equal(after.Persistent, change) {
 		if writeErr != nil {
-			return blocked("Talos network update unconfirmed: %v", writeErr)
+			return blocked("Talos configuration update unconfirmed: %v", writeErr)
 		}
 		return unknown("saved Talos configuration does not yet match the update")
 	}
-	return pending("saved network update, verify live state")
+	return pending("saved configuration update, verify live state")
 }
 
 func observe(ctx context.Context, c *talos.Client) (*talos.Observation, error) {
