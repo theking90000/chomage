@@ -67,6 +67,9 @@ A third system can now rely on the whole to send a request by name.
 
 ## Try it yourself
 
+First, [try removing every agent](necessity.md). A small change in the
+reader's requirement can justify a new interaction or make it impossible.
+
 Follow [two systems becoming one](inside.md) through two levels of
 composition. See [why the catalog settles](convergence.md) even when its
 participants act in different orders. [Move a decision across the
@@ -77,7 +80,8 @@ Ask [what the outside must still supply](environment.md). Remove
 the editor's computer, then the serving site. See [what it would
 take to start again](start.md).
 
-[Trace what crosses a boundary](boundary.md) and [check a substitution](substitution.md).
+[Trace what crosses a boundary](boundary.md), [check a substitution](substitution.md)
+and [estimate the maintenance cost](maintenance.md).
 Then [change the order of events](interleavings.md) or
 [let two corrections interact](feedback.md). Both can reveal a
 [counterexample](counterexamples.md) even when each participant keeps

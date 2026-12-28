@@ -44,9 +44,11 @@ can be drawn without adding a single program.
 
 ## Read the argument
 
+[Try removing every agent](composition/necessity.md).
 [Build a composition](composition/README.md) from an observable outcome.
 [Try to break it](composition/counterexamples.md) by removing an input,
-changing the timing or replacing a participant. Then
+changing the timing or replacing a participant. Ask whether a maintainer
+can [change just one part](composition/maintenance.md). Then
 [compare concrete arrangements](examples/README.md) that make different
 choices about how to achieve the same result.
 
