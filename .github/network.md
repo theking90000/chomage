@@ -1,7 +1,8 @@
 # Network and NetworkMember
 
-Network maintains two resource definitions and derives WireGuard routes
-on demand. The operator owns the declarations.
+Network maintains both resource definitions and publishes each member’s
+WireGuard routes in `NetworkMember.status.topology`. The operator owns the
+declarations.
 
 ```text
 NetworkMember "beacon" --- spec.network ---+
@@ -50,26 +51,28 @@ spec:
 ```
 
 Each address, derived public key and advertised endpoint must be unique
-within the network. Use a canonical
-subnet with usable host addresses. Exclude the network and broadcast
-addresses. Endpoints are IPv4 addresses outside that subnet with a
-nonzero UDP port. The two peers also fit in a /30. No address is reserved
-for an implicit member.
+within the network. Use a canonical subnet with usable host addresses.
+Exclude the network and broadcast addresses. Endpoints are IPv4 addresses
+outside that subnet with a nonzero UDP port. The two peers also fit in a
+/30. No address is reserved for an implicit member.
 
 ## What a member sees
 
-[`network.Current(ctx, name)`](../packages/network/reconcile.go)
-reads the selected network's members and resolves their Credentials with
-the caller's [age identities](identity.md). It derives each public key and
-clears the private key bytes. If any member's key is unavailable or invalid,
-the caller receives no view. For example, `laptop` might see this topology.
+Network resolves each member’s Credential with the [age identities](identity.md)
+supplied to the reconciler. It derives the public keys, clears the private
+key bytes and plans routes once per network. For example, `laptop` might
+receive this status.
 
 ```yaml
-address: 10.68.0.2/32
-peers:
-  - publicKey: Ddd7cN+c15PzssB2EbipOsbyJquv2vORfrYVX+0sgF8=
-    endpoint: 192.0.2.10:51820
-    allowedIPs: [10.68.0.1/32]
+status:
+  revision: "sha256:..."
+  publicKey: xUcY1EKI+qLoYEw8bfiAYMpNALQjdADWLIhD3nwvHXk=
+  topology:
+    address: 10.68.0.2/32
+    peers:
+      - publicKey: Ddd7cN+c15PzssB2EbipOsbyJquv2vORfrYVX+0sgF8=
+        endpoint: 192.0.2.10:51820
+        allowedIPs: [10.68.0.1/32]
 ```
 
 The reverse view on `beacon` assigns `10.68.0.2/32` to the laptop's public
@@ -97,31 +100,22 @@ at `10.68.0.3`.
 
 ## Ownership and validation
 
-```text
-Network reconciler ------ maintains -----> two CRDs
+Network writes only changed statuses through the status subresource.
+Each write requires the observed member version. The next round verifies
+the result. A sole member has an empty peer list. A missing network,
+unavailable key or invalid topology blocks that network and clears its
+stale views. Other networks continue independently.
 
-Network.spec -----------+
-NetworkMember.spec -----+---> network.Current ---> member view
-Credential (via key) ---+
-```
+[`network.Current(ctx, name)`](../packages/network/reconcile.go) reads
+published views without decrypting Credentials. The shared revision covers
+the network and member declarations, derived public keys and routes.
+Missing, inconsistent or partially published views return `ErrIncomplete`.
+When combining views, require the same network and revision.
 
-The reconciler converges when Resources serves the two expected CRDs.
-It never writes to instances. NetworkMember has no status subresource.
-A caller can derive routes with all peers offline.
-
-`Current` lists both kinds in the supplied inventory on each call.
-A sole member has an empty peer list. Invalid addresses or keys, duplicate
-identities and unreachable pairs fail validation. A missing member or
-parent, a terminating input, a truncated list or a failed API read yields
-an error and no usable view.
-
-When using two views together, require the same network and revision.
-The revision covers the selected network and its members, including their
-derived public keys. Read both views again if their revisions differ.
-
-Each read reflects the declarations visible in Resources. A source
-publishing several declarations must account for intermediate states.
-The caller applying routes to a machine must preserve management access.
+The revision describes the inventory observed by Network. A Credential
+rotation becomes visible after Network reconciles it. A published view
+does not establish peer reachability or prove that a source has finished
+publishing a commit.
 
 ## Userspace connections
 

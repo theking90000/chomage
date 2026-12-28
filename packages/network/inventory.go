@@ -6,8 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"maps"
-	"slices"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -31,7 +29,7 @@ type group struct {
 }
 
 // Membership is determined solely by spec.network.
-func observe(ctx context.Context, api dynamic.Interface, name string) (*group, error) {
+func observe(ctx context.Context, api dynamic.Interface) (map[string]*group, error) {
 	nets, err := api.Resource(networks).List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return nil, err
@@ -47,71 +45,75 @@ func observe(ctx context.Context, api dynamic.Interface, name string) (*group, e
 	groups := map[string]*group{}
 	for i := range nets.Items {
 		n := &nets.Items[i]
-		if n.GetNamespace() != "" || n.GetName() == "" || groups[n.GetName()] != nil {
+		if n.GetDeletionTimestamp() != nil {
+			continue
+		}
+		if n.GetNamespace() != "" || n.GetName() == "" || groups[n.GetName()] != nil ||
+			n.GetUID() == "" || n.GetResourceVersion() == "" {
 			return nil, ErrIncomplete
 		}
 		groups[n.GetName()] = &group{network: n, members: map[string]*unstructured.Unstructured{}}
 	}
-	var selected *group
 	for i := range all.Items {
 		m := &all.Items[i]
+		if m.GetDeletionTimestamp() != nil {
+			continue
+		}
 		parent, ok, err := unstructured.NestedString(m.Object, "spec", "network")
-		if err != nil || !ok || parent == "" || m.GetNamespace() != "" || m.GetName() == "" {
+		if err != nil || !ok || parent == "" || m.GetNamespace() != "" || m.GetName() == "" ||
+			m.GetUID() == "" || m.GetResourceVersion() == "" {
 			return nil, ErrIncomplete
 		}
 		g := groups[parent]
 		if g == nil {
-			continue
+			g = &group{members: map[string]*unstructured.Unstructured{}}
+			groups[parent] = g
 		}
 		if g.members[m.GetName()] != nil {
 			return nil, ErrIncomplete
 		}
 		g.members[m.GetName()] = m
-		if m.GetName() == name {
-			selected = g
-		}
 	}
-	if selected == nil {
-		return nil, ErrIncomplete
-	}
-	return selected, nil
+	return groups, nil
 }
 
-// Include derived public keys so rotating a Credential changes the revision.
-func (g *group) revision(resolved map[string]Member) (string, error) {
-	h := sha256.New()
-	enc := json.NewEncoder(h)
-	add := func(o *unstructured.Unstructured) error {
-		if o.GetUID() == "" || o.GetResourceVersion() == "" || o.GetDeletionTimestamp() != nil {
-			return ErrIncomplete
-		}
-		return enc.Encode([]any{o.GetName(), o.GetUID(), o.Object["spec"]})
+// Bind every published view to the same declarations, keys and routes.
+func (g *group) revision(views map[string]status) (string, error) {
+	// JSON sorts the member names. Exclude resource versions and the revision itself.
+	inputs := make(map[string]any, len(g.members))
+	for name, obj := range g.members {
+		s := views[name]
+		inputs[name] = []any{obj.GetUID(), obj.Object["spec"], s.PublicKey, s.Topology}
 	}
-	if err := add(g.network); err != nil {
+	data, err := json.Marshal([]any{g.network.GetName(), g.network.GetUID(), g.network.Object["spec"], inputs})
+	if err != nil {
 		return "", err
 	}
-	for _, name := range slices.Sorted(maps.Keys(g.members)) {
-		if err := add(g.members[name]); err != nil {
-			return "", err
-		}
-		if err := enc.Encode(resolved[name].PublicKey); err != nil {
-			return "", err
-		}
+	return fmt.Sprintf("sha256:%x", sha256.Sum256(data)), nil
+}
+
+func memberSpec(o *unstructured.Unstructured) (Member, error) {
+	raw, ok := o.Object["spec"].(map[string]any)
+	var m Member
+	if !ok || runtime.DefaultUnstructuredConverter.FromUnstructuredWithValidation(raw, &m, true) != nil {
+		return Member{}, ErrIncomplete
 	}
-	return fmt.Sprintf("sha256:%x", h.Sum(nil)), nil
+	return m, nil
 }
 
 func (g *group) plan(ctx context.Context) (routing, error) {
+	if g.network == nil {
+		return routing{}, fmt.Errorf("missing or terminating Network")
+	}
 	subnet, ok, err := unstructured.NestedString(g.network.Object, "spec", "subnet")
 	if err != nil || !ok {
 		return routing{}, ErrIncomplete
 	}
 	specs := make(map[string]Member, len(g.members))
 	for name, o := range g.members {
-		raw, ok := o.Object["spec"].(map[string]any)
-		var m Member
-		if !ok || runtime.DefaultUnstructuredConverter.FromUnstructuredWithValidation(raw, &m, true) != nil {
-			return routing{}, ErrIncomplete
+		m, err := memberSpec(o)
+		if err != nil {
+			return routing{}, err
 		}
 		private, err := credentials.Resolve(ctx, credentials.Ref{Name: m.Key})
 		if err == nil {

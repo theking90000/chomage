@@ -21,7 +21,8 @@ In `chomage-k8s`, Git publishes the declarations. Identity maintains the
 all Identity objects on each pass. It supplies the complete set of unlocked
 identities to its child through `credentials.WithIdentities`. An empty set
 gives the child no decryption access. Git, Machine and Credentials retain
-their original context. Network currently maintains its definitions only.
+their original context. Network uses its identities to derive the public
+keys in [member views](network.md).
 
 ## Passphrase
 

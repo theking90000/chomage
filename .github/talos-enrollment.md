@@ -38,8 +38,8 @@ and live settings it owns, including WireGuard membership and authenticated
 management access, and preserves unrelated settings.
 
 [Machine](machine.md) names the host and can describe initial SSH access.
-[Network](network.md) provides `network.Current` to derive member views
-from Network and NetworkMember declarations. TalosEnrollment reads these
+[Network](network.md) provides `network.Current` to read published
+member views from Resources. TalosEnrollment reads these
 resources without modifying them or invoking their reconcilers. It uses
 the [Talos library](talos.md) for native configuration and API calls.
 There is no separate Talos resource.
