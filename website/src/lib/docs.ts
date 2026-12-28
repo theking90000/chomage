@@ -39,9 +39,11 @@ const groups = {
   Integrations: guides("docs/integrations"),
 };
 
-for (const entry of readdirSync(path.join(root, "applications"), {
-  withFileTypes: true,
-})) {
+const applications = path.join(root, "applications");
+const entries = existsSync(applications)
+  ? readdirSync(applications, { withFileTypes: true })
+  : [];
+for (const entry of entries) {
   if (!entry.isDirectory()) continue;
   const dir = `applications/${entry.name}/docs`;
   if (!existsSync(path.join(root, dir, "README.md"))) continue;
@@ -94,6 +96,9 @@ export const sections = Object.entries(groups).map(([group, files]) => {
 export const pages = sections.flatMap((section) => section.pages);
 export type Page = (typeof pages)[number];
 
+// The guides still reference platform sources removed in 8854aab.
+const platformRevision = "300a158e2b1867d0486b99550f97833b9a6e7cd7";
+
 function resolveLink(page: Page, href: string) {
   if (!href || href.startsWith("#") || /^[a-z]+:/i.test(href)) return href;
   const [relative, hash] = href.split("#");
@@ -101,6 +106,13 @@ function resolveLink(page: Page, href: string) {
   const local = pages.find((p) => p.file === target);
   const suffix = hash ? "#" + hash : "";
   if (local) return local.url + suffix;
+  if (
+    /^(applications|infrastructure|integrations|tests)\//.test(target) &&
+    !existsSync(path.join(root, target))
+  ) {
+    const kind = target.endsWith("/") ? "tree" : "blob";
+    return `${repository}/${kind}/${platformRevision}/${target}${suffix}`;
+  }
   const kind = statSync(path.join(root, target)).isDirectory()
     ? "tree"
     : "blob";
