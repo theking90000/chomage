@@ -20,7 +20,7 @@ chosen an unmodified chart for `notes`. It wants an ordinary authorized
 change to be sufficient once it has delegated the necessary work.
 
 ```text
-    Existing equipment + trusted choices + independent access
+     Existing equipment + trusted choices + independent access
                         |
               +---------+---------+
               v                   v

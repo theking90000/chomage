@@ -32,11 +32,11 @@ These conditions can themselves be maintained by other agents.
 ```text
   Git revision r41
        |
-       +-- release requirements ---> desired workload ----+
+       +-- release requirements ---> desired workload ---+
        |                                                 |
-       +-- secret binding ---------> notes-db.password ---+--> notes
+       +-- secret binding ---------> notes-db.password --+--> notes
        |                                                 |       |
-       +-- database selection -----> team-notes ----------+       |
+       +-- database selection -----> team-notes ---------+       |
        |                                                         v
        +-- public name ------------> route and certificate --> client
 ```

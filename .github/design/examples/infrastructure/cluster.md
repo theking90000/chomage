@@ -7,9 +7,9 @@ intended cluster are three different observations. A deployment can
 consume an existing cluster, maintain one, or use no cluster at all.
 
 ```text
-  Existing service ------> Verify target and permitted operations ---+
+  Existing service ------> Verify target and permitted operations --+
                                                                     |
-  Declared membership --> Host configuration --> Membership checks --+
+  Declared membership --> Host configuration --> Membership checks -+
                                                                     v
                                                       Usable target API
 ```

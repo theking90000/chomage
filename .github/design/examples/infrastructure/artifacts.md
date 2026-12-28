@@ -13,11 +13,14 @@ moves or another publisher offers software under the same name.
                                v
                   Identify the actual content
                                |
-                +--------------+---------------+
-                v                              v
-        Check allowed effects           Supply to installer
-                                               |
-                                     Verify running revision
+                               v
+                 Check actual effects against limits
+                               |
+                      approved selection
+                               v
+                     Supply to installer
+                               |
+                     Verify running revision
 ```
 
 ## Four different observations

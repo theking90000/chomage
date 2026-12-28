@@ -14,7 +14,7 @@ necessary conditions can perform this exercise.
     Current assignments -> exclude old writers --> safe replacement
                                                         |
                   service identity + data + access -----+
-                                  |
+                                   |
                              client checks
 ```
 

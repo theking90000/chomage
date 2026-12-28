@@ -7,13 +7,13 @@ limited field of view. Its decision must be understandable from its
 own contract, the evidence available now and the effect it would cause.
 
 ```text
-         Desired condition                Fresh observation
-                  |                               ^
-                  v                               |
-             Compare <------------------------ Observe
-                  |                               ^
-                  | justified difference          |
-                  v                               |
+         Desired condition
+                  |
+                  v
+             Compare <----- fresh observation -----+
+                  |                                |
+                  | justified difference           |
+                  v                                |
        Recheck, then correct -------------> Environment
 ```
 

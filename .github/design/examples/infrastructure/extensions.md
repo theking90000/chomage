@@ -10,15 +10,15 @@ publishes evidence of the latest successful report.
 ```text
   Accepted source
       |
-      +--- release request ---------------------> Report controller
-      |                                                  |
-      +--- schema requirement --> API serves kind         |
-      |                              |                   |
-      +--- report declaration -------+---> Report <------+
-                                              ^          |
-                                   evidence   |          | maintains
-                                              |          v
-                                         Report artifact
+      +--- release request -----------------> Report controller
+      |                                         ^    |    |
+      +--- schema -------> API serves kind      |    |    |
+      |                          |              |    |    |
+      +--- declaration --------> Report --spec--+    |    |
+                                   ^                 |    |
+                                   +---- status -----+    | maintains
+                                                          v
+                                                   Report artifact
 ```
 
 The controller reads the request through the public API, maintains the

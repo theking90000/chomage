@@ -14,7 +14,7 @@ produce. Choose where to run it after answering those questions.
      v                                              v
  +-----------------------------------------------------------+
  | Agent                                                     |
- |  Identify scope -> observe -> compare -> check conditions  |
+ |  Identify scope -> observe -> compare -> check conditions |
  +--------+------------------------------------------+-------+
           | observations for peers                   | corrections
           v                                          v

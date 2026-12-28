@@ -17,14 +17,17 @@ intent goes through the accepted history of that scope.
                                        ^                        |
                                        | observed outcome       | declares
                                        +------- Resources <-----+
-                                                   |
-                                                 observe
-                                                   v
+                                                 |     ^
+                                           reads |     | reports
+                                                 v     |
                                               Effect owner
 ```
 
-Show the accepted revision and, where evidence permits, the revision
-for which an [outcome was verified](diagnosis.md). They can differ.
+Here the effect owner can publish observations. Show the accepted
+revision and, where evidence permits, the revision for which an
+[outcome was verified](diagnosis.md). They can differ. The editor can
+also read the evidence from an existing provider when that provider
+already owns the observation and the editor has the necessary access.
 
 ## Who owns each change?
 

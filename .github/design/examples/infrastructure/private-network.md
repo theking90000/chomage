@@ -28,7 +28,7 @@ spec:
        +-- beacon-backbone   10.68.0.1    endpoint 192.0.2.10:51820
        +-- laptop            10.68.0.2    initiates contact
 
-  Target view + matching key       Source view + matching key
+  Target view  +  matching key    Source view + matching key
                |                              |
                v                              v
      Managed host configuration     Caller-owned WireGuard device

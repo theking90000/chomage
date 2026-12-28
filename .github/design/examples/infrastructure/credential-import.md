@@ -9,7 +9,7 @@ specific existing token. The operator's original computer is offline.
 ```text
    Protected recipient bindings        Operator supplies token once
                  |                                  |
-                 +-------------> Trusted editor <----+
+                 +-------------> Trusted editor <---+
                                       |
                               seal in memory
                                       |

@@ -16,13 +16,14 @@ requires code owned by Chomage.
            |
            +-- A representation differs? -----> Translate once at the boundary.
            |
-           +-- An effect lacks an owner? -----> Define one feedback loop.
+           +-- An effect lacks an owner? -----> Does it need ongoing repair?
            |
            +-- No trustworthy observation? ---> Record the missing proof.
 ```
 
-These choices can coexist within a single feature. An unobservable outcome
-remains unverified even when a tool accepted a write.
+These choices can coexist within a single feature. A one-time decision
+can need a trusted source and [no ongoing agent](../../composition/necessity.md).
+An unobservable outcome remains unverified even when a tool accepted a write.
 
 ## Try it on an application
 
