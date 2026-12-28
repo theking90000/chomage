@@ -3,6 +3,18 @@ name: Publish operator
 on:
   push:
     branches: [main]
+    paths:
+      - go.mod
+      - go.sum
+      - base/**
+      - packages/**
+      - runner/**
+      - distribution/chomage-operator/**
+      - '!**/*.md'
+      - '!**/*_test.go'
+      - .dockerignore
+      - .github/workflows/ci.yml
+      - .github/workflows/operator.yml
 
 permissions:
   contents: read

@@ -3,6 +3,18 @@ name: CI
 on:
   pull_request:
     branches: [main]
+    paths:
+      - go.mod
+      - go.sum
+      - base/**
+      - packages/**
+      - runner/**
+      - runtimes/**
+      - distribution/**
+      - '!**/*.md'
+      - .dockerignore
+      - .github/workflows/ci.yml
+      - .github/workflows/operator.yml
   workflow_call:
 
 permissions:
