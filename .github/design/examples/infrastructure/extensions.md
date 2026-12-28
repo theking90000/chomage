@@ -25,6 +25,9 @@ The controller reads the request through the public API, maintains the
 artifact and observes it before updating the report's status. The release
 owner can be healthy while report production remains blocked.
 
+Try [the first installation](new-api.md) when the definition, access
+request and report arrive together.
+
 ## Which part grows?
 
 The installation gains another feedback loop. An existing deployment

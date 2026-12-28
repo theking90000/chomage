@@ -81,6 +81,9 @@ Start with [the application contract](applications.md) and follow [one
 commit to a saved note](notes.md). The design covers [requirements](requirements.md),
 [artifact selection](artifacts.md), [native releases](release.md),
 [extensions](extensions.md) and [updates](updates.md).
+Test [a release introducing a new API](new-api.md), compare
+[different application needs](profiles.md) and [measure what one
+submission can achieve](coverage.md).
 
 ## Establish capacity
 

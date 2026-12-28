@@ -58,6 +58,8 @@ the exact difference that prevents automatic installation.
 | Who owns the native release and its children? | [Release ownership](release.md) |
 | How can new software introduce more agents? | [Extensions](extensions.md) |
 | How does an automated update remain bounded? | [Updates](updates.md) |
+| Can one change install a new controller and its first request? | [An unfamiliar API](new-api.md) |
+| Which applications can really be automated? | [Representative trials](profiles.md) and [how to count them](coverage.md) |
 
 Use the [credential handoff](application-secrets.md), [access contract](access.md)
 and [definition lifecycle](definitions.md) for shared effects. Remove a proposed
