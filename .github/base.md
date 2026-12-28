@@ -2,7 +2,10 @@
 
 > **Scope.** The [composition study](design/examples/infrastructure/execution.md)
 > asks which behavior actually requires a common invocation. This page
-> explores one implementation of that choice.
+> explores one implementation of that choice. Its placement of master
+> credentials is a policy for this arrangement. See
+> [session ownership](design/examples/infrastructure/session.md) for
+> how to describe the actual operations a holder may perform.
 
 **Working hypothesis.** Independently published reconcilers can share a
 resource contract and a reconciliation contract. The same reconciler could

@@ -3,6 +3,9 @@
 > **Scope.** This proposal explores a privileged writer with independent enforcement.
 > Compare [how to establish the desired rights](design/examples/infrastructure/access.md)
 > and [when delegated authority is needed](design/examples/infrastructure/policy.md).
+> The setup identity used below needs an
+> [independently established assignment](design/examples/infrastructure/initial-access.md)
+> wherever it runs.
 
 **Design proposal.** A Registry approval can authorize Roles for future APIs without
 `cluster-admin`, but an independent admission guard must keep the writer within that
