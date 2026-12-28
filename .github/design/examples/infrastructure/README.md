@@ -15,6 +15,7 @@ below explore one installation from different points of view.
 [Give the same team only existing tools](../native/README.md) and
 [compare the results that would matter](../native/comparison.md).
 [Reconsider earlier proposals](prior.md) against the same expectations.
+See [how an implementation can drift](drift.md) after a contract is chosen.
 
 ```text
    Approved editor or automation            Independent observers

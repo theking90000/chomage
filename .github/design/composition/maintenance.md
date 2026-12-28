@@ -40,7 +40,7 @@ behavior. It cannot make changes to that behavior free.
 
 ## Count the decisions a person must maintain
 
-Compare two ways of translating an edition into a destination.
+Compare how an edition could be translated into a destination.
 
 | Where is the choice made? | What a maintainer must keep in agreement |
 |---|---|

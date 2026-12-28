@@ -63,3 +63,6 @@ A reviewer should be able to answer these questions in a few sentences.
 
 Keep the smallest solution that passes the operator's test and leaves
 the ownership of every effect clear.
+
+After a choice has been made, use [one changed observation](drift.md)
+to detect an accidental expansion of that contract.

@@ -4,6 +4,11 @@ This guide complements [Working on Chomage](../AGENT.md). It describes how
 to turn an agreed design into a small, reviewable change. The project
 contracts define the system; this guide defines the work process.
 
+When exploring a new design, start with [composition](design/README.md).
+An earlier proposal, existing implementation or worked example can be
+removed from the design exercise. When implementing an agreed contract,
+check for [changes to what others must supply or can rely on](design/examples/infrastructure/drift.md).
+
 ## Start with the requested outcome
 
 Identify the current task before reading or modifying code. Distinguish:
