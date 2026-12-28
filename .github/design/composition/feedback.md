@@ -29,7 +29,11 @@ switch once if necessary. A column shows the result after both have acted.
 | `00` | `10` | `01` | `11` |
 | `01` | `01` | `01` | `01` |
 | `10` | `10` | `10` | `10` |
-| `11` | `10` | `01` | `00` |
+| `11` | `01` | `10` | `00` |
+
+For example, start at `11`. If A acts first it sees B serving and
+stands down. B then sees an idle A and keeps serving. If both observe
+first, each sees the other serving and both stand down.
 
 ```text
       both idle ---> both serve ---> both idle ---> ...
