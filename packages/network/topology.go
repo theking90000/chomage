@@ -16,7 +16,6 @@ import (
 
 type View = topology.View
 type Member = topology.Member
-type Status = topology.Status
 type Topology = topology.Topology
 type Peer = topology.Peer
 

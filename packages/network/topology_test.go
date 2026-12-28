@@ -18,8 +18,8 @@ func TestRelayWithdrawal(t *testing.T) {
 	}
 	// The lowest numeric address wins, independent of name or string order.
 	want := []Peer{
-		{first.PublicKey, first.Endpoint, []string{"10.68.0.2/32", "10.68.0.254/32"}},
-		{second.PublicKey, second.Endpoint, []string{"10.68.0.10/32"}},
+		{PublicKey: first.PublicKey, Endpoint: first.Endpoint, AllowedIPs: []string{"10.68.0.2/32", "10.68.0.254/32"}},
+		{PublicKey: second.PublicKey, Endpoint: second.Endpoint, AllowedIPs: []string{"10.68.0.10/32"}},
 	}
 	if got := r.topology("laptop").Peers; !reflect.DeepEqual(got, want) {
 		t.Fatalf("unexpected peers: %+v", got)
@@ -33,7 +33,7 @@ func TestRelayWithdrawal(t *testing.T) {
 		"laptop": {"10.68.0.10/32", "10.68.0.254/32"},
 		"phone":  {"10.68.0.3/32", "10.68.0.10/32"},
 	} {
-		want := []Peer{{second.PublicKey, second.Endpoint, ips}}
+		want := []Peer{{PublicKey: second.PublicKey, Endpoint: second.Endpoint, AllowedIPs: ips}}
 		if got := r.topology(name).Peers; !reflect.DeepEqual(got, want) {
 			t.Fatalf("%s after withdrawal: %+v", name, got)
 		}
@@ -55,8 +55,14 @@ func TestDirectPair(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, want := range map[string]Topology{
-		"node":   {"10.68.0.1/32", []Peer{{client.PublicKey, "", []string{"10.68.0.2/32"}}}},
-		"client": {"10.68.0.2/32", []Peer{{node.PublicKey, node.Endpoint, []string{"10.68.0.1/32"}}}},
+		"node": {
+			Address: "10.68.0.1/32",
+			Peers:   []Peer{{PublicKey: client.PublicKey, AllowedIPs: []string{"10.68.0.2/32"}}},
+		},
+		"client": {
+			Address: "10.68.0.2/32",
+			Peers:   []Peer{{PublicKey: node.PublicKey, Endpoint: node.Endpoint, AllowedIPs: []string{"10.68.0.1/32"}}},
+		},
 	} {
 		if got := r.topology(name); !reflect.DeepEqual(got, want) {
 			t.Fatalf("%s: %+v", name, got)
@@ -75,7 +81,7 @@ func TestDirectPair(t *testing.T) {
 	members["client"] = client
 	delete(members, "node")
 	r, err = plan(subnet, members)
-	if err != nil || !reflect.DeepEqual(r.topology("client"), Topology{"10.68.0.2/32", []Peer{}}) {
+	if err != nil || !reflect.DeepEqual(r.topology("client"), Topology{Address: "10.68.0.2/32", Peers: []Peer{}}) {
 		t.Fatalf("expected an explicit empty peer list after withdrawal: %v", err)
 	}
 }

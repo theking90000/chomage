@@ -1,16 +1,15 @@
-// Package topology defines the public NetworkMember data shared by the
-// reconciler and the userspace WireGuard client.
+// Package topology defines the member views used by the WireGuard client.
 package topology
 
 import "net/netip"
 
-// View combines a member's declaration and verified topology. Compare
+// View combines a member's declaration and derived topology. Compare
 // Revision when using multiple views of a network in the same decision.
 type View struct {
 	Subnet   netip.Prefix
 	Revision string
 	Member
-	Status
+	Topology Topology `json:"topology"`
 }
 
 // Member is the public identity declared in NetworkMember.spec.
@@ -20,10 +19,6 @@ type Member struct {
 	PublicKey string `json:"publicKey"`
 	Endpoint  string `json:"endpoint,omitempty"`
 	Relay     bool   `json:"relay,omitempty"`
-}
-
-type Status struct {
-	Topology Topology `json:"topology"`
 }
 
 // Topology describes the desired WireGuard configuration from one member's perspective.

@@ -50,17 +50,20 @@ the operator names the host and both network identities explicitly.
       +-- network.member -----> NetworkMember "beacon-backbone"
       +-- network.accessFrom -> NetworkMember "laptop"
 
-  Network --writes--> member views <--reads-- TalosEnrollment
-                                                     |
-                                           observes and corrects
-                                                     v
-                                             Talos on "beacon"
+  Network and NetworkMember declarations
+                 |
+                 v
+          network.Current ----> TalosEnrollment
+                                      |
+                            observes and corrects
+                                      v
+                              Talos on "beacon"
 ```
 
-[Network](../network.md) writes each member's desired WireGuard topology
-to `NetworkMember.status.topology`. Enrollment uses the view for
-`beacon-backbone` to configure the host and the view for `laptop` to
-reach it. It passes an open connection to the [Talos client](../talos.md).
+Enrollment uses the [Network library](../network.md) to derive two
+WireGuard views from the declarations. It uses the `beacon-backbone`
+view to configure the host and the `laptop` view to reach it. It passes
+an open connection to the [Talos client](../talos.md).
 
 Change the requested Talos release and enrollment rechecks the
 installation. Machine and Network need no knowledge of Talos. Change
@@ -83,7 +86,7 @@ provides access to a shared API for a single child. That child is a
       +-- Group                gives each child a pass
            |-- Git             publishes declarations to the API
            |-- Machine         maintains the Machine definition
-           |-- Network         maintains definitions and peer views
+           |-- Network         maintains Network and NetworkMember definitions
            +-- TalosEnrollment maintains its definition and the installation
 ```
 

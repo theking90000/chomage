@@ -25,7 +25,7 @@ type Network struct {
 	routes map[netip.Addr]bool
 }
 
-// Open takes a verified view from network.Current and the member's raw
+// Open takes a view from network.Current and the member's raw
 // 32-byte WireGuard private key. The caller owns the returned network.
 func Open(view topology.View, privateKey []byte) (*Network, error) {
 	key, err := ecdh.X25519().NewPrivateKey(privateKey)

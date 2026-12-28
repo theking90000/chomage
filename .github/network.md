@@ -1,32 +1,25 @@
 # Network and NetworkMember
 
-Network derives the desired WireGuard topology for each member. It can
-converge with every peer offline.
+Network maintains two resource definitions and derives WireGuard routes
+on demand. The operator owns the declarations.
 
 ```text
-Operator writes                    Network reconciles
-+--------------------+             +----------------------------+
-| Network.spec       |----+        | One network at a time      |
-+--------------------+    |        |                            |
-                          +------->| Validate all declarations  |
-+--------------------+    |        | Select peers and routes    |
-| NetworkMember.spec |----+        | Compare each member's view |
-+--------------------+             +-------------+--------------+
-         | network                               | writes
-         v                                       v
-    Network name                     NetworkMember.status.topology
+NetworkMember "beacon" --- spec.network ---+
+                                           +--> Network "backbone"
+NetworkMember "laptop" --- spec.network ---+
 ```
 
-All declarations and published views pass through Resources. Network
-maintains the [Network](../packages/network/crds/networks.yaml) and
-[NetworkMember](../packages/network/crds/networkmembers.yaml) CRDs. Its
-only writes to instances are to the NetworkMember status subresource.
+A [Network](../packages/network/crds/networks.yaml) defines a private IPv4
+subnet. Each [NetworkMember](../packages/network/crds/networkmembers.yaml)
+names its network in the same namespace and declares its own address and
+WireGuard public key. An optional endpoint tells peers where to initiate
+a connection.
+
+Membership follows `NetworkMember.spec.network` alone. Add or delete one
+member declaration to join or leave. Change that field to move a member.
+The Network declaration stays unchanged.
 
 ## Two declared peers
-
-A Network defines a private IPv4 subnet. Each NetworkMember names a Network
-in the same namespace and declares its own address and WireGuard public key.
-An optional endpoint tells peers where to initiate a connection.
 
 ```yaml
 apiVersion: networking.chomage.dev/v1
@@ -65,16 +58,17 @@ for an implicit member.
 
 ## What a member sees
 
-Network publishes this view on `laptop`.
+[`network.Current(ctx, namespace, name)`](../packages/network/reconcile.go)
+reads the Network and NetworkMember declarations through Resources,
+validates the selected network and returns one member's view in memory.
+For `laptop`, the view contains this topology.
 
 ```yaml
-status:
-  topology:
-    address: 10.68.0.2/32
-    peers:
-      - publicKey: Ddd7cN+c15PzssB2EbipOsbyJquv2vORfrYVX+0sgF8=
-        endpoint: 192.0.2.10:51820
-        allowedIPs: [10.68.0.1/32]
+address: 10.68.0.2/32
+peers:
+  - publicKey: Ddd7cN+c15PzssB2EbipOsbyJquv2vORfrYVX+0sgF8=
+    endpoint: 192.0.2.10:51820
+    allowedIPs: [10.68.0.1/32]
 ```
 
 The reverse view on `beacon` assigns `10.68.0.2/32` to the laptop's public
@@ -100,38 +94,33 @@ at `10.68.0.3`.
     phone            beacon        .1/32, .2/32
 ```
 
-The Network reconciler never opens a private key, configures an interface,
-enables forwarding or tests reachability.
+## Ownership and validation
 
-## Reconciliation
+```text
+Network reconciler ------ maintains -----> two CRDs
 
-Validate the complete network before publishing any view. Recheck the
-declarations and writer before each conditional status update. Read the
-result back. A change requests another round. Matching views require no
-writes.
+Network.spec -----------+
+                        +---> network.Current ---> member view
+NetworkMember.spec -----+
+```
 
-| Observation | Result |
-| --- | --- |
-| Complete network with zero or one member | An empty network converges. A sole member gets its own /32 and `peers: []`. |
-| Member added, edited or withdrawn | Recompute the network and update only changed views. |
-| Relay withdrawn | Select the next eligible relay or block the network if one is still needed. |
-| Invalid subnet, conflicting identities or unreachable pair | Report `Blocked` for this network and preserve its previous views. |
-| Missing parent, incomplete membership or uncertain publication | Report `Unknown`. Preserve existing views and continue independent work. |
-| Published topology differs from the derived view | Repair the affected status under current authority. |
+The reconciler converges when Resources serves the two expected CRDs.
+It never writes to instances. NetworkMember has no status subresource.
+A caller can derive routes with all peers offline.
 
-## Can I use this status?
+`Current` lists both kinds in the requested namespace on each call.
+A sole member has an empty peer list. Invalid addresses or keys, duplicate
+identities and unreachable pairs fail validation. A missing member or
+parent, a terminating input, a truncated list or a failed API read yields
+an error and no usable view.
 
-A stored view can outlive its inputs or belong to an interrupted round.
-Use [`network.Current`](../packages/network/reconcile.go) to check its
-publisher and compare it with the view derived from the complete current
-declarations. When combining views, require the same network and revision.
-The revision is computed on read from names, identities and specs. It stays
-out of status so an edit that leaves a view unchanged causes no write there.
+When using two views together, require the same network and revision.
+The revision covers the names, identities and specs of the selected
+network and its members. Read both views again if their revisions differ.
 
-**Unresolved contracts.** A successful list can still contain only part of
-the source declarations. Network needs evidence of complete publication,
-including for an empty inventory, and of who may write and who wrote each
-status. These checks remain explicitly unresolved in the reconciler.
+Each read reflects the declarations visible in Resources. A source
+publishing several declarations must account for intermediate states.
+The caller applying routes to a machine must preserve management access.
 
 ## Userspace connections
 
@@ -155,7 +144,7 @@ routes. An advertised endpoint sets the local UDP listen port. Otherwise
 the OS assigns a port.
 
 Each destination is a `netip.AddrPort` with a peer's private address and a
-service port. Only published /32 destinations are dialable, including
+service port. Only derived /32 destinations are dialable, including
 those routed through a relay. The library never falls back to a host
 route. Opening the network or a UDP connection does not prove reachability.
 

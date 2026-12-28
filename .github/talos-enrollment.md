@@ -18,7 +18,8 @@ Operator                  Resources                TalosEnrollment reconciler
    +---- declares ------> TalosEnrollment <---- reads ------+
                           TalosEnrollment CRD <- maintains -+
                           Machine             <- reads -----+
-                          NetworkMember views <- reads -----+
+                          Network             <- reads -----+
+                          NetworkMember       <- reads -----+
                                                             |
                                       observes and corrects |
                                                             v
@@ -37,9 +38,10 @@ and live settings it owns, including WireGuard membership and authenticated
 management access, and preserves unrelated settings.
 
 [Machine](machine.md) names the host and can describe initial SSH access.
-[Network](network.md) derives each member's desired topology. TalosEnrollment
-reads these resources without modifying them or invoking their reconcilers.
-It uses the [Talos library](talos.md) for native configuration and API calls.
+[Network](network.md) provides `network.Current` to derive member views
+from Network and NetworkMember declarations. TalosEnrollment reads these
+resources without modifying them or invoking their reconcilers. It uses
+the [Talos library](talos.md) for native configuration and API calls.
 There is no separate Talos resource.
 
 ## Which machine and which identities?
@@ -143,7 +145,7 @@ and SSH can disappear once the machine boots Talos.
 | An authenticated Talos API reports the expected release | Verify the boot disk and managed settings. Temporary media can run the same release. |
 | The verified host runs another OS | Establish whether provisioning is authorized and safe for this host and disk. |
 | The installed Talos release differs from the desired release | Evaluate the release change against the verified installation. Preserve the existing installation if authority or recovery is uncertain. |
-| Network publishes a changed peer view | Compare it with the host and repair only the owned differences. Preserve a way to recover access. |
+| The declarations imply a different peer configuration | Compare it with the host and repair only the owned differences. Preserve a way to recover access. |
 | The API is unreachable and the current installation is unknown | Preserve the host and report `Unknown`. A failed connection cannot establish that Talos is absent. |
 | A required operation is denied | Report `Blocked` and preserve the host. |
 
