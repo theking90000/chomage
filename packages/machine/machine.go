@@ -32,5 +32,5 @@ type SSH struct {
 	Port    uint16 `json:"port,omitempty"`
 	User    string `json:"user,omitempty"`
 	Key     string `json:"key"`
-	HostKey string `json:"hostKey"`
+	HostKey string `json:"hostKey,omitempty"`
 }

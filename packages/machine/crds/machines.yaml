@@ -24,7 +24,7 @@ spec:
                   properties:
                     ssh:
                       type: object
-                      required: [address, key, hostKey]
+                      required: [address, key]
                       properties:
                         address: {type: string, minLength: 1, maxLength: 253}
                         port: {type: integer, minimum: 1, maximum: 65535, default: 22}
