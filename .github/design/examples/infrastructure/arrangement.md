@@ -2,7 +2,7 @@
 
 [Design](../../README.md) / [Infrastructure example](README.md) / [Team's test](../team.md)
 
-Make a choice at each open branch so the interactions can be challenged
+Choose a concrete placement so the interactions can be challenged
 together. This particular team accepts an interruption after a machine
 loss. It wants routine application work and backup protection to continue
 with the first computer offline. Replacing hardware may require a person.
@@ -36,8 +36,8 @@ with the first computer offline. Replacing hardware may require a person.
   assume `beacon` already has the intended installation. `atlas` has an
   independently verified provisioning path. Machine and private
   [network selections](private-network.md) describe their intended use.
-  Reuse the member identities in that example. The owner here maintains
-  the [cluster role](cluster.md) as part of the effective configuration.
+  The owner here maintains the [cluster role](cluster.md) as part of
+  the effective configuration.
   No standalone enrollment competes for the same host.
 - A trusted workload assignment and narrow source reader for the
   surviving target. The reader can publish only the approved application
@@ -45,6 +45,23 @@ with the first computer offline. Replacing hardware may require a person.
   to it, even when it publishes only a subset.
 - A permitted data location, approved holders of the necessary secrets,
   an independent backup account and a verified way to reclaim the name.
+
+## Choose the actual management paths
+
+The team selects these members of `backbone`, subnet `10.68.0.0/24`.
+Each has its own key. Both host operations explicitly select `laptop`
+as the source in this trial.
+
+| Purpose | Member | Private address | Transport endpoint |
+|---|---|---|---|
+| Manage `beacon` | `beacon-backbone` | `10.68.0.1` | `192.0.2.10:51820` |
+| Initiate management sessions | `laptop` | `10.68.0.2` | Initiates contact |
+| Manage `atlas` | `atlas-backbone` | `10.68.0.4` | `192.0.2.40:51820` |
+
+These are synthetic choices. A name or number confers no privilege.
+The [relay move](relay-move.md) varies the network separately.
+The publisher on the target needs no management member. Verify that
+the application, data path and control plane continue without `laptop`.
 
 ## Who maintains what?
 
@@ -58,6 +75,15 @@ and database. The target's own supervisor maintains the publisher process
 from its assigned workload. The publisher maintains application requests.
 Existing owners reconcile the release, access, service exposure and data.
 They use the target's API for the declarations and observations they share.
+
+For this trial an independent issuer recognizes the target's assigned
+workloads. Assume the source and artifact readers can reacquire limited
+access after losing their sessions. The supervisor can [obtain the
+publisher image](first-pull.md) without a running publisher. A separate authorized holder can
+open the selected `notes-db-3` record and maintain the [native Secret](application-secrets.md).
+An independent recovery holder can recover the same version. The source
+reader does not need to open it. These are assumptions to test, including
+who can change or run code as each holder.
 
 The target keeps working without the capacity composition **only** for
 conditions it can maintain itself. Any required ongoing renewal or repair
