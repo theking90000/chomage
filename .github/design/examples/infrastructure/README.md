@@ -94,7 +94,8 @@ and [installation evidence](installation.md). Test [live route changes](network-
 ## Change the arrangement of agents
 
 [Distributions](distributions.md) describe who participates. Inspect
-[first access](initial-access.md), [child lifetimes](lifetime.md),
+[first access](initial-access.md), [the first private pull](first-pull.md),
+[child lifetimes](lifetime.md),
 [interactions across targets](two-targets.md) and [ownership handover](handover.md).
 Use [feedback and progress](progress.md) to explain why an arrangement
 settles or stalls. Try [removing the common runtime](execution.md) and

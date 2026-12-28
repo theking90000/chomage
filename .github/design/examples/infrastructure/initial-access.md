@@ -26,6 +26,9 @@ way to read the selected source. A trusted checkout already available to
 an operator is another possible input. The publisher still verifies the
 source's identity, freshness and scope.
 
+[Work out the smallest surviving inputs](first-pull.md) for a publisher
+that also needs an image from a private registry.
+
 ## The same test applies everywhere
 
 | Cycle | Independent condition that could break it |

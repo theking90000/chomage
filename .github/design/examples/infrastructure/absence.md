@@ -46,6 +46,9 @@ publisher's workload may need to pull its own private image before
 it can obtain the credential to reach the registry. Follow each
 dependency through its next restart, expiry and replacement.
 
+Try [restarting the only publisher](first-pull.md) with different
+combinations of surviving access and cached content.
+
 A team can accept that adding a new physical machine requires a person
 while expecting routine application changes to continue unattended.
 Record that limit at the corresponding effect. There is no single
