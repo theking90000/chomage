@@ -81,4 +81,5 @@ team never promised to survive. No existing participant becomes responsible
 for that promise by being drawn inside a larger box.
 
 [Walk from an accepted edit to a saved note](notes.md) or
+[investigate a failure with no new edit](repair.md). Try to
 [change where the boundaries fall](../../composition/regroup.md).

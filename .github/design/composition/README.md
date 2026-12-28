@@ -64,6 +64,8 @@ Placement may itself compose a scheduler, a process supervisor and a
 readiness check. Naming may be an independent service. Each can change
 internally as long as its observable behavior still satisfies the other.
 A third system can now rely on the whole to send a request by name.
+Try [losing the serving machine](whole.md) and identify who actually
+restores access.
 
 ## Follow the publication example
 

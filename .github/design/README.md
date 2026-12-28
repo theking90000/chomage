@@ -48,6 +48,7 @@ ability to observe the world.
 
 ## Read the argument
 
+[Ask who reconciles the whole](composition/whole.md).
 [See why the catalog settles](composition/convergence.md) or
 [try removing every agent](composition/necessity.md). Explore
 [how to build and challenge a composition](composition/README.md).

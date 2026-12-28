@@ -113,6 +113,7 @@ The private path for machine management is a separate condition.
 ## Explain a result
 
 Read [what an operator sees during a partial update](diagnosis.md).
+Then [remove one working condition](repair.md) without a new edit.
 Distinguish a service that works now from a publisher that can still
 repair it. [Silence](silence.md) can mean several things.
 
