@@ -36,10 +36,14 @@ when deciding how much of a bounded promise remains.
 ## Try changing the order
 
 ```text
-  Copy B observable --> Switch the name --> Old uses end --> Retire A
+  Copy B observable --> Stop giving out A ---+
+                                             +--> May retire A
+  All outstanding uses of A have ended ------+
 ```
 
-The line describes logical prerequisites. An independent retirement
+Check both conditions together. An empty set of readers observed before
+the switch cannot exclude a final reader arriving during it.
+The lines describe logical prerequisites. An independent retirement
 owner can run first, observe that A is still needed and leave it alone.
 An independent directory owner can run last, find B already available
 and adopt it. No one needs to remember a workflow step.

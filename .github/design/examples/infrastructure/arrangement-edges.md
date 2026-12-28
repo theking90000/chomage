@@ -10,10 +10,11 @@ consumer's own decision.
 
 ```text
       machine selection ---------+
-      complete peer views -------+---> host configuration owner
-      intended membership -------+              |
-                                                v
-      independent host evidence ------> verified running target
+      complete peer views -------+
+      intended membership -------+---> host configuration owner
+      independent host evidence -+             |         ^
+                                               v         |
+                                          verified target
 ```
 
 | Producer and consumer | What crosses the boundary | What the consumer still decides |
@@ -37,10 +38,14 @@ would leave the final condition ambiguous.
             +---------------------------+------------------+
             v                           v                  v
       release owner              credential owner    endpoint owner
-            |                           |                  |
-       workload <------ native binding -+          serving address
-            |                                              |
-       database -----------------> retained copy        DNS owner
+            |                           |                  ^
+            v                           v                  |
+       workload <---------------- native binding           |
+            +-------------------- serving instance --------+
+            |
+            +-----> database -----> backup owner -----> retained copy
+
+       endpoint owner ----- serving address ---------> DNS owner
 ```
 
 | Producer and consumer | What crosses the boundary | What the consumer still decides |

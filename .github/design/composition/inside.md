@@ -2,10 +2,11 @@
 
 [Design](../README.md) / [Composition](README.md)
 
-A reader asks for the latest accepted edition of a manual by a familiar
-name. A copy service keeps an edition available at an address. A directory
-keeps a name pointed at a supplied address. On their own both services
-require someone else to maintain the connection between them.
+A reader asks for the team's manual by a familiar name. The team wants
+each new selection to become available and permits the previous complete
+edition during the change. A copy service keeps an edition available at
+an address. A directory keeps a name pointed at a supplied address.
+On their own both services need someone to connect them.
 
 ```text
   Team supplies edition ------> [ Copy service ] ----> Usable address
@@ -15,7 +16,7 @@ require someone else to maintain the connection between them.
 
 Connect them by making a verified address produced by the first system
 available to the second. Assume for the moment that the copy stays
-available as long as a reader can still be directed to it.
+available through the last permitted use of every returned address.
 
 ```text
                  +-------------------- Publication ---------------------+
@@ -29,6 +30,23 @@ What changed outside? The team no longer supplies the address.
 What changed inside? Someone must ensure that an address means the
 same thing on both sides. Who can choose the edition, who can write
 the directory, and how long a copy is retained still matter.
+
+## Does a promise travel back?
+
+In the [opening example](../README.md), the directory can establish a
+hold on the copy before it offers the address. It keeps the hold until
+the last promised use has ended. The copy service enforces retention.
+
+```text
+       Copy service -------- usable address -------> Directory
+             ^                                           |
+             +------- holds for promised uses -----------+
+```
+
+Another store might retain every copy for a guaranteed interval. A
+directory that can [fit the entire use inside that interval](time.md)
+can use the first, simpler drawing. The need to preserve the copy stays.
+The reverse interaction can disappear.
 
 ## Open another box
 
