@@ -94,8 +94,8 @@ The tree shows who runs whom. The references above show who needs what.
 If Git runs before the Machine definition exists, it can publish `beacon`
 on a later pass. Machine never needs to know Git exists.
 
-Replace Git with a publisher that reads a directory and the other
-agents keep their contracts. A Chomage instance manages at most one
+Replace [Git](../git.md) with a publisher that reads a directory and the
+other agents keep their contracts. A Chomage instance manages at most one
 Kubernetes cluster. Machines, networks and credentials can exist before
 that cluster does. Each resource has a kind and a name in its inventory.
 Separate instances can reuse the same names in independent inventories.
