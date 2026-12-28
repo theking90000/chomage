@@ -74,15 +74,14 @@ installation. Machine and Network need no knowledge of Talos. Change
 only `accessFrom` and enrollment can use another authorized peer
 without rewriting an already correct installation.
 
-The [proposed extension](../talos-configuration.md#proposed-configuration-references)
-adds two optional inputs to TalosConfiguration,
+The [configuration references](../talos-configuration.md#configuration-references)
+give TalosConfiguration two optional inputs,
 [EtcdConfiguration](../etcd-configuration.md) and
 [KubernetesConfiguration](../kubernetes-configuration.md).
-[TalosEnrollment](../talos-enrollment.md#proposed-cluster-reconciliation)
-uses the same inventory for two decisions. For each machine it computes
-the private Kubernetes API addresses and applies the machine configuration.
-For each Cluster it checks the expected etcd members together and decides
-whether to bootstrap.
+`talos.Current` renders these inputs before any node boots.
+The [enrollment proposal](../talos-enrollment.md#proposed-cluster-reconciliation)
+covers binding those settings to the private network and deciding whether
+to bootstrap etcd. Enrollment currently manages standalone machines.
 
 ## Compose recursively
 
@@ -101,6 +100,8 @@ provides access to a shared API for a single child. That child is a
            |-- Git                  publishes declarations
            |-- Machine              maintains its definition
            |-- Credentials          maintains its definition
+           |-- Etcd                 maintains the EtcdConfiguration definition
+           |-- Kubernetes           maintains the KubernetesConfiguration definition
            |-- Talos                maintains Cluster and TalosConfiguration definitions
            +-- Identity             supplies unlocked age identities
                 +-- Group
@@ -111,9 +112,6 @@ provides access to a shared API for a single child. That child is a
 The tree shows who runs whom. The references above show who needs what.
 If Git runs before the Machine definition exists, it can publish `beacon`
 on a later pass. Machine never needs to know Git exists.
-
-In the proposed extension the etcd and Kubernetes definition reconcilers
-run alongside Talos. The Identity subtree stays the same.
 
 [Git](../../distribution/chomage-k8s/main.go) returns before enrollment
 runs in this distribution. [Group](../../packages/compose/compose.go)

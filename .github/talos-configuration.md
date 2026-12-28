@@ -46,11 +46,10 @@ Older control planes cannot satisfy that check.
 The [Talos reconciler](talos.md#resource-definitions) maintains both
 definitions. It does not render configurations or write status.
 
-## Proposed configuration references
+## Configuration references
 
-The current CRD serves `cluster` and `type`. The proposal adds two
-optional references to the same declaration. [Cluster](cluster.md) keeps
-its existing fields.
+The optional `etcd` and `kubernetes` fields select declarations in the same
+inventory. [Cluster](cluster.md) keeps its existing fields.
 
 ```yaml
 apiVersion: talos.chomage.dev/v1
@@ -85,21 +84,20 @@ declaring an etcd member or a Kubernetes control plane missing its etcd
 reference. An unresolved reference blocks rendering. Only omitting both
 references selects standalone Talos.
 
-`talos.Current(ctx, name)` keeps its signature. Read the selected specs
-through their owning packages and resolve each Credential with
+`talos.Current(ctx, name)` reads the selected specs through their owning
+packages and resolves each Credential with
 `credentials.Resolve(ctx, ref)`. The Kubernetes reference selects
 [one encrypted bundle](kubernetes-configuration.md#one-credential-per-kubernetes-cluster).
-Filter its contents by machine type before encoding the native documents.
-Preserve the discovery identity and service. Validate locally and recheck
-all selected declarations and resolved values before returning.
+The [renderer](../packages/talos/components.go) selects the documents
+for the machine type and preserves the discovery identity and service.
 
 The native [KubeClusterConfig](https://docs.siderolabs.com/talos/v1.15/reference/configuration/kubernetes/kubeclusterconfig)
 requires a URL. For Kubernetes, `Current` renders the shared private name
 `https://api.chomage.invalid:6443` in the base configuration.
-[TalosEnrollment](talos-enrollment.md#kubernetes-api-endpoints) finalizes
-the URL and host records from the enrolled WireGuard addresses before
-applying it. Rendering never lists enrollments or contacts running
-services. The first worker can be configured before a control plane boots.
+The [proposed enrollment step](talos-enrollment.md#kubernetes-api-endpoints)
+finalizes the URL and host records from the enrolled WireGuard addresses.
+Rendering never lists enrollments or contacts running services. It can
+produce a worker configuration before a control plane boots.
 
 ## Read a configuration
 
@@ -162,9 +160,9 @@ applying any change. Rendering needs no connection to the machine.
 
 ## Freshness and failure
 
-For standalone Talos, `Current` resolves the three Credentials again and
-compares their plaintext. It also checks the UID and resource version
-of both declarations. A change discards the result. These reads cannot
+`Current` resolves every selected Credential again and compares its
+plaintext. It also [rechecks the UID and resource version](../packages/resources/spec.go)
+of every selected declaration. A change discards the result. These reads cannot
 lock the inventory. Enrollment must read again before dispatch and
 discard a plan based on different inputs.
 

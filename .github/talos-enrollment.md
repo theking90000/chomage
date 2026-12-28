@@ -135,8 +135,11 @@ evidence. Enrollment leaves them blocked.
 
 ## Proposed cluster reconciliation
 
-The [configuration references](talos-configuration.md#proposed-configuration-references)
-leave the TalosEnrollment CRD unchanged. Extend the existing
+The [configuration references](talos-configuration.md#configuration-references)
+leave the TalosEnrollment CRD unchanged. Today, Enrollment reports
+`Blocked` for these references because the rendered base lacks the
+machine-specific etcd bindings and Kubernetes API routes. It cannot
+apply that base safely or verify the cluster yet. Extend the existing
 [reconciler](../packages/talosenrollment/enrollment.go) with one decision
 per Cluster after the individual machine checks.
 

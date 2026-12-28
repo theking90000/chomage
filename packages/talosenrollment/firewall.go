@@ -27,12 +27,8 @@ type clusterIngress struct {
 	incomplete bool
 }
 
-func (r request) clusterIngress(ctx context.Context, api dynamic.Interface, all requests, node network.View) (clusterIngress, error) {
+func (r request) clusterIngress(ctx context.Context, api dynamic.Interface, all requests, node network.View, local talos.ConfigurationSpec) (clusterIngress, error) {
 	var access clusterIngress
-	local, err := talos.LookupConfiguration(ctx, r.Configuration)
-	if err != nil {
-		return access, blocked("read TalosConfiguration/%s: %v", r.Configuration, err)
-	}
 	if local.Type != "controlplane" {
 		if len(r.Network.KubernetesClients) > 0 {
 			return access, blocked("kubernetesClients requires a control plane")

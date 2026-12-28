@@ -18,6 +18,11 @@ spec:
             spec:
               type: object
               required: [cluster, type]
+              x-kubernetes-validations:
+                - rule: 'self.type == "controlplane" || !has(self.etcd)'
+                  message: Only a control plane can run an etcd member.
+                - rule: 'self.type != "controlplane" || !has(self.kubernetes) || has(self.etcd)'
+                  message: A Kubernetes control plane requires an EtcdConfiguration.
               properties:
                 cluster:
                   description: Name of the Cluster supplying the Talos identity.
@@ -28,3 +33,13 @@ spec:
                   description: Native Talos machine type.
                   type: string
                   enum: [controlplane, worker]
+                etcd:
+                  description: Name of the EtcdConfiguration for this control plane.
+                  type: string
+                  minLength: 1
+                  maxLength: 253
+                kubernetes:
+                  description: Name of the KubernetesConfiguration shared by the cluster's Kubernetes nodes.
+                  type: string
+                  minLength: 1
+                  maxLength: 253

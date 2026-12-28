@@ -175,7 +175,16 @@ func (r request) resolve(ctx context.Context, all requests) (*target, error) {
 	if node.Revision != from.Revision {
 		return nil, unknown("network publication changed during lookup")
 	}
-	ingress, err := r.clusterIngress(ctx, api, all, node)
+	local, err := talos.LookupConfiguration(ctx, r.Configuration)
+	if err != nil {
+		return nil, blocked("read TalosConfiguration/%s: %v", r.Configuration, err)
+	}
+	// The shared documents lack per-machine etcd bindings and API host
+	// records. Never install them directly or report a standalone host current.
+	if local.Etcd != "" || local.Kubernetes != "" {
+		return nil, blocked("TalosConfiguration/%s requires cluster networking that enrollment cannot apply yet", r.Configuration)
+	}
+	ingress, err := r.clusterIngress(ctx, api, all, node, local)
 	if err != nil {
 		return nil, err
 	}

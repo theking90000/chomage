@@ -1,8 +1,9 @@
 # EtcdConfiguration
 
-Proposed contract. The etcd package maintains one cluster-scoped definition
-in [Resources](../packages/resources/README.md). The operator declares the
-trust shared by the etcd members of one Talos [Cluster](cluster.md).
+The [etcd package](../packages/etcd/etcd.go) maintains one cluster-scoped
+[definition](../packages/etcd/crds/etcdconfigurations.yaml) in Resources.
+The operator declares the trust shared by the etcd members of one
+Talos [Cluster](cluster.md).
 
 ## Declaration
 
@@ -24,21 +25,21 @@ authorities. Preserve it independently of the machines.
 ## From a reference to a member
 
 An operator selects `production` in the
-[`etcd` field of a control plane's TalosConfiguration](talos-configuration.md#proposed-configuration-references).
+[`etcd` field of a control plane's TalosConfiguration](talos-configuration.md#configuration-references).
 Several machines can use the same TalosConfiguration. Their enrollments
 select different machines and WireGuard addresses.
 
-1. The etcd configuration reader returns the declared CA reference from
-   Resources. It needs no connection to a member.
+1. `etcd.Current(ctx, name)` returns the declared CA reference and the
+   resource revision. It needs no connection to a member.
 2. `talos.Current` resolves the Credential, verifies the pair and renders
    `EtcdCAConfig` and [`EtcdMemberConfig`](https://docs.siderolabs.com/talos/v1.15/reference/configuration/etcd/etcdmemberconfig).
    Workers receive neither document.
-3. [TalosEnrollment](talos-enrollment.md#proposed-cluster-reconciliation)
-   selects the enrolled WireGuard address for advertisement and listening.
-   It applies the machine configuration and verifies the local result.
-4. Once per Cluster, the same reconciler compares the expected members
-   with live etcd membership. It [bootstraps one member](talos-enrollment.md#etcd-bootstrap-and-health)
-   when all declared members are verified empty and waiting to join.
+
+The [proposed enrollment integration](talos-enrollment.md#proposed-cluster-reconciliation)
+selects the enrolled WireGuard address for advertisement and listening
+and [bootstraps one member](talos-enrollment.md#etcd-bootstrap-and-health)
+when the entire group is verified empty and waiting to join. These
+operations are outside `talos.Current`.
 
 Adding a member requires another enrollment. It leaves this declaration
 unchanged. There is no member list, bootstrap target or progress flag here.

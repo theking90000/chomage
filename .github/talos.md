@@ -25,7 +25,7 @@ Callers can use the library functions without running the reconciler.
 ```text
 Caller supplies                         Talos library
                                         +---------------------+
-Context and TalosConfiguration name --> | LookupConfiguration | --> Cluster name and role
+Context and TalosConfiguration name --> | LookupConfiguration | --> role and references
 Context and TalosConfiguration name --> | Current             | --> Native YAML or error
   plus server name and lifetime ------> | ClientTLS           | --> In-memory TLS settings
 Native YAML documents ----------------> | Build, Validate     | --> Native YAML or error
@@ -37,12 +37,13 @@ Open net.Conn and TLS settings -------> | NewClient           |
 ```
 
 [`LookupConfiguration`](../packages/talos/current.go) reads the declared
-cluster name and role without resolving any credentials. Enrollment uses
-these fields to classify WireGuard peers for control-plane ingress.
+role, Cluster and optional etcd and Kubernetes references without resolving
+credentials. Enrollment uses these fields to classify WireGuard peers.
 
-[Current](talos-configuration.md#read-a-configuration) reads a configuration
-and its Cluster from Resources and resolves the referenced Credentials
-with the caller's age identities. Clear the returned bytes after use.
+[Current](talos-configuration.md#read-a-configuration) reads a configuration,
+its Cluster and any selected etcd and Kubernetes declarations from Resources.
+It resolves their Credentials with the caller's age identities. Clear the
+returned bytes after use.
 
 [ClientTLS](../packages/talos/auth.go) selects the same Cluster and resolves
 only its CA Credential. It issues a Talos admin certificate for the requested
@@ -93,7 +94,7 @@ response, observe the target before deciding whether another change is needed.
 
 ## Proposed control plane integration
 
-The [extended configuration reader](talos-configuration.md#proposed-configuration-references)
+The [extended configuration reader](talos-configuration.md#configuration-references)
 keeps native rendering in Talos. The etcd and Kubernetes packages each
 own their definition and a reader for their declared inputs. Keep those
 readers independent of the clients that manage running services.
@@ -110,9 +111,8 @@ Admin caller
     +-- Talos client ---------> Kubeconfig
 ```
 
-Extend `LookupConfiguration` with the etcd and Kubernetes references.
-[Enrollment](talos-enrollment.md#kubernetes-api-endpoints) can then
-classify peers and compute API endpoints without resolving their secrets.
+[Enrollment](talos-enrollment.md#kubernetes-api-endpoints) can use
+`LookupConfiguration` to compute API endpoints without resolving peer secrets.
 Keep the Talos SDK here, including reads of membership, outstanding
 bootstrap requests, etcd health, KubePrism and static pod status.
 [Enrollment](talos-enrollment.md#etcd-bootstrap-and-health) decides when

@@ -24,7 +24,7 @@ func ClientTLS(ctx context.Context, name, serverName string, lifetime time.Durat
 	if err != nil {
 		return nil, err
 	}
-	ca := credential{name: s.identity["talosCA"]}
+	ca := credential{name: s.identity.TalosCA}
 	ca.data, err = ca.resolve(ctx)
 	if err != nil {
 		return nil, err

@@ -11,8 +11,10 @@ import (
 	"github.com/theking90000/chomage/base"
 	"github.com/theking90000/chomage/packages/compose"
 	"github.com/theking90000/chomage/packages/credentials"
+	"github.com/theking90000/chomage/packages/etcd"
 	"github.com/theking90000/chomage/packages/git"
 	"github.com/theking90000/chomage/packages/identity"
+	"github.com/theking90000/chomage/packages/kubernetes"
 	"github.com/theking90000/chomage/packages/machine"
 	"github.com/theking90000/chomage/packages/network"
 	"github.com/theking90000/chomage/packages/resources/server"
@@ -37,6 +39,8 @@ func run() int {
 		source,
 		machine.New(),
 		credentials.New(),
+		etcd.New(),
+		kubernetes.New(),
 		talos.New(),
 		identity.New(compose.Group{
 			network.New(),

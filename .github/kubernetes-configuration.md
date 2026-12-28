@@ -1,9 +1,9 @@
 # KubernetesConfiguration
 
-Proposed contract. The Kubernetes package maintains one cluster-scoped
-definition in [Resources](../packages/resources/README.md). The operator
-declares the settings that control planes and workers must agree on before
-the first Kubernetes API server can answer.
+The [Kubernetes package](../packages/kubernetes/kubernetes.go) maintains
+one cluster-scoped [definition](../packages/kubernetes/crds/kubernetesconfigurations.yaml)
+in Resources. The operator declares the settings that control planes
+and workers must agree on before the first Kubernetes API server can answer.
 
 ## Declaration
 
@@ -19,23 +19,25 @@ spec:
   credentials: harbor-kubernetes
 ```
 
-The [TalosConfiguration](talos-configuration.md#proposed-configuration-references)
+The [TalosConfiguration](talos-configuration.md#configuration-references)
 selects both `Cluster/harbor` and `KubernetesConfiguration/production`.
 Use the Cluster name for the native [KubeClusterConfig](https://docs.siderolabs.com/talos/v1.15/reference/configuration/kubernetes/kubeclusterconfig).
 The version selects the Kubernetes component images for a supported
 Talos release. Pod and service ranges must be disjoint from one another
 and from the machine and WireGuard networks.
 
-[TalosEnrollment](talos-enrollment.md#kubernetes-api-endpoints) derives
-the API endpoint and local host records from the control plane enrollments
-and their WireGuard addresses. It configures KubePrism on every Kubernetes
-node. Adding a control plane leaves this declaration unchanged.
+`kubernetes.Current(ctx, name)` reads the settings, Credential name and
+revision without decrypting the bundle. Use a release in `major.minor.patch`
+form supported by Talos 1.15. Supply one CIDR per address family, in the
+same order in both lists. The reader rejects overlapping pod and service
+ranges. The [enrollment proposal](talos-enrollment.md#kubernetes-api-endpoints)
+covers checks against machine networks and the final API addresses.
 
 ## One Credential per Kubernetes cluster
 
 `spec.credentials` names one [Credential](credentials.md) for the cluster.
-Generate the material once and encrypt the
-Kubernetes subset of the [Talos 1.15 secrets bundle](https://github.com/siderolabs/talos/blob/v1.15.0/pkg/machinery/config/generate/secrets/bundle.go#L342-L433)
+Generate the material once and encrypt the Kubernetes subset of the
+[Talos 1.15 secrets bundle](https://github.com/siderolabs/talos/blob/v1.15.0/pkg/machinery/config/generate/secrets/bundle.go#L342-L433)
 as a single YAML document. The paths below use the native nested keys.
 The [Talos identity](cluster.md) and [etcd CA](etcd-configuration.md)
 stay in their own Credentials.
@@ -64,12 +66,14 @@ generates replacements.
 
 ## Rendering and access
 
-The configuration reader returns settings and references. `talos.Current`
+The [renderer](../packages/talos/components.go)
 uses the [Talos generator's role split](https://github.com/siderolabs/talos/blob/v1.15.0/pkg/machinery/config/generate/kubernetes.go)
-for the cluster, network, kubelet, node and API trust documents. Control
+for the cluster, network, kubelet, node, KubePrism and API trust documents. Control
 planes also receive the API server, controller manager, scheduler, signing
-and encryption settings. [TalosEnrollment](talos-enrollment.md#machine-configuration)
-supplies the node address and writes the combined configuration.
+and encryption settings. The base configuration uses
+`https://api.chomage.invalid:6443`. [Enrollment](talos-enrollment.md#machine-configuration)
+still needs to bind the node address and supply the private host records
+before applying it.
 
 Access to a running cluster is separate. An authorized caller can request
 the [admin kubeconfig](https://docs.siderolabs.com/talos/v1.15/reference/cli#talosctl-kubeconfig)

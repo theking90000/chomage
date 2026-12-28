@@ -5,17 +5,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/validation"
-	"k8s.io/client-go/dynamic"
 
 	"github.com/theking90000/chomage/packages/credentials"
+	"github.com/theking90000/chomage/packages/etcd"
+	"github.com/theking90000/chomage/packages/kubernetes"
 	"github.com/theking90000/chomage/packages/resources"
 )
 
@@ -24,17 +20,25 @@ var (
 	clusters       = schema.GroupVersionResource{Group: "chomage.dev", Version: "v1", Resource: "clusters"}
 )
 
-type selection struct {
-	api             dynamic.Interface
-	config, cluster declaration
-	role            string
-	identity        map[string]string
+// ConfigurationSpec identifies the machine's role and shared declarations.
+type ConfigurationSpec struct {
+	Cluster    string `json:"cluster"`
+	Type       string `json:"type"`
+	Etcd       string `json:"etcd,omitempty"`
+	Kubernetes string `json:"kubernetes,omitempty"`
 }
 
-// ConfigurationSpec identifies the declared cluster and role of a machine.
-type ConfigurationSpec struct {
-	Cluster string
-	Type    string
+type clusterSpec struct {
+	ID          string `json:"id"`
+	Secret      string `json:"secret"`
+	TrustdToken string `json:"trustdToken"`
+	TalosCA     string `json:"talosCA"`
+}
+
+type selection struct {
+	ConfigurationSpec
+	identity  clusterSpec
+	revisions []resources.Revision
 }
 
 // LookupConfiguration reads only the TalosConfiguration. A caller classifying
@@ -44,31 +48,31 @@ func LookupConfiguration(ctx context.Context, name string) (ConfigurationSpec, e
 	if err != nil {
 		return ConfigurationSpec{}, err
 	}
-	return ConfigurationSpec{Cluster: s.cluster.name, Type: s.role}, nil
+	return s.ConfigurationSpec, nil
 }
 
 func selectConfiguration(ctx context.Context, name string) (*selection, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	api, err := resources.ClientFromContext(ctx)
-	if err != nil {
-		return nil, errors.New("cannot open Resources client for TalosConfiguration lookup")
-	}
-	config := declaration{resource: configurations, kind: "TalosConfiguration", name: name}
-	spec, err := config.read(ctx, api)
+	var s selection
+	rev, err := resources.ReadSpec(ctx, configurations, "TalosConfiguration", name, &s.ConfigurationSpec)
 	if err != nil {
 		return nil, err
 	}
-	role := spec["type"]
-	if role != "controlplane" && role != "worker" {
+	if s.Type != "controlplane" && s.Type != "worker" {
 		return nil, fmt.Errorf("invalid machine type in TalosConfiguration %s", name)
 	}
-	cluster := declaration{resource: clusters, kind: "Cluster", name: spec["cluster"]}
-	if len(validation.IsDNS1123Subdomain(cluster.name)) != 0 {
-		return nil, fmt.Errorf("invalid Cluster name in TalosConfiguration %s", name)
+	if len(validation.IsDNS1123Subdomain(s.Cluster)) != 0 ||
+		s.Etcd != "" && len(validation.IsDNS1123Subdomain(s.Etcd)) != 0 ||
+		s.Kubernetes != "" && len(validation.IsDNS1123Subdomain(s.Kubernetes)) != 0 {
+		return nil, fmt.Errorf("invalid configuration reference in TalosConfiguration %s", name)
 	}
-	return &selection{api: api, config: config, cluster: cluster, role: role}, nil
+	if s.Type == "worker" && s.Etcd != "" {
+		return nil, fmt.Errorf("worker TalosConfiguration %s cannot select etcd", name)
+	}
+	if s.Type == "controlplane" && s.Kubernetes != "" && s.Etcd == "" {
+		return nil, fmt.Errorf("Kubernetes control plane TalosConfiguration %s requires etcd", name)
+	}
+	s.revisions = append(s.revisions, rev)
+	return &s, nil
 }
 
 func selectCluster(ctx context.Context, name string) (*selection, error) {
@@ -76,13 +80,14 @@ func selectCluster(ctx context.Context, name string) (*selection, error) {
 	if err != nil {
 		return nil, err
 	}
-	s.identity, err = s.cluster.read(ctx, s.api)
+	rev, err := resources.ReadSpec(ctx, clusters, "Cluster", s.Cluster, &s.identity)
 	if err != nil {
 		return nil, err
 	}
-	if s.identity["id"] == "" {
-		return nil, fmt.Errorf("missing ID in Cluster %s", s.cluster.name)
+	if s.identity.ID == "" {
+		return nil, fmt.Errorf("missing ID in Cluster %s", s.Cluster)
 	}
+	s.revisions = append(s.revisions, rev)
 	return s, nil
 }
 
@@ -93,10 +98,30 @@ func Current(ctx context.Context, name string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	secret := credential{name: s.identity["secret"]}
-	token := credential{name: s.identity["trustdToken"]}
-	ca := credential{name: s.identity["talosCA"]}
-	values := []*credential{&secret, &token, &ca}
+	var inputs renderInputs
+	inputs.secret.name = s.identity.Secret
+	inputs.token.name = s.identity.TrustdToken
+	inputs.ca.name = s.identity.TalosCA
+	values := []*credential{&inputs.secret, &inputs.token, &inputs.ca}
+	if s.Etcd != "" {
+		spec, rev, err := etcd.Current(ctx, s.Etcd)
+		if err != nil {
+			return nil, err
+		}
+		s.revisions = append(s.revisions, rev)
+		inputs.etcdCA.name = spec.CA
+		values = append(values, &inputs.etcdCA)
+	}
+	if s.Kubernetes != "" {
+		spec, rev, err := kubernetes.Current(ctx, s.Kubernetes)
+		if err != nil {
+			return nil, err
+		}
+		s.revisions = append(s.revisions, rev)
+		inputs.kubernetes = spec
+		inputs.bundle.name = spec.Credentials
+		values = append(values, &inputs.bundle)
+	}
 	for _, v := range values {
 		v.data, err = v.resolve(ctx)
 		if err != nil {
@@ -105,7 +130,7 @@ func Current(ctx context.Context, name string) ([]byte, error) {
 		defer clear(v.data)
 	}
 
-	data, err := render(s.role, s.identity["id"], secret, token, ca)
+	data, err := inputs.render(s.Type, s.Cluster, s.identity.ID)
 	if err != nil {
 		return nil, fmt.Errorf("render TalosConfiguration %s: %w", name, err)
 	}
@@ -114,44 +139,6 @@ func Current(ctx context.Context, name string) ([]byte, error) {
 		return nil, err
 	}
 	return data, nil
-}
-
-type declaration struct {
-	resource   schema.GroupVersionResource
-	kind, name string
-	uid        types.UID
-	version    string
-}
-
-func (d *declaration) read(ctx context.Context, api dynamic.Interface) (map[string]string, error) {
-	if len(validation.IsDNS1123Subdomain(d.name)) != 0 {
-		return nil, fmt.Errorf("invalid %s name", d.kind)
-	}
-	obj, err := api.Resource(d.resource).Get(ctx, d.name, metav1.GetOptions{})
-	if err != nil {
-		// Avoid echoing an API error body containing submitted values.
-		cause := errors.New("read failed")
-		switch {
-		case ctx.Err() != nil:
-			return nil, ctx.Err()
-		case apierrors.IsNotFound(err):
-			cause = fs.ErrNotExist
-		case apierrors.IsForbidden(err), apierrors.IsUnauthorized(err):
-			cause = fs.ErrPermission
-		}
-		return nil, fmt.Errorf("get %s %s: %w", d.kind, d.name, cause)
-	}
-	spec, ok, err := unstructured.NestedStringMap(obj.Object, "spec")
-	if err != nil || !ok || obj.GetKind() != d.kind || obj.GetAPIVersion() != d.resource.GroupVersion().String() ||
-		obj.GetName() != d.name || obj.GetNamespace() != "" || obj.GetDeletionTimestamp() != nil ||
-		obj.GetUID() == "" || obj.GetResourceVersion() == "" {
-		return nil, fmt.Errorf("invalid or terminating %s %s", d.kind, d.name)
-	}
-	if d.uid != "" && (d.uid != obj.GetUID() || d.version != obj.GetResourceVersion()) {
-		return nil, fmt.Errorf("%s %s changed during rendering", d.kind, d.name)
-	}
-	d.uid, d.version = obj.GetUID(), obj.GetResourceVersion()
-	return spec, nil
 }
 
 type credential struct {
@@ -170,7 +157,7 @@ func (v credential) resolve(ctx context.Context) ([]byte, error) {
 	return data, nil
 }
 
-// A Credential can rotate without either declaration changing.
+// A Credential can rotate without any declaration changing.
 func (s *selection) recheck(ctx context.Context, values ...*credential) error {
 	for _, v := range values {
 		fresh, err := v.resolve(ctx)
@@ -183,8 +170,8 @@ func (s *selection) recheck(ctx context.Context, values ...*credential) error {
 			return fmt.Errorf("Credential %s changed during rendering", v.name)
 		}
 	}
-	for _, d := range []*declaration{&s.cluster, &s.config} {
-		if _, err := d.read(ctx, s.api); err != nil {
+	for _, rev := range s.revisions {
+		if err := rev.Recheck(ctx); err != nil {
 			return err
 		}
 	}
