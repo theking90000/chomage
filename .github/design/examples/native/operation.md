@@ -31,6 +31,8 @@ The secret owner has to discover the binding without depending on the
 workload becoming ready. Verify the actual database before directing
 clients to the service. An independent client can now check that the
 expected release reads and writes `team-notes`.
+Read the preexisting `N-1000` before testing a new write. An empty
+substitute can accept new notes while losing all earlier data.
 
 One source revision does not make these writes simultaneous. Suppose a
 release needs a new, incompatible database password. Prefer a distinct

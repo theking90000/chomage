@@ -71,7 +71,12 @@ It can use a temporary API to exchange protected declarations. The durable
 facts needed to replace that API must exist elsewhere.
 
 Assume `beacon` supplies the control plane and `atlas` runs the workload
-and database. The target's own supervisor maintains the publisher process
+and database. The team brings an independent copy of the existing test
+dataset. After verifying `atlas`, the data owner restores that copy to
+an isolated destination and checks `N-1000` before enabling the release.
+No prior contents of a provisioning disk are assumed disposable.
+
+The target's own supervisor maintains the publisher process
 from its assigned workload. The publisher maintains application requests.
 Existing owners reconcile the release, access, service exposure and data.
 They use the target's API for the declarations and observations they share.

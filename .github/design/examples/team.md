@@ -37,6 +37,11 @@ The team wants to connect an existing database to the service. Include
 the cost of establishing and protecting that database in both trials.
 For a separate trial, [start without an existing binding](infrastructure/profiles.md).
 
+Before deploying the chart, put a synthetic note `N-1000` in the
+intended dataset. Keep its expected content independently. The first
+client must read it. Saving and reading a new note alone could also
+succeed against a freshly initialized, wrong database.
+
 | Choice in this exercise | Value |
 |---|---|
 | Approved source selection | `r41` installs the unmodified `notes` chart at `1.4.0` in namespace `notes` |
@@ -48,8 +53,8 @@ For a separate trial, [start without an existing binding](infrastructure/profile
 
 Use synthetic records. Commit `N-1042` at 10:17 UTC. Take a consistent
 point at 10:30. Commit `N-1080` at 12:45. Simulate loss at 14:00 without
-deleting either record in between. A restore from 10:30 has to include
-the first. It offers no promise about the second.
+deleting any of the test records. A restore from 10:30 has to include
+`N-1000` and `N-1042`. It offers no promise about `N-1080`.
 
 Now [leave the rest of the world running](after-loss.md). Keep a later
 revocation and a completed report outside the backup.

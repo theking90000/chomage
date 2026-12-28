@@ -10,7 +10,7 @@ This trial deliberately leaves provisioning untested.
 ```text
   Same team selection                  Same external checks
 
-    r41 ---> [ arrangement under test ] ---> save and read a note
+    r41 ---> [ arrangement under test ] ---> read N-1000, save a note
                          |
                   replace one part
                          |
@@ -25,6 +25,7 @@ tools. Keep the original computer off during the application checks.
 | Intervention | Required observation | Finding that changes the design |
 |---|---|---|
 | Let the release owner act before the credential appears | It waits for the correct binding. No new database or password is invented. | The chart creates its own secret, competing with the planned owner. |
+| Substitute an empty test database | The existing note is missing. The owner withholds exposure. | A check that only writes and reads a new note still reports success. |
 | Drop the reply after a change | Another observation recognizes the match. | The provider cannot distinguish success from a missing effect. |
 | Change an owned field and an unrelated field | The first is repaired. The second survives. | The writer replaces the whole object. |
 | Offer a candidate using an unrelated credential | The effective access is withheld. The working service is preserved. | An ordinary release writer controls a more powerful identity. |

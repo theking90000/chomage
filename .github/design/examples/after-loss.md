@@ -30,7 +30,7 @@ as soon as it starts.
 
 | Question | Required evidence at restart |
 |---|---|
-| Which notes can the team expect? | The verified contents and effective time of P. `N-1042` must be present. Later changes are at risk. |
+| Which notes can the team expect? | The verified contents and effective time of P. `N-1000` and `N-1042` must be present. Later changes are at risk. |
 | Which release can read them? | Current selection plus evidence of compatibility with P. A newer release might require a migration. |
 | Who may see them now? | Current independently enforced access. An old membership inside P must not restore revoked access. |
 | Which reports are still owed? | The report owner's current obligations and evidence of the export. An old local queue can show work that has already finished. |

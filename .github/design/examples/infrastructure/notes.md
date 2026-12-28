@@ -51,8 +51,14 @@ These conditions can themselves be maintained by other agents.
    and verifies the intended database. A new endpoint becomes observable.
 3. The route owner observes an address. The DNS writer loses the reply to
    its change. A fresh read finds the intended record, so it leaves it alone.
-4. The client can resolve the name, authenticate the endpoint, save a test
-   note and read it back. A fresh pass makes no changes.
+4. The client resolves the name, authenticates the endpoint and reads
+   the [preexisting note](../team.md#use-identical-inputs) `N-1000`.
+   It saves a new test note and reads it back. A fresh pass makes no changes.
+
+Try an empty database with exactly the same connection details. A new
+write and read can both succeed. The missing earlier note exposes the
+wrong data. A copied test record could also be present in several places,
+so keep the independent [dataset binding](storage.md) check.
 
 The same result must hold if the credential and route requirements arrive
 before the release. A failure at step three cannot restart the database or

@@ -17,8 +17,9 @@ The application records when it acknowledged each saved note.
 
 Assume no later deletion of the test notes. Confirm the application
 committed the saves under the consistency rules of this backup. A restored
-copy of P must contain `N-1042`. It cannot promise `N-1080`. Preserve the
-test evidence independently of the lost machines using disposable data.
+copy of P must contain both the preexisting `N-1000` and `N-1042`.
+It cannot promise `N-1080`. Preserve the test evidence independently
+of the lost machines using disposable data.
 
 ## Who makes each decision?
 
