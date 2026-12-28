@@ -221,15 +221,47 @@ func TestEnrollmentConfiguration(t *testing.T) {
 			t.Fatalf("unexpected %s on worker or maintenance", name)
 		}
 	}
-	_, changed, err := target.ingress.reconcile(docs, "controlplane", target.node)
+	base, err := parse(target.config)
+	check(err)
+	_, changed, err := target.ingress.reconcile(docs, base, target.node)
 	check(err)
 	if changed {
 		t.Fatal("matching firewall required another write")
 	}
 	target.ingress.roles["10.68.0.3/32"] = "worker"
-	updated, changed, err := target.ingress.reconcile(docs, "controlplane", target.node)
+	updated, changed, err := target.ingress.reconcile(docs, base, target.node)
 	check(err)
 	if !changed || updated.find("NetworkRuleConfig", etcdRule) != nil {
 		t.Fatal("stale etcd access after role change")
+	}
+}
+
+func TestPodAccessToKubernetesAPI(t *testing.T) {
+	node := network.View{Topology: network.Topology{Peers: []network.Peer{{AllowedIPs: []string{"10.68.0.2/32"}}}}}
+	ingress := clusterIngress{roles: map[string]string{"10.68.0.2/32": "controlplane"}}
+	machine := object{"type": "controlplane"}
+	base := documents{object{"machine": machine}, doc("KubeNetworkConfig", object{
+		"podSubnets":     []any{"10.244.0.0/16", "fd00:244::/56"},
+		"serviceSubnets": []any{"10.96.0.0/12", "fd00:96::/112"},
+	})}
+	// The installed rule previously contained only the routed WireGuard peer.
+	old := ingress.rules(base[:1], node)
+	fresh := ingress.rules(base, node)
+	want := rule(kubeRule, "tcp", []any{
+		object{"subnet": "10.68.0.2/32"}, object{"subnet": "10.244.0.0/16"}, object{"subnet": "fd00:244::/56"},
+	}, 6443)
+	if !reflect.DeepEqual(fresh.find("NetworkRuleConfig", kubeRule), want) {
+		t.Fatal("expected only routed members and declared pod subnets on TCP 6443")
+	}
+	updated, changed, err := ingress.reconcile(old, base, node)
+	if err != nil || !changed || !reflect.DeepEqual(updated, fresh) {
+		t.Fatalf("live rule did not match a fresh install: %v", err)
+	}
+	if _, changed, err := ingress.reconcile(updated, base, node); err != nil || changed {
+		t.Fatalf("matching pod ingress required another edit: %v", err)
+	}
+	machine["type"] = "worker"
+	if ingress.rules(base, node).find("NetworkRuleConfig", kubeRule) != nil {
+		t.Fatal("worker received a Kubernetes API rule")
 	}
 }

@@ -364,7 +364,7 @@ func (t *target) compare(ctx context.Context, o *talos.Observation) ([]byte, err
 	if err != nil {
 		return nil, err
 	}
-	docs, ingressChanged, err := t.ingress.reconcile(docs, o.MachineType, t.node)
+	docs, ingressChanged, err := t.ingress.reconcile(docs, base, t.node)
 	if err != nil {
 		return nil, err
 	}

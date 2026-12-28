@@ -19,17 +19,16 @@ const (
 	overlayPort = 4789
 )
 
-// trustd and etcd require an enrolled node role. The API uses the
-// dedicated network's routed addresses directly.
+// trustd and etcd require an enrolled node role.
 type clusterIngress struct {
 	roles, kubernetes map[string]string
 	servers           []netip.Addr
 	incomplete        bool
 }
 
-// Iterate the target's published /32s in their stable order. No peer can
-// authorize an entire subnet, even when it carries routes for other nodes.
-func (a clusterIngress) rules(role string, node network.View) documents {
+// Use the desired Talos documents for both initial installation and live edits.
+func (a clusterIngress) rules(base documents, node network.View) documents {
+	controlPlane := text(child(base.find("", ""), "machine"), "type") == "controlplane"
 	var nodes, control, api, overlay, kubelet []any
 	for _, peer := range node.Topology.Peers {
 		for _, ip := range peer.AllowedIPs {
@@ -41,7 +40,7 @@ func (a clusterIngress) rules(role string, node network.View) documents {
 			case "worker":
 				overlay = append(overlay, source)
 			}
-			if role != "controlplane" {
+			if !controlPlane {
 				continue
 			}
 			api = append(api, source)
@@ -52,6 +51,13 @@ func (a clusterIngress) rules(role string, node network.View) documents {
 			case "worker":
 				nodes = append(nodes, source)
 			}
+		}
+	}
+	// Requests to the Kubernetes Service can reach the host API with the
+	// original pod source address after destination NAT.
+	if controlPlane {
+		for _, subnet := range list(base.find("KubeNetworkConfig", ""), "podSubnets") {
+			api = append(api, object{"subnet": subnet})
 		}
 	}
 	var docs documents
@@ -119,8 +125,8 @@ func overlapsClusterPorts(d object, kubernetes bool) bool {
 
 // Peer roles can change without altering any WireGuard routes. Reconcile
 // the named rules even when the network publication is unchanged.
-func (a clusterIngress) reconcile(docs documents, role string, node network.View) (documents, bool, error) {
-	want := a.rules(role, node)
+func (a clusterIngress) reconcile(docs, base documents, node network.View) (documents, bool, error) {
+	want := a.rules(base, node)
 	var kept documents
 	changed := false
 	for _, d := range docs {

@@ -83,11 +83,11 @@ blocking ingress. In addition to the Talos API on TCP 50000 and the
 WireGuard transport, only installed control-plane configurations receive
 the following rules. A rule with no eligible sources is omitted.
 
-| TCP port | Service | Allowed WireGuard sources |
+| TCP port | Service | Allowed sources |
 |---|---|---|
 | 50001 | trustd | Other nodes in this cluster |
 | 2379, 2380 | etcd | Other control planes in this cluster |
-| 6443 | Kubernetes API | Every routed member of the dedicated network |
+| 6443 | Kubernetes API | Every routed WireGuard member and the declared Kubernetes pod subnets |
 
 Enrollment matches declared machines by Cluster reference, role and
 network. It uses individual routed `/32` addresses from one Network
@@ -100,7 +100,9 @@ Both rules use routed WireGuard addresses in the same cluster. Flannel
 uses VXLAN over `wg0` with the WireGuard transport MTU.
 
 The 6443 rule includes management clients and members reached through
-relays. It follows the published routes without a separate allowlist.
+relays. Kubernetes control planes also allow the selected
+`KubernetesConfiguration.spec.podSubnets` so pods such as CoreDNS can
+reach the API through the Kubernetes Service.
 The API still authenticates and authorizes each request.
 
 [Talos ingress rules](https://docs.siderolabs.com/talos/v1.15/reference/configuration/network/networkruleconfig)

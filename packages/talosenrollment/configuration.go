@@ -182,5 +182,5 @@ func (t *target) installConfig(ctx context.Context, f debian.Facts) ([]byte, err
 	docs = append(docs, diskConfig(f.Arch, f.Identity.Disk), doc("HostnameConfig", object{"hostname": t.Machine}))
 	docs = append(docs, uplink(f.Link)...)
 	docs = append(docs, wg...)
-	return append(docs, t.ingress.rules(text(machine, "type"), t.node)...).build()
+	return append(docs, t.ingress.rules(docs, t.node)...).build()
 }
