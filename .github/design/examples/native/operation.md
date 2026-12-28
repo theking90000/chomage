@@ -2,7 +2,7 @@
 
 [Design](../../README.md) / [Existing tools](README.md)
 
-Use the [same release](../infrastructure/notes.md) as the other proposal.
+Use the [team's selected release](../team.md#use-identical-inputs).
 The selected tools have native declarations for a chart, a database
 binding and a route. The team can author them directly. A dashboard may
 prepare the identical edit.
@@ -36,7 +36,8 @@ One source revision does not make these writes simultaneous. Suppose a
 release needs a new, incompatible database password. Prefer a distinct
 native reference per version and permit overlap when the provider
 supports it. Otherwise a changing name may point an old workload at an
-incompatible value. This challenge applies [in either design](../infrastructure/credential-rotation.md).
+incompatible value. If neither safe overlap nor an agreed interruption
+is available, leave that change pending.
 
 ## Try a dashboard edit
 

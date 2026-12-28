@@ -48,5 +48,6 @@ A useful way of grouping responsibilities may suggest what to run
 together. It says little by itself about who should share credentials,
 a restart, a data store or a release. Keep those decisions explicit.
 
-[Follow a service across several scales](../examples/infrastructure/whole.md)
-to see how the question changes for a reader, operator and maintainer.
+Try the [same substitution](substitution.md) at both boundaries. Compare
+which part of the arrangement a reader, operator or maintainer has to
+understand in order to accept the change.

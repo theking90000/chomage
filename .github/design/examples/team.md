@@ -31,6 +31,26 @@ change to be sufficient once it has delegated the necessary work.
        Same checks by the same team from outside
 ```
 
+## Use identical inputs
+
+The team wants to connect an existing database to the service. Include
+the cost of establishing and protecting that database in both trials.
+For a separate trial, [start without an existing binding](infrastructure/profiles.md).
+
+| Choice in this exercise | Value |
+|---|---|
+| Approved source selection | `r41` installs the unmodified `notes` chart at `1.4.0` in namespace `notes` |
+| Next selection | `r42` requests `1.4.1` with the same data and access requirements |
+| Public service | `notes.example.test` |
+| Dataset and approved credential | `team-notes` and `notes-db-3`, supplied as entry `password` of Secret `notes-db` |
+| Dashboard exercise | One existing provider token for a separate DNS workload |
+| Recovery objective | At most six hours of lost changes, with independently usable backups |
+
+Use synthetic records. Commit `N-1042` at 10:17 UTC. Take a consistent
+point at 10:30. Commit `N-1080` at 12:45. Simulate loss at 14:00 without
+deleting either record in between. A restore from 10:30 has to include
+the first. It offers no promise about the second.
+
 ## What counts as a pass?
 
 | Intervention | Evidence to ask for |

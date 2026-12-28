@@ -2,7 +2,8 @@
 
 [Design](../../README.md) / [Infrastructure example](README.md) / [Applications](applications.md)
 
-Use this as the first design exercise. Suppose the `notes` chart accepts a
+Use the [team's selected release](../team.md#use-identical-inputs).
+Suppose the `notes` chart accepts a
 database endpoint, a reference to a Secret and an HTTP route. Its authors
 know only their own application. The operator's workstation is switched off.
 

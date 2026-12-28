@@ -46,8 +46,8 @@ before it accepts any application content.
 The original computer can observe and disconnect. It never needs a
 second copy of the publisher's write authority. The team has delegated
 new work without transferring any overlapping writer. If an initial host
-tool must also move, [test that transfer](../infrastructure/handover.md)
-separately.
+tool must also move, [test a delayed write](../../composition/interleavings.md#a-writer-overlaps-a-transfer)
+under the old assignment separately.
 
 **Missing evidence to look for.** Can a fresh instance verify which cluster
 already exists when the target API is unavailable? Can the host manager

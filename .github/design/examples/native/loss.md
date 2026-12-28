@@ -50,5 +50,5 @@ accounts, decisions and external service guarantees were necessary.
 Repeat without granting the old installation's writers access to the
 replacement. Nothing here requires a dedicated recovery runtime.
 
-Use the [same saved note and recovery point](../infrastructure/restore.md)
+Use the [same saved note and recovery point](../team.md#use-identical-inputs)
 to compare the two arrangements.

@@ -29,7 +29,7 @@ common runtime.
 | A is ready for this service | A, within the validity of that observation | Its saved note |
 | B is allocated while A still serves | Only A is eligible | Its saved note |
 | B is ready and the data owner has transferred writes | B can be selected under the transfer contract | The same data through B |
-| All observations have expired | No verified backend remains | An explicit service failure rather than an unrelated response |
+| All observations have expired | No verified backend remains | An explicit service failure |
 
 ## A hidden condition
 

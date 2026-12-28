@@ -2,7 +2,8 @@
 
 [Design](../../README.md) / [Infrastructure example](README.md) / [Data and recovery](data.md)
 
-Suppose `team-notes` is lost at 14:00 UTC. A recovery point covers committed
+In the [team's test](../team.md#use-identical-inputs), `team-notes` is
+lost at 14:00 UTC. A recovery point covers committed
 data through 10:30. The team accepts up to six hours of lost changes.
 The application records when it acknowledged each saved note.
 
