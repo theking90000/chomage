@@ -50,7 +50,7 @@ func (ds tunnels) open(ctx context.Context, t *target) (*wireguard.Network, erro
 		return nil, err
 	}
 	defer clear(key)
-	name := t.Network.AccessFrom
+	name := t.accessFrom
 	if d, ok := ds[name]; ok {
 		if d.revision == t.from.Revision {
 			return d.device, nil

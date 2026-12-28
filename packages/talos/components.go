@@ -41,7 +41,10 @@ func (b *kubernetesBundle) clear() {
 	clear(b.Certs.K8sServiceAccount.Key)
 }
 
-func (b *kubernetesBundle) valid() bool {
+func (b *kubernetesBundle) load(data []byte) bool {
+	if yaml.Load(data, b, yaml.WithKnownFields()) != nil {
+		return false
+	}
 	if !checkAuthority(&b.Certs.K8s) || !checkAuthority(&b.Certs.K8sAggregator) ||
 		!tokenPattern.MatchString(b.Secrets.BootstrapToken) {
 		return false
@@ -91,7 +94,7 @@ func (in renderInputs) components(root *v1alpha1.Config, authority *talosx509.PE
 		}
 		var k kubernetesBundle
 		defer k.clear()
-		if yaml.Load(in.bundle.data, &k, yaml.WithKnownFields()) != nil || !k.valid() {
+		if !k.load(in.bundle.data) {
 			return nil, fmt.Errorf("invalid Kubernetes bundle in Credential %s", in.bundle.name)
 		}
 		bundle.Certs.K8s = &k.Certs.K8s

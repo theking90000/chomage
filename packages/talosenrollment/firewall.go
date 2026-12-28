@@ -6,7 +6,6 @@ import (
 	"strconv"
 	"strings"
 
-	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/dynamic"
 
 	"github.com/theking90000/chomage/packages/network"
@@ -19,9 +18,8 @@ const (
 	kubeRule  = "chomage-kube-api"
 )
 
-// Classify the other declared nodes by their individual tunnel addresses.
-// A missing peer declaration grants no access. An incomplete read cannot
-// establish withdrawal of an existing rule either.
+// trustd and etcd require an enrolled node role. The API uses the
+// dedicated network's routed addresses directly.
 type clusterIngress struct {
 	roles      map[string]string
 	incomplete bool
@@ -30,33 +28,14 @@ type clusterIngress struct {
 func (r request) clusterIngress(ctx context.Context, api dynamic.Interface, all requests, node network.View, local talos.ConfigurationSpec) (clusterIngress, error) {
 	var access clusterIngress
 	if local.Type != "controlplane" {
-		if len(r.Network.KubernetesClients) > 0 {
-			return access, blocked("kubernetesClients requires a control plane")
-		}
 		return access, nil
 	}
 	access.roles = make(map[string]string)
-	for _, name := range r.Network.KubernetesClients {
-		if len(validation.IsDNS1123Subdomain(name)) != 0 || name == r.Network.Member {
-			return access, blocked("invalid Kubernetes client NetworkMember reference")
-		}
-		client, err := member(ctx, name)
-		if err != nil {
-			return access, err
-		}
-		if client.Network != node.Network {
-			return access, blocked("Kubernetes client NetworkMember/%s belongs to a different network", name)
-		}
-		if client.Revision != node.Revision {
-			return access, unknown("network publication changed during Kubernetes client lookup")
-		}
-		access.roles[client.Address+"/32"] = "client"
-	}
 	for _, other := range all {
 		if other.name == r.name {
 			continue
 		}
-		if other.conflict || other.sourceClaimed || !other.validReferences() {
+		if other.conflict || !other.validReferences() {
 			access.incomplete = true
 			continue
 		}
@@ -83,7 +62,6 @@ func (r request) clusterIngress(ctx context.Context, api dynamic.Interface, all 
 			access.incomplete = true
 			continue
 		}
-		// Nodes already have API access, even if also named as clients.
 		access.roles[v.Address+"/32"] = peer.Type
 	}
 	return access, ctx.Err()
@@ -99,15 +77,13 @@ func (a clusterIngress) rules(role string, node network.View) documents {
 	for _, peer := range node.Topology.Peers {
 		for _, ip := range peer.AllowedIPs {
 			source := object{"subnet": ip}
+			api = append(api, source)
 			switch a.roles[ip] {
 			case "controlplane":
 				control = append(control, source)
 				fallthrough
 			case "worker":
 				nodes = append(nodes, source)
-				fallthrough
-			case "client":
-				api = append(api, source)
 			}
 		}
 	}
@@ -172,7 +148,7 @@ func (a clusterIngress) reconcile(docs documents, role string, node network.View
 		case trustRule, etcdRule, kubeRule:
 			next := want.find("NetworkRuleConfig", name)
 			if !reflect.DeepEqual(d, next) {
-				if a.incomplete {
+				if a.incomplete && name != kubeRule {
 					return nil, false, unknown("cannot change existing cluster ingress with incomplete peer declarations")
 				}
 				changed = true

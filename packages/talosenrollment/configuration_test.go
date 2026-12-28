@@ -76,7 +76,7 @@ func TestEnrollmentConfiguration(t *testing.T) {
 	laptopKey, peer, err := temporaryKey()
 	check(err)
 	secret("laptop-key", laptopKey)
-	create("chomage.dev", "clusters", "Cluster", "harbor", object{"id": "2Q5PVnBhK8c9r3qWJv8E5cRXywOTKlLjjDQ8Zuwc7vU=", "secret": "secret", "trustdToken": "token", "talosCA": "ca"})
+	create("chomage.dev", "clusters", "Cluster", "harbor", object{"id": "2Q5PVnBhK8c9r3qWJv8E5cRXywOTKlLjjDQ8Zuwc7vU=", "secret": "secret", "trustdToken": "token", "talosCA": "ca", "accessFrom": "laptop"})
 	var target target
 	target.Machine, target.Configuration = "beacon", "worker"
 	subnet := netip.MustParsePrefix("10.68.0.0/24")
@@ -156,7 +156,7 @@ func TestEnrollmentConfiguration(t *testing.T) {
 	}
 
 	// Use a real publication to distinguish a second control plane, a worker,
-	// an explicit API client, the operator and a node of another cluster.
+	// an ordinary network member, the operator and a node of another cluster.
 	create("talos.chomage.dev", "talosconfigurations", "TalosConfiguration", "other", object{"type": "controlplane", "cluster": "other"})
 	create("networking.chomage.dev", "networks", "Network", "backbone", object{"subnet": subnet.String()})
 	for i, name := range []string{"node", "laptop", "second", "compute", "client", "unrelated"} {
@@ -172,10 +172,9 @@ func TestEnrollmentConfiguration(t *testing.T) {
 		create("networking.chomage.dev", "networkmembers", "NetworkMember", name, spec)
 	}
 	for name, config := range map[string]string{"node": "os", "second": "os", "compute": "worker", "unrelated": "other"} {
-		want := object{"member": name, "accessFrom": "laptop"}
+		want := object{"member": name}
 		hostName := name
 		if name == "node" {
-			want["kubernetesClients"] = []any{"client"}
 			hostName = "beacon"
 		}
 		create("chomage.dev", "machines", "Machine", hostName, object{})
@@ -194,7 +193,7 @@ func TestEnrollmentConfiguration(t *testing.T) {
 			target = *current
 		}
 	}
-	if target.ingress.incomplete || len(target.ingress.roles) != 3 {
+	if target.accessFrom != "laptop" || target.ingress.incomplete || len(target.ingress.roles) != 2 {
 		t.Fatal("unexpected cluster ingress membership")
 	}
 	// An additive live edit must yield the same documents as a new install.
@@ -211,7 +210,8 @@ func TestEnrollmentConfiguration(t *testing.T) {
 	for _, want := range []object{
 		rule(trustRule, "tcp", []any{cp, workerIP}, 50001),
 		rule(etcdRule, "tcp", []any{cp}, 2379, 2380),
-		rule(kubeRule, "tcp", []any{cp, workerIP, object{"subnet": "10.68.0.5/32"}}, 6443),
+		rule(kubeRule, "tcp", []any{object{"subnet": "10.68.0.2/32"}, cp, workerIP,
+			object{"subnet": "10.68.0.5/32"}, object{"subnet": "10.68.0.6/32"}}, 6443),
 	} {
 		name := text(want, "name")
 		if !reflect.DeepEqual(docs.find("NetworkRuleConfig", name), want) {

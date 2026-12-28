@@ -31,26 +31,10 @@ spec:
                   maxLength: 253
                 network:
                   type: object
-                  required: [member, accessFrom]
-                  x-kubernetes-validations:
-                    - rule: self.member != self.accessFrom
-                      message: member and accessFrom must name different NetworkMembers
+                  required: [member]
                   properties:
                     member:
                       description: Name of the NetworkMember installed on the machine.
                       type: string
                       minLength: 1
                       maxLength: 253
-                    accessFrom:
-                      description: Name of the NetworkMember used to reach the machine.
-                      type: string
-                      minLength: 1
-                      maxLength: 253
-                    kubernetesClients:
-                      description: Additional NetworkMembers allowed to reach TCP 6443 on this control plane.
-                      type: array
-                      x-kubernetes-list-type: set
-                      items:
-                        type: string
-                        minLength: 1
-                        maxLength: 253

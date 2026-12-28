@@ -17,7 +17,7 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/constants"
 	"go.yaml.in/yaml/v4"
 
-	"github.com/theking90000/chomage/packages/kubernetes"
+	kubernetes "github.com/theking90000/chomage/packages/kubernetes/config"
 )
 
 var tokenPattern = regexp.MustCompile(`^[a-z0-9]{6}\.[a-z0-9]{16}$`)

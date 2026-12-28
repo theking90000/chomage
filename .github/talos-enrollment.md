@@ -19,7 +19,6 @@ spec:
   configuration: beacon-os
   network:
     member: beacon-backbone
-    accessFrom: laptop
 ```
 
 ```text
@@ -27,9 +26,8 @@ TalosEnrollment "install-beacon"
   +-- machine ------------> Machine "beacon"
   +-- configuration ------> TalosConfiguration "beacon-os"
   |                             +-- cluster --> Cluster "harbor"
-  +-- network.member -----> NetworkMember "beacon-backbone" --+
-  |                                                           +--> Network "backbone"
-  +-- network.accessFrom -> NetworkMember "laptop" -----------+
+  |                                               +-- accessFrom --> NetworkMember "laptop"
+  +-- network.member -----> NetworkMember "beacon-backbone"
 ```
 
 The operator owns the references. [Inventory](../packages/talosenrollment/inventory.go)
@@ -61,7 +59,7 @@ talos.ClientTLS(ctx, configuration, member IP, 10m) ----> Talos client
 identity, discovery service and machine type. Enrollment adds the private certificate address,
 hostname, pinned installer, disk selector, physical uplink, WireGuard peers,
 routes and ingress rules. The target's view determines the WireGuard routes.
-Changing only `accessFrom` requires no host write.
+Changing only `Cluster.spec.accessFrom` requires no host write.
 
 [ClientTLS](talos.md) resolves the selected Cluster's CA and issues an
 in-memory Talos admin certificate. A caller needs explicit access to that
@@ -89,17 +87,16 @@ the following rules. A rule with no eligible sources is omitted.
 |---|---|---|
 | 50001 | trustd | Other nodes in this cluster |
 | 2379, 2380 | etcd | Other control planes in this cluster |
-| 6443 | Kubernetes API | Other nodes in this cluster and explicitly named clients |
+| 6443 | Kubernetes API | Every routed member of the dedicated network |
 
 Enrollment matches declared machines by Cluster reference, role and
 network. It uses individual routed `/32` addresses from one Network
 revision. It never waits for a peer to boot. These rules do not start
 etcd or Kubernetes. Workers and temporary GRUB boots receive none of them.
 
-On a control plane, set `spec.network.kubernetesClients: [laptop]` to
-allow that NetworkMember to reach TCP 6443. The list defaults to empty.
-`accessFrom` grants no such permission. The API still authenticates and
-authorizes each request.
+The 6443 rule includes management clients and members reached through
+relays. It follows the published routes without a separate allowlist.
+The API still authenticates and authorizes each request.
 
 [Talos ingress rules](https://docs.siderolabs.com/talos/v1.15/reference/configuration/network/networkruleconfig)
 match source addresses, protocol and destination port. They cannot bind a

@@ -41,8 +41,8 @@ decision it informs.
 
 Suppose we want `beacon` to boot Talos and remain reachable over
 WireGuard. In the [enrollment](../talos-enrollment.md), the operator
-selects the host, a [TalosConfiguration](../talos-configuration.md)
-and both network identities. The configuration selects a [Cluster](../cluster.md).
+selects the host, its network member and a [TalosConfiguration](../talos-configuration.md).
+The configuration selects the [Cluster](../cluster.md) that names the management member.
 
 ```text
   TalosEnrollment "beacon"
@@ -51,7 +51,7 @@ and both network identities. The configuration selects a [Cluster](../cluster.md
       +-- configuration ------> TalosConfiguration "beacon-os"
       |                             +-- cluster --> Cluster "harbor"
       +-- network.member -----> NetworkMember "beacon-backbone"
-      +-- network.accessFrom -> NetworkMember "laptop"
+                                            +-- accessFrom --> NetworkMember "laptop"
 
   NetworkMember.status
                  |
@@ -71,7 +71,7 @@ an open connection to the [Talos client](../talos.md).
 
 Change the selected configuration and enrollment rechecks the
 installation. Machine and Network need no knowledge of Talos. Change
-only `accessFrom` and enrollment can use another authorized peer
+only `Cluster.spec.accessFrom` and enrollment can use another authorized peer
 without rewriting an already correct installation.
 
 The [configuration references](../talos-configuration.md#configuration-references)

@@ -11,7 +11,7 @@ import (
 
 	"github.com/theking90000/chomage/packages/credentials"
 	"github.com/theking90000/chomage/packages/etcd"
-	"github.com/theking90000/chomage/packages/kubernetes"
+	kubernetes "github.com/theking90000/chomage/packages/kubernetes/config"
 	"github.com/theking90000/chomage/packages/resources"
 )
 
@@ -29,6 +29,7 @@ type ConfigurationSpec struct {
 }
 
 type clusterSpec struct {
+	AccessFrom  string `json:"accessFrom"`
 	ID          string `json:"id"`
 	Secret      string `json:"secret"`
 	TrustdToken string `json:"trustdToken"`
@@ -75,18 +76,37 @@ func selectConfiguration(ctx context.Context, name string) (*selection, error) {
 	return &s, nil
 }
 
+// AccessFrom reads the cluster's management member without resolving signing keys.
+func AccessFrom(ctx context.Context, cluster string) (string, error) {
+	c, _, err := readCluster(ctx, cluster)
+	return c.AccessFrom, err
+}
+
+func readCluster(ctx context.Context, name string) (clusterSpec, resources.Revision, error) {
+	var c clusterSpec
+	rev, err := resources.ReadSpec(ctx, clusters, "Cluster", name, &c)
+	if err != nil {
+		return clusterSpec{}, resources.Revision{}, err
+	}
+	if c.ID == "" {
+		return clusterSpec{}, resources.Revision{}, fmt.Errorf("missing ID in Cluster %s", name)
+	}
+	if len(validation.IsDNS1123Subdomain(c.AccessFrom)) != 0 {
+		return clusterSpec{}, resources.Revision{}, fmt.Errorf("invalid accessFrom in Cluster %s", name)
+	}
+	return c, rev, nil
+}
+
 func selectCluster(ctx context.Context, name string) (*selection, error) {
 	s, err := selectConfiguration(ctx, name)
 	if err != nil {
 		return nil, err
 	}
-	rev, err := resources.ReadSpec(ctx, clusters, "Cluster", s.Cluster, &s.identity)
+	identity, rev, err := readCluster(ctx, s.Cluster)
 	if err != nil {
 		return nil, err
 	}
-	if s.identity.ID == "" {
-		return nil, fmt.Errorf("missing ID in Cluster %s", s.Cluster)
-	}
+	s.identity = identity
 	s.revisions = append(s.revisions, rev)
 	return s, nil
 }
@@ -158,16 +178,22 @@ func (v credential) resolve(ctx context.Context) ([]byte, error) {
 }
 
 // A Credential can rotate without any declaration changing.
+func (v credential) recheck(ctx context.Context) error {
+	fresh, err := v.resolve(ctx)
+	if err != nil {
+		return err
+	}
+	defer clear(fresh)
+	if !bytes.Equal(v.data, fresh) {
+		return fmt.Errorf("Credential %s changed during read", v.name)
+	}
+	return nil
+}
+
 func (s *selection) recheck(ctx context.Context, values ...*credential) error {
 	for _, v := range values {
-		fresh, err := v.resolve(ctx)
-		if err != nil {
+		if err := v.recheck(ctx); err != nil {
 			return err
-		}
-		same := bytes.Equal(v.data, fresh)
-		clear(fresh)
-		if !same {
-			return fmt.Errorf("Credential %s changed during rendering", v.name)
 		}
 	}
 	for _, rev := range s.revisions {

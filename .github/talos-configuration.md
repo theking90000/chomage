@@ -2,7 +2,7 @@
 
 A [TalosConfiguration](../packages/talos/crds/talosconfigurations.yaml)
 selects a Talos cluster and machine type. [TalosEnrollment](talos-enrollment.md)
-references it alongside the machine and WireGuard peers.
+references it alongside the machine and its WireGuard member.
 
 Each arrow follows a reference in the inventory.
 
@@ -11,10 +11,10 @@ TalosEnrollment "beacon"
     |
     +-- machine ------------> Machine "beacon"
     +-- network.member -----> NetworkMember "beacon-backbone"
-    +-- network.accessFrom -> NetworkMember "laptop"
     +-- configuration ------> TalosConfiguration "beacon-os"
                                   |
                                   +-- cluster --> Cluster "harbor"
+                                                     +-- accessFrom --> NetworkMember "laptop"
 ```
 
 ## Declaration

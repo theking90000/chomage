@@ -88,7 +88,7 @@ func (r *reconciler) reconcile(ctx context.Context, req *request, all requests, 
 		return boot.resume(ctx, t)
 	}
 	if t.provisioning == nil {
-		return unknown("cannot reach Talos on Machine/%s through NetworkMember/%s", req.Machine, req.Network.AccessFrom)
+		return unknown("cannot reach Talos on Machine/%s through NetworkMember/%s", req.Machine, t.accessFrom)
 	}
 	return r.provision(ctx, t)
 }

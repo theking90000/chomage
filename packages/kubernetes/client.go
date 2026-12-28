@@ -1,0 +1,140 @@
+package kubernetes
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/netip"
+	"reflect"
+	"sync/atomic"
+	"time"
+
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/rest"
+
+	"github.com/theking90000/chomage/packages/credentials"
+	"github.com/theking90000/chomage/packages/network/wireguard"
+	"github.com/theking90000/chomage/packages/talos"
+	"github.com/theking90000/chomage/packages/talosenrollment"
+)
+
+// Client is a dynamic Kubernetes client and owns its WireGuard device.
+// Share it within a pass and close it before reusing the management key.
+type Client struct {
+	dynamic.Interface
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+
+// Close releases the private transport. It is also closed on context cancellation
+// or expiry of the temporary client certificate.
+func (c *Client) Close() {
+	c.cancel()
+	<-c.done
+}
+
+// ClientFromContext connects to the single Kubernetes cluster declared in
+// Resources. It requires decryption access to its Kubernetes and WireGuard keys.
+func ClientFromContext(ctx context.Context) (*Client, error) {
+	route, err := talosenrollment.KubernetesEndpoints(ctx)
+	if err != nil {
+		return nil, err
+	}
+	auth, err := talos.KubernetesClientTLS(ctx, route.Configuration, 10*time.Minute)
+	if err != nil {
+		return nil, fmt.Errorf("issue Kubernetes admin certificate for Cluster/%s: %w", route.Cluster, err)
+	}
+	key, err := credentials.Resolve(ctx, credentials.Ref{Name: route.Source.Key})
+	if err != nil {
+		return nil, fmt.Errorf("open Kubernetes route to Cluster/%s: %w", route.Cluster, err)
+	}
+	defer clear(key)
+	fresh, err := talosenrollment.KubernetesEndpoints(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !reflect.DeepEqual(route, fresh) {
+		return nil, errors.New("Kubernetes route changed during client setup")
+	}
+	device, err := wireguard.Open(route.Source, key)
+	if err != nil {
+		return nil, fmt.Errorf("open WireGuard for Cluster/%s: %w", route.Cluster, err)
+	}
+	life, cancel := context.WithDeadline(ctx, auth.Certificates[0].Leaf.NotAfter)
+	endpoints := servers{life: life, device: device, addresses: route.Addresses, auth: auth}
+	transport := &http.Transport{DialTLSContext: endpoints.dial, IdleConnTimeout: 30 * time.Second}
+	httpClient := &http.Client{
+		Transport:     transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	api, err := dynamic.NewForConfigAndClient(&rest.Config{Host: "https://" + auth.ServerName + ":6443"}, httpClient)
+	if err != nil || life.Err() != nil {
+		cancel()
+		device.Close()
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, errors.New("cannot initialize Kubernetes client")
+	}
+	c := &Client{Interface: api, cancel: cancel, done: make(chan struct{})}
+	context.AfterFunc(life, func() {
+		transport.CloseIdleConnections()
+		device.Close()
+		close(c.done)
+	})
+	return c, nil
+}
+
+type servers struct {
+	life      context.Context
+	device    *wireguard.Network
+	addresses []netip.Addr
+	auth      *tls.Config
+	next      atomic.Uint32
+}
+
+// Fail over while opening a connection, before any Kubernetes request is
+// sent. Never redirect a request or replay a write after an uncertain result.
+func (s *servers) dial(ctx context.Context, _, addr string) (net.Conn, error) {
+	if addr != s.auth.ServerName+":6443" {
+		return nil, errors.New("unexpected Kubernetes API destination")
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(s.life, cancel)
+	defer stop()
+	start := s.next.Add(1) - 1
+	var failures []error
+	for i := range s.addresses {
+		if err := s.life.Err(); err != nil {
+			return nil, err
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		ip := s.addresses[(int(start)+i)%len(s.addresses)]
+		dst := netip.AddrPortFrom(ip, 6443)
+		attempt, stop := context.WithTimeout(ctx, 5*time.Second)
+		raw, err := s.device.DialTCP(attempt, dst)
+		if err == nil {
+			conn := tls.Client(raw, s.auth)
+			err = conn.HandshakeContext(attempt)
+			if err == nil {
+				stop()
+				return conn, nil
+			}
+			raw.Close()
+			var verify *tls.CertificateVerificationError
+			if errors.As(err, &verify) {
+				stop()
+				return nil, fmt.Errorf("verify Kubernetes server at %s: %w", dst, err)
+			}
+		}
+		stop()
+		failures = append(failures, fmt.Errorf("connect Kubernetes API at %s: %w", dst, err))
+	}
+	return nil, errors.Join(failures...)
+}

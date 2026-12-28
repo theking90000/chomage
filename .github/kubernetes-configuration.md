@@ -75,15 +75,32 @@ and encryption settings. The base configuration uses
 still needs to bind the node address and supply the private host records
 before applying it.
 
-Access to a running cluster is separate. An authorized caller can request
-the [admin kubeconfig](https://docs.siderolabs.com/talos/v1.15/reference/cli#talosctl-kubeconfig)
-through the proposed Talos client operation on a control plane. The
-Kubernetes library can build a client from explicitly supplied kubeconfig
-bytes. Keep the credentials in memory. KubePrism listens on the node's
-loopback interface. An external Chomage client dials the derived control
-plane IPs over WireGuard, verifies the shared TLS name
-[`kubernetes.default.svc`](https://github.com/theking90000/chomage/blob/300a158e2b1867d0486b99550f97833b9a6e7cd7/infrastructure/bootstrap/instance/endpoint.go)
-against the Kubernetes CA and can try another server on connection failure.
-Require [ingress to TCP 6443](talos-enrollment.md#control-plane-ingress)
-on each candidate. The Resources kubeconfig continues to select the
-declaration inventory.
+## Connect to the managed cluster
+
+```go
+client, err := kubernetes.ClientFromContext(ctx)
+if err != nil {
+    return err
+}
+defer client.Close()
+```
+
+The [dynamic client](../packages/kubernetes/client.go) uses the Resources
+inventory and age identities already supplied to the pass. It discovers
+one Kubernetes cluster from [control plane enrollments](../packages/talosenrollment/kubernetes.go)
+and opens the WireGuard member named by [`Cluster.spec.accessFrom`](cluster.md).
+An ambiguous cluster or missing route stops construction.
+`resources.ClientFromContext(ctx)` continues to address the inventory.
+
+The caller needs decryption access to the management member's key and
+the Kubernetes bundle. The [temporary certificate](../packages/talos/kubernetes.go)
+grants [full Kubernetes administration](https://kubernetes.io/docs/reference/access-authn-authz/authorization/#the-system-masters-group)
+for at most ten minutes, bounded by the CA expiry. No local kubeconfig
+or Talos API connection is needed.
+
+Each new connection tries the enrolled WireGuard addresses on TCP 6443,
+verifying `kubernetes.default.svc` against the Kubernetes CA. Failover
+happens before the request is sent. A certificate mismatch stops the
+connection. Share the client within the pass and close it before opening
+another device with the same key. Cancellation and certificate expiry
+also close the device. A fresh client reads the current routes and keys.

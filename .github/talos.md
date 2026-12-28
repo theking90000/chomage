@@ -108,7 +108,7 @@ TalosEnrollment
           +-- Talos client ---> membership, status, Bootstrap
 
 Admin caller
-    +-- Talos client ---------> Kubeconfig
+    +-- kubernetes.ClientFromContext --> talos.KubernetesClientTLS
 ```
 
 [Enrollment](talos-enrollment.md#kubernetes-api-endpoints) can use
@@ -117,7 +117,7 @@ Keep the Talos SDK here, including reads of membership, outstanding
 bootstrap requests, etcd health, KubePrism and static pod status.
 [Enrollment](talos-enrollment.md#etcd-bootstrap-and-health) decides when
 to call [Bootstrap](https://github.com/siderolabs/talos/blob/v1.15.0/pkg/machinery/client/client.go#L487).
-Keep [Kubeconfig](https://github.com/siderolabs/talos/blob/v1.15.0/pkg/machinery/client/client.go#L343)
-an explicit read for a caller needing Kubernetes admin access. The caller
-supplies those bytes to a Kubernetes client and clears them after use.
+[KubernetesClientTLS](../packages/talos/kubernetes.go) issues a temporary
+admin certificate directly from the selected Kubernetes CA. It requires
+no connection to the Talos API or access to the Talos CA.
 Neither `talos.Current` nor `talos.New()` contacts a machine.

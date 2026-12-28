@@ -82,7 +82,7 @@ func TestCurrent(t *testing.T) {
 		"secrets": b.Secrets,
 	}
 	credential("kubernetes", kube)
-	create("chomage.dev", "Cluster", "harbor", object{"id": b.Cluster.ID, "secret": "secret", "trustdToken": "trustd", "talosCA": "os"})
+	create("chomage.dev", "Cluster", "harbor", object{"id": b.Cluster.ID, "secret": "secret", "trustdToken": "trustd", "talosCA": "os", "accessFrom": "laptop"})
 	create("etcd.chomage.dev", "EtcdConfiguration", "production", object{"ca": "etcd"})
 	settings := object{
 		"version": "1.38.0", "podSubnets": []any{"10.32.0.0/16"}, "serviceSubnets": []any{"10.64.0.0/16"}, "credentials": "kubernetes",
@@ -96,6 +96,16 @@ func TestCurrent(t *testing.T) {
 	check(err)
 	if spec.Etcd != "production" || spec.Kubernetes != "production" {
 		t.Fatal("lost configuration references")
+	}
+	admin, err := talos.KubernetesClientTLS(ctx, spec.Kubernetes, time.Minute)
+	check(err)
+	leaf := admin.Certificates[0].Leaf
+	ca, err := b.Certs.K8s.GetCert()
+	check(err)
+	if leaf.CheckSignatureFrom(ca) != nil || leaf.NotAfter.After(time.Now().Add(time.Minute)) ||
+		leaf.NotAfter.After(ca.NotAfter) || leaf.Subject.CommonName != "admin" ||
+		strings.Join(leaf.Subject.Organization, ",") != "system:masters" || admin.ServerName != "kubernetes.default.svc" {
+		t.Fatal("expected a short-lived Kubernetes admin certificate from the selected CA")
 	}
 	if data, err := talos.Current(inv.ctx, "worker"); err == nil || len(data) != 0 {
 		t.Fatal("rendered without a decryption identity")

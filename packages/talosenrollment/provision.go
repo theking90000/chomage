@@ -19,6 +19,7 @@ type attempt struct {
 	request               request
 	machineRev            revision
 	networkRevision       string
+	accessFrom            string
 	baseHash, installHash [32]byte
 	facts                 debian.Facts
 	temporary             *bootNetwork
@@ -29,7 +30,7 @@ type attempt struct {
 func (a *attempt) expired() bool { return !time.Now().Before(a.expires) }
 
 func (a *attempt) matches(t *target) bool {
-	return a.request.same(t.request) && a.machineRev == t.machineRev &&
+	return a.request.same(t.request) && a.machineRev == t.machineRev && a.accessFrom == t.accessFrom &&
 		a.networkRevision == t.node.Revision && a.baseHash == sha256.Sum256(t.config)
 }
 
@@ -145,7 +146,7 @@ func (r *reconciler) provision(ctx context.Context, t *target) error {
 		return err
 	}
 	defer clear(payload)
-	a := &attempt{request: t.request, machineRev: t.machineRev, networkRevision: t.node.Revision,
+	a := &attempt{request: t.request, machineRev: t.machineRev, networkRevision: t.node.Revision, accessFrom: t.accessFrom,
 		facts: f, baseHash: sha256.Sum256(t.config), installHash: sha256.Sum256(payload), expires: time.Now().Add(10 * time.Minute)}
 	if f.UsesGRUB() {
 		payload, a.temporary, err = t.maintenanceConfig(f)

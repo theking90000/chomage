@@ -45,7 +45,7 @@ func TestEnrollmentDefinition(t *testing.T) {
 	}
 	gvr := schema.GroupVersionResource{Group: "talos.chomage.dev", Version: "v1", Resource: "talosenrollments"}
 	enrollments := api.Resource(gvr)
-	network := map[string]any{"member": "beacon-backbone", "accessFrom": "laptop"}
+	network := map[string]any{"member": "beacon-backbone"}
 	spec := map[string]any{"machine": "beacon", "configuration": "beacon-os", "network": network}
 	obj := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": gvr.GroupVersion().String(), "kind": "TalosEnrollment",
@@ -65,12 +65,8 @@ func TestEnrollmentDefinition(t *testing.T) {
 	}
 
 	obj.SetName("invalid")
-	network["accessFrom"] = network["member"]
+	delete(network, "member")
 	if _, err := enrollments.Create(ctx, obj, metav1.CreateOptions{}); !apierrors.IsInvalid(err) {
-		t.Fatalf("expected rejection of identical members, got %v", err)
-	}
-	delete(network, "accessFrom")
-	if _, err := enrollments.Create(ctx, obj, metav1.CreateOptions{}); !apierrors.IsInvalid(err) {
-		t.Fatalf("expected rejection of missing accessFrom, got %v", err)
+		t.Fatalf("expected rejection of missing member, got %v", err)
 	}
 }

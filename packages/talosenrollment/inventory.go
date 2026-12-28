@@ -29,9 +29,7 @@ type spec struct {
 	Machine       string `json:"machine"`
 	Configuration string `json:"configuration"`
 	Network       struct {
-		Member            string   `json:"member"`
-		AccessFrom        string   `json:"accessFrom"`
-		KubernetesClients []string `json:"kubernetesClients,omitempty"`
+		Member string `json:"member"`
 	} `json:"network"`
 }
 
@@ -42,10 +40,9 @@ type revision struct {
 
 type request struct {
 	spec
-	name          string
-	revision      revision
-	conflict      bool
-	sourceClaimed bool
+	name     string
+	revision revision
+	conflict bool
 }
 type requests []request
 
@@ -98,7 +95,6 @@ func inventory(ctx context.Context, api dynamic.Interface) (requests, error) {
 	for i := range out {
 		r := &out[i]
 		r.conflict = machines[r.Machine] > 1 || members[r.Network.Member] > 1
-		r.sourceClaimed = members[r.Network.AccessFrom] > 0
 	}
 	return out, nil
 }
@@ -107,6 +103,7 @@ type target struct {
 	request
 	machineRev   revision
 	provisioning *machine.Provisioning
+	accessFrom   string
 	node, from   network.View
 	config       []byte
 	ingress      clusterIngress
@@ -143,10 +140,36 @@ func readMachine(ctx context.Context, api dynamic.Interface, name string) (machi
 	return m, rev, err
 }
 
-func (r request) resolve(ctx context.Context, all requests) (*target, error) {
-	if r.sourceClaimed {
-		return nil, blocked("cannot open NetworkMember/%s as accessFrom while its WireGuard identity is assigned to a host", r.Network.AccessFrom)
+func (all requests) management(ctx context.Context, cluster string) (string, network.View, error) {
+	name, err := talos.AccessFrom(ctx, cluster)
+	if err != nil {
+		return "", network.View{}, blocked("read Cluster/%s: %v", cluster, err)
 	}
+	for _, r := range all {
+		if r.Network.Member == name {
+			return "", network.View{}, blocked("Cluster/%s accessFrom NetworkMember/%s is assigned to Machine/%s", cluster, name, r.Machine)
+		}
+	}
+	view, err := member(ctx, name)
+	return name, view, err
+}
+
+func checkRoute(from, node network.View) error {
+	if node.Network != from.Network || node.Address == from.Address || node.PublicKey == from.PublicKey {
+		return blocked("require two distinct members of the same network")
+	}
+	if node.Revision != from.Revision {
+		return unknown("network publication changed during lookup")
+	}
+	for _, peer := range from.Topology.Peers {
+		if slices.Contains(peer.AllowedIPs, node.Address+"/32") {
+			return nil
+		}
+	}
+	return unknown("no WireGuard route to target")
+}
+
+func (r request) resolve(ctx context.Context, all requests) (*target, error) {
 	if r.conflict {
 		return nil, blocked("competing claims on Machine/%s or NetworkMember/%s", r.Machine, r.Network.Member)
 	}
@@ -165,19 +188,16 @@ func (r request) resolve(ctx context.Context, all requests) (*target, error) {
 	if err != nil {
 		return nil, err
 	}
-	from, err := member(ctx, r.Network.AccessFrom)
-	if err != nil {
-		return nil, err
-	}
-	if node.Network != from.Network || node.Address == from.Address || node.PublicKey == from.PublicKey {
-		return nil, blocked("require two distinct members of the same network")
-	}
-	if node.Revision != from.Revision {
-		return nil, unknown("network publication changed during lookup")
-	}
 	local, err := talos.LookupConfiguration(ctx, r.Configuration)
 	if err != nil {
 		return nil, blocked("read TalosConfiguration/%s: %v", r.Configuration, err)
+	}
+	source, from, err := all.management(ctx, local.Cluster)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkRoute(from, node); err != nil {
+		return nil, err
 	}
 	// The shared documents lack per-machine etcd bindings and API host
 	// records. Never install them directly or report a standalone host current.
@@ -192,11 +212,11 @@ func (r request) resolve(ctx context.Context, all requests) (*target, error) {
 	if err != nil {
 		return nil, blocked("read TalosConfiguration/%s: %v", r.Configuration, err)
 	}
-	return &target{request: r, machineRev: rev, provisioning: m.Provisioning, node: node, from: from, config: data, ingress: ingress}, nil
+	return &target{request: r, machineRev: rev, provisioning: m.Provisioning, node: node, accessFrom: source, from: from, config: data, ingress: ingress}, nil
 }
 
 func (r request) validReferences() bool {
-	for _, name := range []string{r.Machine, r.Configuration, r.Network.Member, r.Network.AccessFrom} {
+	for _, name := range []string{r.Machine, r.Configuration, r.Network.Member} {
 		if len(validation.IsDNS1123Subdomain(name)) != 0 {
 			return false
 		}
@@ -224,7 +244,7 @@ func (t *target) recheck(ctx context.Context) error {
 			return err
 		}
 		defer clear(current.config)
-		if current.machineRev != t.machineRev || !reflect.DeepEqual(current.node, t.node) ||
+		if current.machineRev != t.machineRev || current.accessFrom != t.accessFrom || !reflect.DeepEqual(current.node, t.node) ||
 			!reflect.DeepEqual(current.from, t.from) || !reflect.DeepEqual(current.ingress, t.ingress) || !bytes.Equal(current.config, t.config) {
 			return unknown("installation inputs changed during observation")
 		}

@@ -9,6 +9,7 @@ TalosConfiguration "beacon-os" ---+
                                   +--> Cluster "harbor"
 TalosConfiguration "quay-os" -----+       |
                                           +-- id
+                                          +-- accessFrom --> NetworkMember "laptop"
                                           +-- secret ------> Credential "harbor-secret"
                                           +-- trustdToken -> Credential "harbor-trustd"
                                           +-- talosCA -----> Credential "harbor-ca"
@@ -22,16 +23,25 @@ kind: Cluster
 metadata:
   name: harbor
 spec:
+  accessFrom: laptop
   id: 2Q5PVnBhK8c9r3qWJv8E5cRXywOTKlLjjDQ8Zuwc7vU=
   secret: harbor-secret
   trustdToken: harbor-trustd
   talosCA: harbor-ca
 ```
 
-All four fields are required. `metadata.name` selects the Cluster in this
+All five fields are required. `metadata.name` selects the Cluster in this
 inventory. `spec.id` is the Talos cluster ID. Preserve it across rebuilds.
+`spec.accessFrom` names the management [NetworkMember](network.md) for
+Talos and Kubernetes. Reserve it for management on the cluster's dedicated
+network. It cannot also be assigned to an enrolled machine.
 The other three fields name [Credentials](credentials.md) in the same
 inventory.
+
+To migrate, move `network.accessFrom` from the enrollments to
+`Cluster.spec.accessFrom` and remove `network.kubernetesClients`.
+Each enrollment keeps its own `network.member`. The control planes allow
+TCP 6443 from every routed member of this network.
 
 | Field | Value after decryption |
 |---|---|

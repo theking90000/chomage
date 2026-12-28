@@ -17,8 +17,13 @@ spec:
           properties:
             spec:
               type: object
-              required: [id, secret, trustdToken, talosCA]
+              required: [id, secret, trustdToken, talosCA, accessFrom]
               properties:
+                accessFrom:
+                  description: Name of the WireGuard NetworkMember used to reach this cluster's Talos and Kubernetes APIs.
+                  type: string
+                  minLength: 1
+                  maxLength: 253
                 id:
                   description: Talos cluster ID.
                   type: string
