@@ -78,6 +78,7 @@ correct announcement pointing at the wrong documents.
 
 | What are you trying to understand? | Try this |
 |---|---|
+| What does Chomage contribute? | [Remove a manual intervention](value.md) |
 | Does anything need to run? | [Take every agent away](necessity.md) or [try one instruction](control.md) |
 | Is this participant really special? | [Try the first-run rule after a loss](exceptions.md) |
 | Can the participants work together? | [Compare what one supplies with what another needs](boundary.md) |

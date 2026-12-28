@@ -59,6 +59,6 @@ condition and try changing the composition.
 Then [compare concrete arrangements](examples/README.md) against the
 same operator need.
 
-The decision to write Chomage-specific software comes last. If removing
-it leaves the promised behavior intact and the system equally easy to
-operate and maintain, leave it out.
+The [decision to write Chomage-specific software](composition/value.md)
+comes last. If removing it leaves the promised behavior intact and the
+system equally easy to operate and maintain, leave it out.
