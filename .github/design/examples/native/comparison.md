@@ -15,16 +15,20 @@ when it changes what a participant can reliably do.
                                              is actually missing?
 ```
 
-| Need | Existing tools alone | Proposed additional contract | What could decide |
+| Need | Existing owner | Candidate addition | What gap would justify it? |
 |---|---|---|---|
-| Identify equipment | Use the host manager's verified inventory | [Machine declaration](../infrastructure/machines.md) shared across consumers | Two consumers need the same selection and cannot rely directly on the existing inventory. Neither option proves physical identity by itself. |
-| Connect before a cluster exists | Use the manager's own path | [Explicit network members](../infrastructure/private-network.md) and a selected route | An intended actor has no suitable path and can establish the proposed one independently. |
-| Share observations across independent tools | Use native discovery and target objects | [Serve a common set of resources](../infrastructure/resources.md) where needed | Several participants need the same current facts and the native interface cannot supply them under the required limits. |
-| Protect a provider token | Use a compatible encrypted declaration or a custodian | [A sealed Key](../infrastructure/credentials.md) with an approved binding | An existing option fails the editor, isolation or recovery test and the proposed one can pass it. |
-| Install the chart | Use existing release and workload owners | [A translation owner](../infrastructure/requirements.md) where choices depend on changing evidence | A needed transformation repeats across applications and cannot be expressed as a stable edit. |
-| Restore data | Use a native backup and restore owner | Additional coordination of service exposure and write access | Native interfaces cannot prevent an empty replacement accepting traffic. A new owner would need actual control over that effect. |
+| Identify equipment | Host inventory | [Machine](../infrastructure/host-choice.md) | Independent consumers need an assignment the inventory cannot supply. |
+| Reach a host | Host manager | [Private members and routes](../infrastructure/private-network.md) | The manager lacks a permitted route. The proposed one can be established independently. |
+| Share observations | Native discovery | [Common API](../infrastructure/resources.md) | Participants lack a current fact they can trust and exchange within their access limits. |
+| Protect a provider token | Existing store or encrypted declaration | [Sealed Key](../infrastructure/credentials.md) | Existing custody fails the import, isolation or recovery test. The proposed binding passes it. |
+| Configure the chart | Release owner | [Translation](../infrastructure/requirements.md) | A recurring choice depends on changing observations that a static edit cannot express. |
+| Restore data | Native restore owner | [Control of exposure](../infrastructure/traffic.md) | An empty replacement could accept writes. The proposed owner can actually prevent them. |
 
 ## Which to try first?
+
+Check whether the candidate can supply the missing fact at all. For
+example, a shared machine name can express an assignment. The real
+host still needs [independent identification](../infrastructure/first-contact.md).
 
 Start with existing tools for one fully observable release. Keep them if
 they pass, including interruption, restricted writes and loss. This is a

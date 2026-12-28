@@ -27,11 +27,11 @@ additional approval store, delegation chain or relationship publisher.
 
 ## Change one assumption at a time
 
-| New requirement | Fact now required | Existing place to look first | Earlier candidate |
+| New requirement | Missing fact | Look first at | Earlier candidate |
 |---|---|---|---|
-| Several active writers must follow a particular current policy even after a rollback | Which limits are authoritative and current for this effect? | An independently enforced provider policy | `ApprovalSet` |
-| An allocator can authorize future teams within a subset of its rights | Who delegated which rights to this holder and which limits still apply? | The provider's existing delegation and revocation model | `Grant` |
-| Only workloads independently verified as belonging to an approved release may use a right | Who established the assignment, on what evidence and until when? | A trusted workload assignment owner | `Relationship` |
+| Survive rollback without reviving old rights | Which limits apply now? | Provider policy | `ApprovalSet` |
+| Let an allocator authorize future teams | Who delegated what, under which surviving limits? | Provider delegation and revocation | `Grant` |
+| Restrict a right to a verified release | Who established the assignment, on what evidence and until when? | Workload assignment owner | `Relationship` |
 
 Each row stands alone. A workload assignment can be verified without a
 chain of delegation. Delegation can use an existing provider without a

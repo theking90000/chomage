@@ -22,14 +22,14 @@ a complete loss of the target.
 
 ## Where does the difficulty come from?
 
-| Outcome | Likely difficulty in this example | What could change the assessment |
+| Outcome | Likely difficulty here | Decisive test |
 |---|---|---|
-| Read an ordinary release selection and submit its native requests | Lower, if the source and ownership boundaries already exist | Incomplete publication can authorize unintended withdrawal. [Test a partial revision](infrastructure/publication.md). |
-| Install an unmodified application with data and a public name | Moderate for one compatible chart | A hook, shared API or credential interface may introduce a new privileged effect. [Test unfamiliar inputs](infrastructure/profiles.md). |
-| Leave the original computer off | Moderate when every retained obligation has a surviving owner | A hidden dependency can appear only at [restart or renewal](infrastructure/absence.md). |
-| Delegate control of a future workload | High when the writer can influence execution and access | An existing, independently enforced [assignment](infrastructure/access.md) can remove an entire policy mechanism. |
-| Replace a host automatically | High when contact or disk identity can change | [Target continuity](infrastructure/first-contact.md), exclusion of old writers and the exact destructive decision require evidence outside a declaration. |
-| Restore the service after losing every machine | High until tested end to end | [Reading the note](after-loss.md) must coexist with current access and outside effects. |
+| Publish native requests | Lower with an existing trusted source | [Interrupt publication](infrastructure/publication.md). Check for unintended removal. |
+| Install an ordinary chart | Moderate for one compatible application | [Vary the requirements](infrastructure/profiles.md). Check privileges, data and credentials. |
+| Turn off the computer | Moderate with a surviving owner for each duty | [Restart and renew](infrastructure/absence.md) after losing every session. |
+| Delegate to a future workload | High if writers can influence the workload's identity | Check the [actual rights](infrastructure/access.md) after replacing the workload. |
+| Replace a host automatically | High if contact or disk identity can change | [Prove continuity](infrastructure/first-contact.md), exclude old writers and verify the exact destructive decision. |
+| Recover after total loss | High until tested end to end | [Read a note](after-loss.md) without undoing a later revocation or repeating an export. |
 
 These are judgments about the unresolved interactions in this example.
 A managed provider may already own the hardest one. No estimate of code
