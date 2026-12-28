@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -16,6 +17,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/metadata"
 	"k8s.io/client-go/tools/clientcmd"
 	"sigs.k8s.io/structured-merge-diff/v6/typed"
 
@@ -26,8 +28,14 @@ import (
 
 const ownerKey = "chomage.dev/publisher"
 
-// Apply maintains the supplied declarations. It never adopts or deletes objects.
-// A source uses the same unique owner name on every pass.
+// Both sides of the comparison must cover the same inventory-wide kinds.
+func publishable(r metav1.APIResource) bool {
+	return !r.Namespaced && !strings.Contains(r.Name, "/") &&
+		slices.Contains(r.Verbs, "list") && slices.Contains(r.Verbs, "patch")
+}
+
+// Apply reconciles one publisher's complete set. A successful empty set
+// withdraws every object it owns. Never call Apply with a partial source.
 func Apply(ctx context.Context, owner string, objects []unstructured.Unstructured) (base.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return base.Result{}, err
@@ -35,7 +43,8 @@ func Apply(ctx context.Context, owner string, objects []unstructured.Unstructure
 	if len(validation.IsDNS1123Label(owner)) != 0 {
 		return base.Result{}, errors.New("invalid publisher name")
 	}
-	if err := validate(objects); err != nil {
+	desired, err := validate(objects)
+	if err != nil {
 		return base.Result{}, err
 	}
 	env, ok := base.EnvironmentFrom[resources.Environment](ctx)
@@ -70,7 +79,7 @@ func Apply(ctx context.Context, owner string, objects []unstructured.Unstructure
 			kinds[version] = make(map[string]string)
 			if list != nil && err == nil {
 				for _, r := range list.APIResources {
-					if !r.Namespaced && !strings.Contains(r.Name, "/") {
+					if publishable(r) {
 						kinds[version][r.Kind] = r.Name
 					}
 				}
@@ -100,10 +109,18 @@ func Apply(ctx context.Context, owner string, objects []unstructured.Unstructure
 		}
 		results = append(results, base.Result{State: base.Pending, Message: "published " + c.target})
 	}
-	return compose.Merge(results...), nil
+	// A fresh pass must confirm the desired objects before removing old ones.
+	if len(results) != 0 {
+		return compose.Merge(results...), nil
+	}
+	meta, err := metadata.NewForConfig(cfg)
+	if err != nil {
+		return base.Result{}, errors.New("cannot open Resources metadata client")
+	}
+	return withdraw(ctx, discover, meta, owner, desired)
 }
 
-func validate(objects []unstructured.Unstructured) error {
+func validate(objects []unstructured.Unstructured) (map[string]bool, error) {
 	seen := make(map[string]bool)
 	for i := range objects {
 		obj := &objects[i]
@@ -111,28 +128,28 @@ func validate(objects []unstructured.Unstructured) error {
 		if (gvk.Group != "" && len(validation.IsDNS1123Subdomain(gvk.Group)) != 0) ||
 			len(validation.IsDNS1035Label(gvk.Version)) != 0 || gvk.GroupVersion().String() != obj.GetAPIVersion() ||
 			len(validation.IsCIdentifier(gvk.Kind)) != 0 || len(validation.IsDNS1123Subdomain(obj.GetName())) != 0 {
-			return fmt.Errorf("declaration %d needs a valid apiVersion, kind and metadata.name", i+1)
+			return nil, fmt.Errorf("declaration %d needs a valid apiVersion, kind and metadata.name", i+1)
 		}
 		key := gvk.GroupKind().String() + "/" + obj.GetName()
 		if seen[key] {
-			return fmt.Errorf("duplicate %s", key)
+			return nil, fmt.Errorf("duplicate %s", key)
 		}
 		seen[key] = true
 		if _, exists := obj.Object["status"]; exists {
-			return fmt.Errorf("%s cannot declare status", key)
+			return nil, fmt.Errorf("%s cannot declare status", key)
 		}
 		meta, _, _ := unstructured.NestedMap(obj.Object, "metadata")
 		for field := range meta {
 			if field != "name" && field != "labels" && field != "annotations" {
-				return fmt.Errorf("%s has unsupported metadata", key)
+				return nil, fmt.Errorf("%s has unsupported metadata", key)
 			}
 		}
 		annotations, _, err := unstructured.NestedStringMap(obj.Object, "metadata", "annotations")
 		if _, exists := annotations[ownerKey]; exists || err != nil {
-			return fmt.Errorf("%s has invalid or reserved annotations", key)
+			return nil, fmt.Errorf("%s has invalid or reserved annotations", key)
 		}
 	}
-	return nil
+	return seen, nil
 }
 
 // A change carries the resource version observed before the dry run.

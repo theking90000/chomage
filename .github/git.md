@@ -10,7 +10,7 @@ Branch tip ---> one committed tree ---> YAML declarations
                                                 v
                                        publish.Apply
                                           |      ^
-                                 changes  |      | current objects
+                  create, update, delete  |      | current objects
                                           v      |
                                          Resources
 ```
@@ -31,11 +31,11 @@ compose.Group{
 }
 ```
 
-The first three reconcilers own their definitions. Git owns the declared
-fields of the objects it publishes. A missing definition blocks that
-kind until a later pass. The runner repeats the whole group while work
-is pending. The host schedules fresh rounds to detect later commits and
-drift.
+The first three reconcilers own their definitions. Git owns the set of
+objects it publishes and their declared fields. A missing definition
+blocks that kind until a later pass. The runner repeats the whole group
+while work is pending. The host schedules fresh rounds to detect later
+commits and drift.
 
 ## Reading a source
 
@@ -76,5 +76,33 @@ requires the observed resource version. A later pass verifies the
 result. Each object is written independently, so interruption can leave
 a partially published revision.
 
-Removing a declaration stops managing it and leaves the object in place.
-A failed source read makes no changes.
+## Removing declarations
+
+Pass the complete desired set to `publish.Apply` once per source. After
+the desired objects match, the publisher compares them with every object
+bearing that source's annotation. Group, kind and name identify an object.
+Moving a declaration between files preserves it.
+
+| Desired | Actual | Action |
+|---|---|---|
+| Present | Missing | Create |
+| Present | Owned and different | Update |
+| Present | Owned and matching | Do nothing |
+| Absent | Owned | Delete and verify on the next pass |
+
+A name occupied by another publisher or an unmanaged object blocks
+publication. The publisher leaves that object untouched.
+
+Discovery and metadata listing cover every listable, patchable
+inventory-wide kind, including kinds absent from Git. The publisher
+needs permission to list them and to delete withdrawn objects. The API
+checks each deletion against the observed UID and resource version.
+Finalizers can delay removal. Deleting a Machine removes its declaration
+and leaves the host untouched.
+
+An unreadable source, invalid declaration, missing definition or incomplete
+inventory scan prevents deletion. A successfully read directory with zero
+declarations withdraws everything this source owns. Git drops empty
+directories, so keep a tracked file such as a README or an empty YAML file
+in the configured directory to publish an empty set. A missing configured
+directory is a failed read.

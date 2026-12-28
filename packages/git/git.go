@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"path"
 	"path/filepath"
+	"strings"
 
 	gogit "github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/config"
@@ -72,33 +73,54 @@ func (r *Reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 	if err != nil {
 		return base.Result{}, fmt.Errorf("cannot read directory for Git source %s", r.Name)
 	}
-	var objects []unstructured.Unstructured
-	err = tree.Files().ForEach(func(file *object.File) error {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if ext := path.Ext(file.Name); ext != ".yaml" && ext != ".yml" {
-			return nil
-		}
-		if file.Mode != filemode.Regular && file.Mode != filemode.Executable {
-			return fmt.Errorf("%s: expected a regular file", file.Name)
-		}
-		reader, err := file.Reader()
-		if err != nil {
-			return fmt.Errorf("cannot open %s", file.Name)
-		}
-		defer reader.Close()
-		docs, err := publish.YAML(reader)
-		if err != nil {
-			return fmt.Errorf("%s: %w", file.Name, err)
-		}
-		objects = append(objects, docs...)
-		return nil
-	})
+	objects, err := declarations(ctx, tree)
 	if err != nil {
 		return base.Result{}, err
 	}
 	return publish.Apply(ctx, r.Name, objects)
+}
+
+// The go-git file iterator can signal EOF for an unreadable subtree.
+// Visit directories explicitly so a partial tree can never authorize removal.
+func declarations(ctx context.Context, tree *object.Tree) ([]unstructured.Unstructured, error) {
+	var objects []unstructured.Unstructured
+	for _, entry := range tree.Entries {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if entry.Mode == filemode.Dir {
+			sub, err := tree.Tree(entry.Name)
+			if err != nil {
+				return nil, fmt.Errorf("cannot read Git subtree %q", entry.Name)
+			}
+			nested, err := declarations(ctx, sub)
+			if err != nil {
+				return nil, fmt.Errorf("%q: %w", entry.Name, err)
+			}
+			objects = append(objects, nested...)
+			continue
+		}
+		if ext := path.Ext(entry.Name); ext != ".yaml" && ext != ".yml" {
+			continue
+		}
+		if entry.Mode != filemode.Regular && entry.Mode != filemode.Executable {
+			return nil, fmt.Errorf("%q: expected a regular file", entry.Name)
+		}
+		file, err := tree.TreeEntryFile(&entry)
+		if err != nil {
+			return nil, fmt.Errorf("cannot open %q", entry.Name)
+		}
+		data, err := file.Contents()
+		if err != nil || int64(len(data)) != file.Size {
+			return nil, fmt.Errorf("cannot read %q", entry.Name)
+		}
+		docs, err := publish.YAML(strings.NewReader(data))
+		if err != nil {
+			return nil, fmt.Errorf("%q: %w", entry.Name, err)
+		}
+		objects = append(objects, docs...)
+	}
+	return objects, nil
 }
 
 func (r *Reconciler) revision(ctx context.Context, branch plumbing.ReferenceName) (*object.Commit, error) {

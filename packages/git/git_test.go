@@ -3,6 +3,8 @@ package git_test
 import (
 	"bytes"
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +14,7 @@ import (
 	"filippo.io/age"
 	gogit "github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing/object"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
@@ -22,6 +25,7 @@ import (
 	"github.com/theking90000/chomage/packages/machine"
 	"github.com/theking90000/chomage/packages/resources"
 	"github.com/theking90000/chomage/packages/resources/server"
+	"github.com/theking90000/chomage/runner"
 )
 
 const beacon = `apiVersion: chomage.dev/v1
@@ -162,15 +166,96 @@ spec:
 	if read().GetResourceVersion() != version {
 		t.Fatal("another owner or invalid revision changed a resource")
 	}
+	commit(changed + "---\napiVersion: unknown.example.org/v1\nkind: Unknown\nmetadata: {name: test}\n")
+	pass(base.Pending)
+	pass(base.Blocked)
+	preserved, err := credentials.Resolve(base.WithEnvironment(ctx, inventory.env), ref, key)
+	defer clear(preserved)
+	if err != nil || !bytes.Equal(preserved, value) {
+		t.Fatal("an incomplete revision removed the previous Credential")
+	}
+
+	// No declaration of this kind remains. A fresh publisher must rediscover it.
 	commit(changed)
+	source = git.Reconciler{Name: source.Name, URL: source.URL, Branch: source.Branch, Directory: source.Directory}
 	pass(base.Pending)
 	pass(base.Converged)
 	if addr, _, _ := unstructured.NestedString(read().Object, "spec", "provisioning", "ssh", "address"); addr != "192.0.2.3" {
 		t.Fatal("new commit was not applied")
 	}
-	preserved, err := credentials.Resolve(base.WithEnvironment(ctx, inventory.env), ref, key)
-	defer clear(preserved)
-	if err != nil || !bytes.Equal(preserved, value) {
-		t.Fatal("omission must preserve existing declarations")
+	if _, err := credentials.Resolve(base.WithEnvironment(ctx, inventory.env), ref, key); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("omitted Credential still present or unreadable: %v", err)
+	}
+}
+
+func TestEmptyRevisionWithdrawsOnlyOwnedDeclarations(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	var host server.Reconciler
+	defer host.Destroy()
+	var inventory observer
+	root := base.WithEnvironment(ctx, compose.Group{machine.New(), &inventory})
+	got, err := runner.Run(root, &host)
+	check(t, err)
+	if got.State != base.Converged {
+		t.Fatalf("inventory did not converge: %+v", got)
+	}
+	ctx = base.WithEnvironment(ctx, inventory.env)
+	api, err := resources.Client(inventory.env)
+	check(t, err)
+	machines := api.Resource(machine.Machines)
+
+	source, commit := repository(t)
+	pass := func(want base.State) {
+		t.Helper()
+		got, err := source.Reconcile(ctx)
+		if err != nil || got.State != want {
+			t.Fatalf("want %v, got %+v, %v", want, got, err)
+		}
+	}
+	commit(beacon)
+	pass(base.Pending)
+	pass(base.Converged)
+
+	for _, name := range []string{"foreign", "unmanaged"} {
+		obj := &unstructured.Unstructured{Object: map[string]any{
+			"kind": "Machine", "apiVersion": "chomage.dev/v1",
+			"metadata": map[string]any{"name": name}, "spec": map[string]any{},
+		}}
+		if name == "foreign" {
+			obj.SetAnnotations(map[string]string{"chomage.dev/publisher": "other"})
+		}
+		_, err := machines.Create(ctx, obj, metav1.CreateOptions{})
+		check(t, err)
+	}
+	source.Directory = "unavailable"
+	if _, err := source.Reconcile(ctx); err == nil {
+		t.Fatal("missing source directory reported success")
+	}
+	source.Directory = "inventory"
+	obj, err := machines.Get(ctx, "beacon", metav1.GetOptions{})
+	check(t, err)
+	obj.SetFinalizers([]string{"example.org/hold"})
+	_, err = machines.Update(ctx, obj, metav1.UpdateOptions{})
+	check(t, err)
+
+	commit("# no declarations\n")
+	pass(base.Pending)
+	pass(base.Blocked)
+	obj, err = machines.Get(ctx, "beacon", metav1.GetOptions{})
+	check(t, err)
+	if obj.GetDeletionTimestamp() == nil {
+		t.Fatal("withdrawal did not request deletion")
+	}
+	obj.SetFinalizers(nil)
+	_, err = machines.Update(ctx, obj, metav1.UpdateOptions{})
+	check(t, err)
+	pass(base.Converged)
+	if _, err := machines.Get(ctx, "beacon", metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("expected beacon to be gone, got %v", err)
+	}
+	for _, name := range []string{"foreign", "unmanaged"} {
+		_, err := machines.Get(ctx, name, metav1.GetOptions{})
+		check(t, err)
 	}
 }
