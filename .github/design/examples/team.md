@@ -2,9 +2,15 @@
 
 [Design](../README.md) / [Examples](README.md)
 
-A team wants to run an ordinary application on its own equipment. Give
-two proposed arrangements exactly the same exam. An easier installation
-or a smaller codebase counts only if it still meets the team's needs.
+A team wants to run an ordinary application on its own equipment.
+Compare two arrangements against the same requirements. An easier
+installation or a smaller codebase counts only if it still meets the
+team's needs.
+
+The machines, application and records in this exercise are synthetic.
+`notes` stands for an unmodified application with the stated interfaces.
+For a real trial, choose an upstream chart and verify those assumptions
+before crediting either arrangement with a working installation.
 
 ## What the team supplies
 

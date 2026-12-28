@@ -4,8 +4,9 @@
 
 Choose a disposable target with independently verified identity, a
 compatible release owner, an isolated database, protected test inputs
-and a name the team can safely use. Count who established those conditions.
-This trial deliberately leaves provisioning untested.
+and a name the team can safely use. Record who established those conditions
+and how much work it took. This trial deliberately leaves provisioning
+untested.
 
 ```text
   Same team selection                  Same external checks
