@@ -10,6 +10,7 @@ import (
 // file, fragment table or external process ever receives the plaintext.
 func squash(config []byte) []byte {
 	const header = 96
+	const alignment = 4096
 	const rawBlock = 1 << 24
 	const noFragment = 0xffffffff
 	names := strings.Split(configPath, "/")
@@ -56,7 +57,8 @@ func squash(config []byte) []byte {
 	attrID.long(0)
 	attrID.word(1, len("security.selinux")+1+len(stateLabel))
 
-	image := make(record, header, len(config)+4096)
+	// Reserve space for the metadata and padding in the same allocation.
+	image := make(record, header, len(config)+2*alignment)
 	image = append(image, config...)
 	inodeStart := image.metadata(inodes)
 	dirStart := image.metadata(dirs)
@@ -76,7 +78,10 @@ func squash(config []byte) []byte {
 	// Zstandard type, 2^20 block size, raw blocks, no fragments, one ID.
 	super.short(6, 20, 0x133, 1, 4, 0)
 	super.long(childOffset, len(image), idIndex, attrIndex, inodeStart, dirStart, idBlock, -1)
-	return image
+
+	// The loop device drops partial sectors. Pad the file like mksquashfs
+	// after recording the unpadded bytes_used in the superblock.
+	return image[:(len(image)+alignment-1)&^(alignment-1)]
 }
 
 type record []byte
