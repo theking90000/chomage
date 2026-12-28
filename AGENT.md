@@ -14,22 +14,26 @@ preserve it until a change has been agreed.
 
 ## Philosophy
 
+Start with what a person or another system should be able to rely on.
+Draw how independent participants could produce that behavior together.
+When one supplies something another needs, explain the interaction, who
+owns each effect and what remains to be supplied from outside. Draw the
+whole as one participant and try using it in a different composition.
+
+No list of components, concepts or steps is a prerequisite for this
+exercise. Try removing even the proposed agents. A solution that already
+works needs no new machinery.
+
 ### For operators
 
 An operator should be able to start with a personal computer and existing
-machines. One private Git repository on any Git host should hold the
-desired state of the entire infrastructure. Use the same declarative model
-for machine enrollment, networking and the application lifecycle.
+machines, describe the infrastructure and applications they want, and
+delegate work progressively. Reconciliation should continue with the
+workstation offline. When human intervention is necessary, make clear
+what is missing or needs approval.
 
-Chomage should pull changes automatically and continuously reconcile the
-infrastructure. An authorized commit should ordinarily be enough to deploy
-or update an application that knows nothing about Chomage. When human
-intervention is necessary, make clear what is missing or needs approval.
-
-Let operators delegate work progressively until reconciliation continues
-with the workstation offline. If the infrastructure is lost, operators
-should be able to rebuild from a trusted checkout and independently
-preserved recovery material, then restore application data from backups.
+If the infrastructure is lost, operators should be able to rebuild from
+independently preserved material and recover their application data.
 
 ### For developers and maintainers
 
@@ -67,8 +71,6 @@ and composition. Keep domain-specific rules inside the subsystem that
 owns them.
 
 Never turn a familiar deployment example into an architectural rule.
-Git and Resources are ordinary reconcilers. GitOps emerges when agents
-pull versioned declarations from Git and continuously reconcile them.
 Execution location alone determines neither purpose nor authority.
 Recovery is an outcome of reconciliation that a suitably equipped
 distribution can achieve.
@@ -79,7 +81,30 @@ why changing the decomposition would still fail. Discuss the trade-off
 with the user before adopting the exception. Implementation convenience
 alone is insufficient.
 
-## Reconcile every managed condition
+### A concrete operator goal
+
+For the [infrastructure example](.github/design/examples/team.md), one
+private Git repository on any Git host should hold the desired state of
+the entire installation. Use the same declarative model for machine
+enrollment, networking and the application lifecycle. An authorized
+commit should ordinarily be enough to deploy or update an application
+that knows nothing about Chomage. Test rebuilding from a trusted
+checkout, independent recovery material and application backups.
+
+Git and Resources are ordinary reconcilers in
+[one possible arrangement](.github/design/examples/infrastructure/README.md).
+GitOps emerges when agents automatically pull versioned declarations
+from Git and continuously reconcile them. Compare
+[other arrangements](.github/design/examples/README.md) before assuming
+that any particular participant is needed.
+
+## Working with the current implementation
+
+Apply the following agreements when implementing against the existing
+contracts. A design exercise can question any of these choices. It does
+not by itself change the contract an implementation must follow.
+
+### Reconcile every managed condition
 
 Give each managed effect one authoritative reconciler. This includes the
 prerequisites other reconcilers need, such as resource definitions. Use the
@@ -102,7 +127,7 @@ domain must define sufficient evidence. An empty inventory during startup
 or a failed read cannot establish withdrawal. Require explicit approval for
 destructive operations such as erasing a disk.
 
-## Work inside one subsystem
+### Work inside one subsystem
 
 Treat every system as a subsystem of a larger one. Before writing code,
 take as much time as needed to identify what the selected subsystem owns,
@@ -126,7 +151,7 @@ failure. Revisit the boundary and remove whatever concealed the dependency.
 Report which interaction is missing and why it prevents compilation. Leave
 the design of any new subsystem for a separate, explicit task.
 
-## Keep modules independent
+### Keep modules independent
 
 Use the [Base contract](base/base.go) wherever reconciliation occurs. Each
 reconciler chooses its scope and obtains its own intent and observations.
@@ -163,7 +188,7 @@ Separate authority to observe, act and delegate. A notification prompts
 another observation and grants no authority. The CLI is a client. Establish
 initial trust independently of the system being reconciled.
 
-## Compose reconcilers recursively
+### Compose reconcilers recursively
 
 A distribution selects the initial reconcilers, their arrangement and the
 conditions they need to start. It can be as small as a shell invocation
@@ -202,7 +227,7 @@ runtime files or other incidental state on the host. Do not synchronize
 through files, temporary directories or shared memory. Keep credentials
 out of command arguments, logs and results.
 
-## Reconcile in rounds
+### Reconcile in rounds
 
 One pass invokes one reconciler. Use `compose.Group` for independent
 children. Use `compose.Sequential` for prerequisites. A sequential pass
@@ -225,7 +250,7 @@ errors and unresolved conditions in the report.
   unresolved. Bound execution and never spin while waiting for an external
   event, a timer or approval.
 
-## Resources design
+### Resources design
 
 Supply exactly one `base.Reconciler` as the Resources environment. Use a
 Compose group as that child to share the API. One distribution might
