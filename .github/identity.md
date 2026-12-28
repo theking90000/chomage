@@ -27,6 +27,8 @@ gives the child no decryption access. Git, Machine, Credentials and the
 context. Network uses its identities to derive the public
 keys in [member views](network.md). [TalosEnrollment](talos-enrollment.md)
 receives the same context. Maintaining its definition needs no keys.
+Host reconciliation uses those identities to resolve the selected
+configuration, issue a Talos client certificate and open the private route.
 
 ## Passphrase
 

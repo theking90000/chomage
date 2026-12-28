@@ -111,7 +111,7 @@ targets. Deleting a configuration cannot authorize erasure.
 
 Resolving the CA pair gives the process its signing key, even when the
 resulting worker configuration contains only the certificate. Restrict
-that operation to a caller trusted to issue certificates. An observer
-connecting to an installed host needs its own client credentials and
-the public CA certificate. It should never need to render a control
-plane configuration just to open a connection.
+that operation to a caller trusted to issue certificates. Enrollment uses
+[`talos.ClientTLS`](../packages/talos/auth.go) to issue its own client
+certificate for the selected cluster. Other callers with independently
+supplied TLS credentials can use `talos.NewClient` directly.

@@ -40,7 +40,7 @@ contract says what crosses the boundary, who maintains it and what
 decision it informs.
 
 Suppose we want `beacon` to boot Talos and remain reachable over
-WireGuard. In the [enrollment plan](../talos-enrollment.md), the operator
+WireGuard. In the [enrollment](../talos-enrollment.md), the operator
 selects the host, a [TalosConfiguration](../talos-configuration.md)
 and both network identities. The configuration selects a [Cluster](../cluster.md).
 
@@ -95,7 +95,7 @@ provides access to a shared API for a single child. That child is a
            +-- Identity             supplies unlocked age identities
                 +-- Group
                      |-- Network            publishes member views
-                     +-- TalosEnrollment    maintains its definition
+                     +-- TalosEnrollment    maintains its definition and standalone hosts
 ```
 
 The tree shows who runs whom. The references above show who needs what.

@@ -45,7 +45,7 @@ func run() int {
 	}
 	var root server.Reconciler
 	defer root.Destroy()
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
 	result, err := runner.Run(server.WithChild(ctx, children), &root)
 	if err != nil {

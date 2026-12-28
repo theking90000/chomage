@@ -57,8 +57,8 @@ no membership list or status.
 Each [TalosConfiguration](talos-configuration.md) selects one Cluster.
 For example, `beacon-os` and `quay-os` can use different machine types
 while sharing `harbor`. Adding either configuration leaves `harbor`
-unchanged. The [enrollment plan](talos-enrollment.md) assigns the check
-for competing claims on a machine to TalosEnrollment.
+unchanged. [TalosEnrollment](talos-enrollment.md) checks for competing
+claims on a machine before contacting hosts.
 
 Removing a Cluster leaves its machines and Credentials intact. Consumers
 report the missing dependency. Changing a reference cannot authorize

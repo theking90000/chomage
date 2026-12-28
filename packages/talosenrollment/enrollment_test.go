@@ -1,4 +1,4 @@
-package talosenrollment_test
+package talosenrollment
 
 import (
 	"context"
@@ -14,7 +14,6 @@ import (
 	"github.com/theking90000/chomage/packages/compose"
 	"github.com/theking90000/chomage/packages/resources"
 	"github.com/theking90000/chomage/packages/resources/server"
-	"github.com/theking90000/chomage/packages/talosenrollment"
 )
 
 type observer struct{ ctx context.Context }
@@ -28,7 +27,7 @@ func TestEnrollmentDefinition(t *testing.T) {
 	var host server.Reconciler
 	defer host.Destroy()
 	var reader observer
-	root := server.WithChild(t.Context(), compose.Sequential{talosenrollment.New(), &reader})
+	root := server.WithChild(t.Context(), compose.Sequential{New(), &reader})
 	pass := func(want base.State) {
 		t.Helper()
 		if got, err := host.Reconcile(root); err != nil || got.State != want {
@@ -56,7 +55,7 @@ func TestEnrollmentDefinition(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pass(base.Converged)
+	pass(base.Blocked)
 	got, err := enrollments.Get(ctx, obj.GetName(), metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
