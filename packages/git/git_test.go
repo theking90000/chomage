@@ -40,7 +40,7 @@ func TestReconcileCommit(t *testing.T) {
 	var host server.Reconciler
 	defer host.Destroy()
 	source := git.Reconciler{Dir: dir}
-	root := base.WithEnvironment(t.Context(), compose.Sequential{machine.New(), &source})
+	root := server.WithChild(t.Context(), compose.Sequential{machine.New(), &source})
 	pass := func(want base.State) {
 		t.Helper()
 		if got, err := host.Reconcile(root); err != nil || got.State != want {

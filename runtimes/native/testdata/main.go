@@ -28,7 +28,7 @@ func main() {
 			return base.Result{}, err
 		}
 		if env != nil {
-			ctx = base.WithEnvironment(ctx, *env)
+			ctx = probe.WithAccess(ctx, *env)
 		}
 		return r.Reconcile(ctx)
 	})

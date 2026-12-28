@@ -13,13 +13,14 @@ type pass func(context.Context) (base.Result, error)
 func (p pass) Reconcile(ctx context.Context) (base.Result, error) { return p(ctx) }
 
 func TestRun(t *testing.T) {
-	ctx := base.WithEnvironment(t.Context(), "test")
+	type callerKey struct{}
+	ctx := context.WithValue(t.Context(), callerKey{}, "test")
 	for _, state := range []base.State{base.Converged, base.Blocked, base.Unknown} {
 		want := base.Result{State: state, Message: "final observation"}
 		calls := 0
 		got, err := Run(ctx, pass(func(ctx context.Context) (base.Result, error) {
-			if env, ok := base.EnvironmentFrom[string](ctx); !ok || env != "test" {
-				t.Fatal("lost caller environment")
+			if ctx.Value(callerKey{}) != "test" {
+				t.Fatal("lost caller context")
 			}
 			calls++
 			if calls < 3 {

@@ -17,10 +17,12 @@ func main() {
 	flag.StringVar(&source.Commit, "commit", "HEAD", "commit hash or Git reference")
 	flag.Parse()
 	native.ServeFunc(func(ctx context.Context, data json.RawMessage) (base.Result, error) {
-		var env resources.Environment
-		if err := json.Unmarshal(data, &env); err != nil {
+		var request struct {
+			Kubeconfig []byte `json:"kubeconfig"`
+		}
+		if err := json.Unmarshal(data, &request); err != nil {
 			return base.Result{}, err
 		}
-		return source.Reconcile(base.WithEnvironment(ctx, env))
+		return source.Reconcile(resources.WithKubeconfig(ctx, request.Kubeconfig))
 	})
 }

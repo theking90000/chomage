@@ -35,7 +35,7 @@ func run() int {
 	defer root.Destroy()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	result, err := runner.Run(base.WithEnvironment(ctx, children), &root)
+	result, err := runner.Run(server.WithChild(ctx, children), &root)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1

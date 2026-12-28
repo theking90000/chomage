@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"slices"
 
 	"filippo.io/age"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -67,14 +68,26 @@ func Seal(ctx context.Context, ref Ref, value []byte, recipients ...age.Recipien
 	return base64.StdEncoding.EncodeToString(sealed), nil
 }
 
+type identitiesKey struct{}
+
+// WithIdentities replaces the age identities available to Resolve.
+// Supplying none removes inherited decryption access.
+func WithIdentities(ctx context.Context, identities ...age.Identity) context.Context {
+	return context.WithValue(ctx, identitiesKey{}, slices.Clone(identities))
+}
+
 // Resolve reads the current declaration on every call. The caller owns the
 // returned bytes and should clear them after use.
-func Resolve(ctx context.Context, ref Ref, identities ...age.Identity) ([]byte, error) {
+func Resolve(ctx context.Context, ref Ref) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	if !ref.valid() {
 		return nil, errInvalid
+	}
+	identities, _ := ctx.Value(identitiesKey{}).([]age.Identity)
+	if len(identities) == 0 {
+		return nil, fmt.Errorf("decrypt Credential %s: no age identity supplied", ref.Name)
 	}
 	api, err := resources.ClientFromContext(ctx)
 	if err != nil {

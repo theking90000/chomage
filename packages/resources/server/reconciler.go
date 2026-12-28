@@ -2,7 +2,6 @@
 package server
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"log/slog"
@@ -17,6 +16,13 @@ import (
 	"github.com/theking90000/chomage/packages/compose"
 	"github.com/theking90000/chomage/packages/resources"
 )
+
+type childKey struct{}
+
+// WithChild selects the reconciler that receives access to this server.
+func WithChild(ctx context.Context, child base.Reconciler) context.Context {
+	return context.WithValue(ctx, childKey{}, child)
+}
 
 // Reconciler owns one server across passes. Call Destroy when finished.
 type Reconciler struct {
@@ -36,7 +42,7 @@ func (r *Reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return base.Result{}, err
 	}
-	child, ok := base.EnvironmentFrom[base.Reconciler](ctx)
+	child, ok := ctx.Value(childKey{}).(base.Reconciler)
 	if !ok {
 		return base.Result{}, errors.New("resources requires one child reconciler")
 	}
@@ -67,8 +73,9 @@ func (r *Reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 		return base.Result{}, err
 	}
 
-	env := resources.Environment{Kubeconfig: bytes.Clone(r.config)}
-	result, err := child.Reconcile(base.WithEnvironment(ctx, env))
+	// A nested server must select its own child.
+	ctx = WithChild(ctx, nil)
+	result, err := child.Reconcile(resources.WithKubeconfig(ctx, r.config))
 	if err != nil {
 		return base.Result{}, err
 	}

@@ -83,7 +83,7 @@ func TestCurrentFromDeclarations(t *testing.T) {
 			t.Fatalf("expected an unchanged member without status: %+v, %v", got, err)
 		}
 	})
-	ctx := base.WithEnvironment(t.Context(), compose.Sequential{New(), check})
+	ctx := server.WithChild(t.Context(), compose.Sequential{New(), check})
 	for _, want := range []base.State{base.Pending, base.Converged} {
 		if got, err := host.Reconcile(ctx); err != nil || got.State != want {
 			t.Fatalf("definitions: want %v, got %+v, %v", want, got, err)

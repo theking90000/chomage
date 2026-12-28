@@ -217,16 +217,24 @@ Keep the runner responsible for driving rounds and the native runtime
 responsible for executing subprocesses. Neither needs to know which
 packages are present or how to interpret their configuration.
 
-Each pass can carry one explicit environment. Use `base.WithEnvironment`
-to supply or replace it and `base.EnvironmentFrom[E]` to retrieve it.
-Forwarding a context also forwards its environment. Before invoking a
-child, select what it may receive. Pass nil to clear the environment.
+The pass's `context.Context` is its environment. Each subsystem owns its
+private context keys and typed accessors. Keep Base free of context keys,
+environment wrappers and registries. Derive a context from the caller's
+context to preserve cancellation, deadlines and unrelated values.
 
-Keep native runtime imports in executable entry points. Use `native.Serve`
-to pass an opaque JSON environment through unchanged. Use `native.ServeFunc`
-when the entry point needs to decode it. The native runtime sends one JSON
-line per pass over stdin. JSON null means no environment. Only the
-subprocess boundary requires JSON serialization.
+Forwarding a context forwards its access. Start with a context appropriate
+for all children and add narrower grants only on the receiving child's
+branch. For example, `credentials.WithIdentities(ctx, identities...)`
+supplies the age identities used by `credentials.Resolve(ctx, ref)`.
+Calling `credentials.WithIdentities(ctx)` removes inherited identities.
+Keep domain declarations and observations in Resources.
+
+Keep native runtime imports in executable entry points. Only the subprocess
+boundary requires serialization. Select the child's JSON request explicitly
+with `native.WithRequest`. The runtime sends one line per pass over stdin,
+defaulting to JSON null. Never serialize the whole context. Use `native.Serve`
+to forward an opaque request or `native.ServeFunc` to decode it and supply
+values through the owning subsystems' accessors.
 
 Keep the environment in memory. Running a reconciler must leave no
 runtime files or other incidental state on the host. Do not synchronize
@@ -258,7 +266,7 @@ errors and unresolved conditions in the report.
 
 ### Resources design
 
-Supply exactly one `base.Reconciler` as the Resources environment. Use a
+Supply exactly one `base.Reconciler` with `server.WithChild(ctx, child)`. Use a
 Compose group as that child to share the API. One distribution might
 select Filesystem and Applications, another Git and Applications, and a
 third Filesystem and Machine. The same Resources implementation must work
@@ -266,8 +274,8 @@ with all three without knowing those children by name. Two Resources
 parents in one tree can maintain independent inventories.
 
 For local runs, Resources maintains an authenticated in-memory API server
-and supplies its child with a `resources.Environment` containing the
-kubeconfig. Only the executable entry point decodes the trusted child
+and supplies its child with `resources.WithKubeconfig(ctx, config)`.
+Only the executable entry point decodes the trusted child
 command. Reuse its process across passes and keep the command fixed.
 The server can live across passes. Its inventory and status can disappear
 on exit. Use the Kubernetes API and CRD format so the same clients can

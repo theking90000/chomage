@@ -31,8 +31,11 @@ Resolve    name ---> get Credential ---> Decrypt with identities
 - `credentials.Seal(ctx, ref, value, recipients...)` takes a value of
   1 byte to 64 KiB and the owner's chosen age recipients. Keep at least
   one matching private key independently recoverable.
-- `credentials.Resolve(ctx, ref, identities...)` reads the current
-  declaration on each call and uses the caller's age identities. Clear
+- `credentials.WithIdentities(ctx, identities...)` supplies age identities
+  to the authorized reader. The derived context retains Resources access.
+  Supply no identities to remove inherited decryption access.
+- `credentials.Resolve(ctx, ref)` reads the current declaration on each
+  call and uses the age identities supplied in the context. Clear
   the returned bytes after use. A failed read, decryption or name check
   returns an error and no value.
 

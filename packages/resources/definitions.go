@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -40,13 +39,13 @@ type definitions struct {
 }
 
 func (d *definitions) Reconcile(ctx context.Context) (base.Result, error) {
-	env, ok := base.EnvironmentFrom[Environment](ctx)
-	if !ok {
-		return base.Result{}, errors.New("missing resources environment")
+	config, err := KubeconfigFromContext(ctx)
+	if err != nil {
+		return base.Result{}, err
 	}
-	hash := sha256.Sum256(env.Kubeconfig)
+	hash := sha256.Sum256(config)
 	if d.api == nil || hash != d.configHash {
-		cfg, err := clientcmd.RESTConfigFromKubeConfig(env.Kubeconfig)
+		cfg, err := clientcmd.RESTConfigFromKubeConfig(config)
 		if err != nil {
 			return base.Result{}, err
 		}

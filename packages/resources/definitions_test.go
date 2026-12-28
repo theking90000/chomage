@@ -41,7 +41,7 @@ func TestDefinitions(t *testing.T) {
 	defer host.Destroy()
 	files := fstest.MapFS{"crds/http.yaml": {Data: []byte(crd)}}
 	child := &consumer{}
-	ctx := base.WithEnvironment(t.Context(), compose.Sequential{resources.Definitions(files), child})
+	ctx := server.WithChild(t.Context(), compose.Sequential{resources.Definitions(files), child})
 	check := func(state base.State, calls int) {
 		t.Helper()
 		got, err := host.Reconcile(ctx)

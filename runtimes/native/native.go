@@ -22,14 +22,17 @@ type reply struct {
 	Error  *string      `json:",omitempty"`
 }
 
-// Serve passes the environment to r as json.RawMessage. JSON null means
-// no explicit environment.
+type requestKey struct{}
+
+// WithRequest selects the JSON sent to a native child. A nil request sends null.
+func WithRequest(ctx context.Context, data json.RawMessage) context.Context {
+	return context.WithValue(ctx, requestKey{}, json.RawMessage(bytes.Clone(data)))
+}
+
+// Serve forwards the incoming JSON to native children without interpreting it.
 func Serve(r base.Reconciler) {
 	ServeFunc(func(ctx context.Context, data json.RawMessage) (base.Result, error) {
-		if string(data) != "null" {
-			ctx = base.WithEnvironment(ctx, data)
-		}
-		return r.Reconcile(ctx)
+		return r.Reconcile(WithRequest(ctx, data))
 	})
 }
 
@@ -40,7 +43,7 @@ func ServeFunc(reconcile func(context.Context, json.RawMessage) (base.Result, er
 	in.Buffer(nil, maxMessage)
 	for in.Scan() {
 		if !json.Valid(in.Bytes()) {
-			message := "invalid reconciliation environment"
+			message := "invalid reconciliation request"
 			out.Encode(reply{Error: &message})
 			return
 		}
@@ -106,7 +109,7 @@ func (r *Reconciler) Destroy() {
 	}
 }
 
-// Reconcile sends only the explicit Base environment as JSON over stdin.
+// Reconcile sends only the explicit native request as JSON over stdin.
 // Cancellation stops the process. A failed pass is never replayed
 // automatically because a write may have succeeded.
 func (r *Reconciler) Reconcile(ctx context.Context) (base.Result, error) {
@@ -134,10 +137,10 @@ func (r *Reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 }
 
 func (r *Reconciler) call(ctx context.Context) (base.Result, error) {
-	env, _ := base.EnvironmentFrom[any](ctx)
-	data, err := json.Marshal(env)
+	request, _ := ctx.Value(requestKey{}).(json.RawMessage)
+	data, err := json.Marshal(request)
 	if err != nil {
-		return base.Result{}, errors.New("cannot encode reconciliation environment")
+		return base.Result{}, errors.New("cannot encode reconciliation request")
 	}
 	if len(data) >= maxMessage {
 		return base.Result{}, errors.New("reconciliation request exceeds 1 MiB")

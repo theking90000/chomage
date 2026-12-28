@@ -33,7 +33,7 @@ go build -o resources ./packages/resources/cmd/resources
 ## Run with the native host
 
 Resources waits for reconciliation requests on standard input. Each request
-supplies one trusted native child command as the environment. Keep the
+supplies one trusted native child command. Keep the
 command fixed across passes. Resources reuses the same child. Use Compose
 to share access among several reconcilers.
 
@@ -50,14 +50,15 @@ child’s result. Empty Compose returns `Converged` on the second pass.
 
 ## Use the inventory
 
-Resources keeps the kubeconfig in memory and passes it to the child in
-`resources.Environment`. The `Kubeconfig []byte` field is encoded as base64
-in the JSON field `kubeconfig`. Pass the bytes to
-`clientcmd.RESTConfigFromKubeConfig` to configure `client-go`.
+Resources keeps the kubeconfig in memory and adds it to the child's context
+with `resources.WithKubeconfig`. Use `resources.ClientFromContext(ctx)`
+for a dynamic client or `resources.KubeconfigFromContext(ctx)` for a copy
+of the kubeconfig. The native executable sends only the kubeconfig to the
+child, encoded as base64 in the JSON field `kubeconfig`.
 
 When embedding Resources in Go, import
 `github.com/theking90000/chomage/packages/resources/server`, pass one child
-to `server.Reconciler` through `base.WithEnvironment` and call its
+to `server.Reconciler` through `server.WithChild(ctx, child)` and call its
 `Destroy()` method when finished.
 
 **Anyone with the kubeconfig has full access to the local inventory.**

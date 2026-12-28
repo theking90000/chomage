@@ -18,8 +18,11 @@ import (
 )
 
 func Apply(ctx context.Context, objects Declarations) (base.Result, error) {
-	env, _ := base.EnvironmentFrom[resources.Environment](ctx)
-	cfg, err := clientcmd.RESTConfigFromKubeConfig(env.Kubeconfig)
+	config, err := resources.KubeconfigFromContext(ctx)
+	if err != nil {
+		return base.Result{}, err
+	}
+	cfg, err := clientcmd.RESTConfigFromKubeConfig(config)
 	if err != nil {
 		return base.Result{}, err
 	}

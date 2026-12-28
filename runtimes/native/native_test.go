@@ -63,10 +63,9 @@ func testEnvironment(t *testing.T, ctx context.Context, bin string) {
 	defer child.Destroy()
 	relay := native.New(bin, "forward")
 	defer relay.Destroy()
-	var direct probe.Reconciler
-	offline := base.WithEnvironment(ctx, probe.Environment{Offline: true})
-	online := base.WithEnvironment(offline, probe.Environment{})
-	for _, r := range []base.Reconciler{&direct, child, relay} {
+	offline := native.WithRequest(ctx, []byte(`{"offline":true}`))
+	online := native.WithRequest(offline, []byte(`{}`))
+	for _, r := range []base.Reconciler{child, relay} {
 		if got, err := r.Reconcile(offline); err != nil || got.State != base.Blocked {
 			t.Fatalf("%T offline: got %+v, %v", r, got, err)
 		}
@@ -74,16 +73,17 @@ func testEnvironment(t *testing.T, ctx context.Context, bin string) {
 		if got, err := r.Reconcile(online); err != nil || got.State != base.Pending {
 			t.Fatalf("%T online: got %+v, %v", r, got, err)
 		}
-		if got, err := r.Reconcile(base.WithEnvironment(offline, nil)); err != nil || got.Message != "no access" {
+		if got, err := r.Reconcile(native.WithRequest(offline, nil)); err != nil || got.Message != "no access" {
 			t.Fatalf("%T without environment: got %+v, %v", r, got, err)
 		}
 	}
-	if _, err := child.Reconcile(base.WithEnvironment(ctx, "wrong type")); err == nil {
+	if _, err := child.Reconcile(native.WithRequest(ctx, []byte(`"wrong type"`))); err == nil {
 		t.Fatal("accepted an invalid environment")
 	}
 	required := native.New(bin, "required")
 	defer required.Destroy()
-	if _, err := required.Reconcile(ctx); err == nil || err.Error() != "probe requires environment" {
+	local := probe.WithAccess(ctx, probe.Environment{Offline: true})
+	if _, err := required.Reconcile(local); err == nil || err.Error() != "probe requires environment" {
 		t.Fatalf("expected the probe's own error, got %v", err)
 	}
 }

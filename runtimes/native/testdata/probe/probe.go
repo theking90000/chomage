@@ -14,6 +14,12 @@ type Environment struct {
 	Offline bool `json:"offline,omitempty"`
 }
 
+type probeKey struct{}
+
+func WithAccess(ctx context.Context, env Environment) context.Context {
+	return context.WithValue(ctx, probeKey{}, env)
+}
+
 type Reconciler struct {
 	Required bool
 	passes   int
@@ -21,7 +27,7 @@ type Reconciler struct {
 
 func (r *Reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 	r.passes++
-	env, ok := base.EnvironmentFrom[Environment](ctx)
+	env, ok := ctx.Value(probeKey{}).(Environment)
 	if !ok && r.Required {
 		return base.Result{}, errors.New("probe requires environment")
 	}

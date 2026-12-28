@@ -27,10 +27,15 @@ func (f consumer) Reconcile(ctx context.Context) (base.Result, error) {
 }
 
 func TestCredential(t *testing.T) {
+	key, err := age.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
 	var host server.Reconciler
 	defer host.Destroy()
-	read := consumer(func(ctx context.Context) { testResolve(t, ctx) })
-	ctx := base.WithEnvironment(t.Context(), compose.Sequential{New(), read})
+	read := consumer(func(ctx context.Context) { testResolve(t, ctx, key.Recipient()) })
+	ctx := WithIdentities(t.Context(), key)
+	ctx = server.WithChild(ctx, compose.Sequential{New(), read})
 	for _, want := range []base.State{base.Pending, base.Converged} {
 		got, err := host.Reconcile(ctx)
 		if err != nil || got.State != want {
@@ -39,7 +44,7 @@ func TestCredential(t *testing.T) {
 	}
 }
 
-func testResolve(t *testing.T, ctx context.Context) {
+func testResolve(t *testing.T, ctx context.Context, recipient age.Recipient) {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	api, err := resources.ClientFromContext(ctx)
@@ -48,14 +53,9 @@ func testResolve(t *testing.T, ctx context.Context) {
 	}
 	ref := Ref{Name: "token"}
 	other := Ref{Name: "tok"} // Even a prefix of the original name must fail.
-	key, err := age.GenerateHybridIdentity()
-	if err != nil {
-		t.Fatal(err)
-	}
-
 	check := func(r Ref, want []byte, wantErr error) {
 		t.Helper()
-		value, err := Resolve(ctx, r, key)
+		value, err := Resolve(ctx, r)
 		defer clear(value)
 		if !errors.Is(err, wantErr) || !bytes.Equal(value, want) {
 			t.Fatalf("unexpected resolution of %s: %v", r.Name, err)
@@ -74,13 +74,16 @@ func testResolve(t *testing.T, ctx context.Context) {
 	}
 
 	first := []byte("line one\n\x00\xff")
-	sealed, err := Seal(ctx, ref, first, key.Recipient())
+	sealed, err := Seal(ctx, ref, first, recipient)
 	if err != nil {
 		t.Fatal(err)
 	}
 	obj, err := create(ref.Name, sealed)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if value, err := Resolve(WithIdentities(ctx), ref); err == nil || value != nil {
+		t.Fatal("cleared context retained decryption access")
 	}
 	check(ref, first, nil)
 	if _, err := create(other.Name, sealed); err != nil {
@@ -108,7 +111,7 @@ func testResolve(t *testing.T, ctx context.Context) {
 	second := bytes.Repeat([]byte{0x42}, maxValue)
 	rotate(second, wrong.Recipient())
 	check(ref, nil, errInvalid)
-	rotate(second, key.Recipient())
+	rotate(second, recipient)
 	check(ref, second, nil)
 	if err := client.Delete(ctx, ref.Name, metav1.DeleteOptions{}); err != nil {
 		t.Fatal(err)
