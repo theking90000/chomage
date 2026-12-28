@@ -14,10 +14,17 @@ metadata:
   name: production
 spec:
   version: "1.38.0"
+  allowSchedulingOnControlPlanes: true
   podSubnets: [10.244.0.0/16]
   serviceSubnets: [10.96.0.0/12]
   credentials: harbor-kubernetes
 ```
+
+`allowSchedulingOnControlPlanes` defaults to `true`, including for existing
+declarations. Set it to `false` to have Talos maintain the
+`node-role.kubernetes.io/control-plane:NoSchedule` taint. Enrollment updates
+the native configuration on installed control planes. The Chomage operator
+tolerates this taint in either mode.
 
 The [TalosConfiguration](talos-configuration.md#configuration-references)
 selects both `Cluster/harbor` and `KubernetesConfiguration/production`.

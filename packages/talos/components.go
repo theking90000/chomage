@@ -117,7 +117,8 @@ func (in renderInputs) components(root *v1alpha1.Config, authority *talosx509.PE
 		}
 	}
 
-	input, err := generate.NewInput(name, privateAPI, release, generate.WithVersionContract(contract), generate.WithSecretsBundle(bundle))
+	input, err := generate.NewInput(name, privateAPI, release, generate.WithVersionContract(contract),
+		generate.WithSecretsBundle(bundle), generate.WithAllowSchedulingOnControlPlanes(in.kubernetes.AllowSchedulingOnControlPlanes))
 	if err != nil {
 		return nil, errors.New("cannot prepare Talos component configuration")
 	}

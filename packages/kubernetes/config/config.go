@@ -16,10 +16,11 @@ import (
 var configurations = schema.GroupVersionResource{Group: "kubernetes.chomage.dev", Version: "v1", Resource: "kubernetesconfigurations"}
 
 type Spec struct {
-	Version        string   `json:"version"`
-	PodSubnets     []string `json:"podSubnets"`
-	ServiceSubnets []string `json:"serviceSubnets"`
-	Credentials    string   `json:"credentials"`
+	AllowSchedulingOnControlPlanes bool     `json:"allowSchedulingOnControlPlanes"`
+	Version                        string   `json:"version"`
+	PodSubnets                     []string `json:"podSubnets"`
+	ServiceSubnets                 []string `json:"serviceSubnets"`
+	Credentials                    string   `json:"credentials"`
 }
 
 // Current reads the declaration without decrypting credentials or dialing the target cluster.

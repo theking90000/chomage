@@ -43,6 +43,10 @@ spec:
         app.kubernetes.io/name: chomage
     spec:
       serviceAccountName: chomage
+      tolerations:
+        - key: node-role.kubernetes.io/control-plane
+          operator: Exists
+          effect: NoSchedule
       containers:
         - name: chomage
           image: {{ printf "%q" .Image }}

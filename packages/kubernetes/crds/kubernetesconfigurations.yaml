@@ -19,6 +19,10 @@ spec:
               type: object
               required: [version, podSubnets, serviceSubnets, credentials]
               properties:
+                allowSchedulingOnControlPlanes:
+                  description: Allow ordinary workloads on control plane nodes.
+                  type: boolean
+                  default: true
                 version:
                   description: Kubernetes release in major.minor.patch form.
                   type: string

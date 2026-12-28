@@ -140,10 +140,33 @@ func (t *target) reconcileComponents(docs, want documents) (documents, bool, err
 			changed = true
 			continue
 		}
+		// Talos omits taints entirely when scheduling is allowed. Manage only
+		// the standard control-plane taint, preserving other node policy.
+		control := kind == "KubeNodeConfig" && t.selection.Type == "controlplane"
+		if control {
+			const key = "node-role.kubernetes.io/control-plane"
+			taints := child(actual, "taints")
+			if old, ok := taints[key]; ok && old != "NoSchedule" {
+				return nil, false, blocked("conflicting control-plane taint")
+			}
+			if value := child(d, "taints")[key]; taints[key] != value {
+				if value == nil {
+					delete(taints, key)
+					if len(taints) == 0 {
+						delete(actual, "taints")
+					}
+				} else if taints == nil {
+					actual["taints"] = object{key: value}
+				} else {
+					taints[key] = value
+				}
+				changed = true
+			}
+		}
 		// Trust, encryption, service account identity and established network
 		// ranges cannot be rotated as a side effect of configuration edits.
 		for field, value := range d {
-			if reflect.DeepEqual(actual[field], value) {
+			if control && field == "taints" || reflect.DeepEqual(actual[field], value) {
 				continue
 			}
 			switch {

@@ -75,6 +75,11 @@ func TestPublicationAndSelfUpdate(t *testing.T) {
 	if len(volumes) != 1 {
 		t.Fatal("missing identity mount")
 	}
+	tolerations, _, _ := unstructured.NestedSlice(deployment.Object, "spec", "template", "spec", "tolerations")
+	if len(tolerations) != 1 || tolerations[0].(map[string]any)["key"] != "node-role.kubernetes.io/control-plane" ||
+		tolerations[0].(map[string]any)["effect"] != "NoSchedule" {
+		t.Fatal("expected only the control-plane NoSchedule toleration")
+	}
 	// Flux changes the in-cluster declaration. The operator reads that same API.
 	inventory = cluster
 	remote.Object["spec"] = map[string]any{"image": "example.org/chomage:v2"}

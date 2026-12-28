@@ -236,6 +236,28 @@ func TestEnrollmentConfiguration(t *testing.T) {
 	}
 }
 
+func TestInstalledControlPlaneScheduling(t *testing.T) {
+	const key = "node-role.kubernetes.io/control-plane"
+	var host target
+	host.selection.Type = "controlplane"
+	node := doc("KubeNodeConfig", object{"taints": object{key: "NoSchedule"}})
+	allowed := doc("KubeNodeConfig", object{})
+	dedicated := doc("KubeNodeConfig", object{"taints": object{key: "NoSchedule"}})
+	if _, changed, err := host.reconcileComponents(documents{node}, documents{allowed}); err != nil || !changed || !reflect.DeepEqual(node, allowed) {
+		t.Fatal("old control-plane configuration did not converge to the new default")
+	}
+	node["taints"] = object{"other": "NoExecute"}
+	for _, want := range []object{dedicated, allowed} {
+		for _, change := range []bool{true, false} {
+			_, changed, err := host.reconcileComponents(documents{node}, documents{want})
+			if err != nil || changed != change || child(node, "taints")[key] != child(want, "taints")[key] ||
+				text(child(node, "taints"), "other") != "NoExecute" {
+				t.Fatalf("unexpected taints %v, changed %v, error %v", node["taints"], changed, err)
+			}
+		}
+	}
+}
+
 func TestPodAccessToKubernetesAPI(t *testing.T) {
 	node := network.View{Topology: network.Topology{Peers: []network.Peer{{AllowedIPs: []string{"10.68.0.2/32"}}}}}
 	ingress := clusterIngress{roles: map[string]string{"10.68.0.2/32": "controlplane"}}

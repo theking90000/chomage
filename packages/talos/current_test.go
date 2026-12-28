@@ -124,6 +124,18 @@ func TestCurrent(t *testing.T) {
 		t.Fatal("etcd-only configuration changed")
 	}
 	data, control := read("control")
+	const taint = "node-role.kubernetes.io/control-plane"
+	if _, found := control.K8sNodeConfig().Taints()[taint]; found {
+		t.Fatal("control planes should allow scheduling by default")
+	}
+	settings["allowSchedulingOnControlPlanes"] = false
+	create("kubernetes.chomage.dev", "KubernetesConfiguration", "dedicated", settings)
+	create("talos.chomage.dev", "TalosConfiguration", "dedicated", object{"cluster": "harbor", "type": "controlplane", "etcd": "production", "kubernetes": "dedicated"})
+	_, dedicated := read("dedicated")
+	if dedicated.K8sNodeConfig().Taints()[taint] != "NoSchedule" {
+		t.Fatal("dedicated control plane missing NoSchedule taint")
+	}
+	delete(settings, "allowSchedulingOnControlPlanes")
 	again, _ := read("control")
 	if !bytes.Equal(data, again) {
 		t.Fatal("unchanged declarations produced different machine configurations")
