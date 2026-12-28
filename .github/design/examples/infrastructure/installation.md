@@ -50,7 +50,8 @@ comparison. Keep the unverifiable condition explicit.
 Even a new host requires explicit approval before a disk erase. See
 [one irreversible change](confirmation.md). The design of [standalone
 Talos enrollment](../../../talos-enrollment.md) leaves the precise approval
-interaction open.
+interaction open. [Compare the distinct powers over one host](host-access.md)
+before assuming the installation owner may also inspect or erase it.
 
 ## Smallest useful proof
 

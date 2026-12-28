@@ -88,9 +88,9 @@ submission can achieve](coverage.md).
 ## Establish capacity
 
 Start with [existing machines](machines.md). Check [first contact](first-contact.md),
-[network identities](private-network.md) and [installation evidence](installation.md).
-Test [live route changes](network-changes.md) and [cluster formation](cluster.md)
-separately.
+[host access](host-access.md), [network identities](private-network.md)
+and [installation evidence](installation.md). Test [live route changes](network-changes.md),
+[a difficult relay move](relay-move.md) and [cluster formation](cluster.md) separately.
 
 ## Change the arrangement of agents
 

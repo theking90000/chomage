@@ -44,8 +44,10 @@ spec:
   Give the open connection and intended TLS identity to the API client.
 
 The source is an ordinary member. Its name confers no administrative
-privileges. A change to `accessFrom` alone changes which member opens
-the connection. It has no reason to rewrite the target's firewall rules.
+privileges. A change to `accessFrom` alone selects another member to
+open the connection. Check whether the target already permits it.
+The selection cannot authorize a broader firewall rule. Any required
+change belongs to the owner of the target's management policy.
 
 ## What crosses the boundary?
 

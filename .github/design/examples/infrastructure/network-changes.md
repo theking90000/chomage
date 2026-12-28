@@ -61,3 +61,6 @@ be evaluated independently. Compare the views that actually changed and
 update only the affected hosts. A no-op topology edit should create no
 live writes. A peer-key replacement or removal of the last relay deserves
 the same loss-of-contact analysis as the example above.
+
+[Draw every possible intermediate state](relay-move.md) to check whether
+the proposed move can meet the chosen continuity requirement.
