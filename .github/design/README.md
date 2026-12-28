@@ -9,8 +9,9 @@ the whole to maintain it. A maintainer should be able to explain and
 change one small part at a time.
 
 Start with an empty project. Every line of code, previous decision and
-proposed way of dividing the work can be discarded. Try this idea on
-one outcome that someone outside the system can verify.
+proposed way of dividing the work can be discarded. These pages are
+design proposals. Their examples test an argument under stated
+assumptions. Actual tools still have to demonstrate the promised behavior.
 
 ```text
   From outside, a team can publish an edition under a familiar name.

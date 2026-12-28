@@ -10,12 +10,12 @@ intact.
 ```text
   "Keep the team able to read its notes after a machine changes"
 
-       One provider        Two independent tools       A larger composition
-       with this promise   with compatible contracts   with several owners
-             |                       |                          |
-             +-----------------------+--------------------------+
-                                     v
-                     Test from the reader's point of view
+        Existing service ------------+
+        Placement and proxy ---------+
+        Two hosts with distinct jobs +----> Read the original note
+        Team-managed installation ---+
+               |
+               +-- try two designs with the same additional requirements
 ```
 
 - [Use the system already there](existing-service.md). Try solving the
@@ -31,10 +31,10 @@ intact.
   Try [existing tools alone](native/README.md) alongside
   [additional shared contracts](infrastructure/README.md).
 
-A working solution to the first question can fail the larger requirement.
-Keep the simpler arrangement available for the cases it does satisfy.
-Neither where a participant runs nor how many components it contains
-tells us which promise it can keep.
+The first examples vary what the operator agrees to supply. They
+illustrate different choices. Only the last comparison holds the team's
+full requirements fixed. A working answer for the reader can still fail
+the team's requirements for delegation or recovery.
 
 For a decision on the team's larger request, read
 [the feasibility assessment](assessment.md) and
