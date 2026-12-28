@@ -4,8 +4,11 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"io"
+	"log/slog"
 	"net"
 
+	"github.com/sirupsen/logrus"
 	"k8s.io/apiextensions-apiserver/pkg/apis/apiextensions"
 	v1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	"k8s.io/apiextensions-apiserver/pkg/apiserver"
@@ -23,7 +26,14 @@ import (
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/tools/clientcmd"
 	"k8s.io/client-go/tools/clientcmd/api"
+	"k8s.io/klog/v2"
 )
+
+func init() {
+	// The embedded API server and Kine use process-wide loggers.
+	klog.SetSlogLogger(slog.New(slog.DiscardHandler))
+	logrus.SetOutput(io.Discard)
+}
 
 // Keep conversion local, including when a client submits a multi-version CRD.
 type localOnly struct{}
