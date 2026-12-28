@@ -29,7 +29,9 @@ func Apply(ctx context.Context, objects Declarations) (base.Result, error) {
 	if err != nil {
 		return base.Result{}, err
 	}
-	api, err := dynamic.NewForConfig(cfg)
+	dynamicConfig := *cfg
+	dynamicConfig.Burst = 1_000_000
+	api, err := dynamic.NewForConfig(&dynamicConfig)
 	if err != nil {
 		return base.Result{}, err
 	}
