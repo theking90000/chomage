@@ -59,6 +59,9 @@ func start(ctx context.Context) ([]byte, error) {
 	c.EnableProfiling = false
 
 	storage := options.NewEtcdOptions(storagebackend.NewDefaultConfig("/registry", apiserver.Codecs.LegacyCodec(v1.SchemeGroupVersion)))
+	// Read directly from in-memory Kine. A cold watch cache can reject the
+	// first list of a newly established resource with a one-second retry.
+	storage.EnableWatchCache = false
 	if err := startStorage(ctx, &storage.StorageConfig.Transport); err != nil {
 		return nil, err
 	}
