@@ -3,6 +3,9 @@ package runner
 
 import (
 	"context"
+	"errors"
+	"log/slog"
+	"time"
 
 	"github.com/theking90000/chomage/base"
 )
@@ -20,6 +23,37 @@ func Run(ctx context.Context, root base.Reconciler) (base.Result, error) {
 		}
 		if err := ctx.Err(); err != nil || result.State != base.Pending {
 			return result, err
+		}
+	}
+}
+
+// RunContinuously starts immediately and waits interval after each Run,
+// including failures. Each Run shares one timeout across all its rounds.
+func RunContinuously(ctx context.Context, root base.Reconciler, interval, timeout time.Duration) error {
+	if interval <= 0 || timeout <= 0 {
+		return errors.New("runner interval and timeout must be positive")
+	}
+	for {
+		run, cancel := context.WithTimeout(ctx, timeout)
+		result, err := Run(run, root)
+		cancel()
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		switch {
+		case err != nil:
+			slog.ErrorContext(ctx, "Reconciliation failed", "error", err, "message", result.Message)
+		case result.State == base.Blocked:
+			slog.WarnContext(ctx, "Reconciliation blocked", "message", result.Message)
+		case result.State == base.Unknown:
+			slog.WarnContext(ctx, "Reconciliation state unknown", "message", result.Message)
+		default:
+			slog.DebugContext(ctx, "Reconciliation converged", "message", result.Message)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(interval):
 		}
 	}
 }

@@ -3,7 +3,10 @@ package runner
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/theking90000/chomage/base"
 )
@@ -11,6 +14,32 @@ import (
 type pass func(context.Context) (base.Result, error)
 
 func (p pass) Reconcile(ctx context.Context) (base.Result, error) { return p(ctx) }
+
+func TestRunContinuously(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+		defer cancel()
+		start := time.Now()
+		var calls []time.Duration
+		root := pass(func(run context.Context) (base.Result, error) {
+			calls = append(calls, time.Since(start))
+			switch len(calls) {
+			case 1:
+				return base.Result{State: base.Pending}, nil
+			case 2:
+				<-run.Done()
+				return base.Result{}, run.Err()
+			default:
+				return base.Result{State: base.Converged}, nil
+			}
+		})
+		err := RunContinuously(ctx, root, 10*time.Second, 2*time.Second)
+		want := []time.Duration{0, 0, 12 * time.Second}
+		if err != context.DeadlineExceeded || !slices.Equal(calls, want) || time.Since(start) != 15*time.Second {
+			t.Fatalf("calls at %v, stopped at %v with %v", calls, time.Since(start), err)
+		}
+	})
+}
 
 func TestRun(t *testing.T) {
 	type callerKey struct{}
