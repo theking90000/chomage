@@ -65,6 +65,12 @@ readiness check. Naming may be an independent service. Each can change
 internally as long as its observable behavior still satisfies the other.
 A third system can now rely on the whole to send a request by name.
 
+## Try it yourself
+
+Follow [two systems becoming one](inside.md) through two levels of
+composition. [Move a decision across the boundary](cuts.md) and see what
+breaks [while a reader still holds an old answer](readers.md).
+
 [Trace what crosses a boundary](boundary.md), [check a substitution](substitution.md)
 or [find a counterexample](counterexamples.md). These are ways to challenge
 a design. No list of components is assumed.
