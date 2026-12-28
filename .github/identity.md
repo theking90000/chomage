@@ -48,10 +48,12 @@ from standard input with terminal echo disabled. The environment variable
 is visible to the whole process. The reader accepts age's scrypt work
 factor up to 2^18.
 
-The reconciler caches unlocked identities in memory for the current run.
+Press Enter or set the variable to an empty string to skip an identity.
+The child runs with the remaining identities, even if none are available.
+The reconciler remembers skips and unlocked identities for the current run.
 It checks each object's UID and resource version again after unlocking and
 before passing access to the child. A changed or removed object loses its
-cached grant. If any identity cannot be unlocked, the child stays blocked.
+cached decision. A wrong nonempty passphrase still blocks the child.
 
 ## Plaintext
 

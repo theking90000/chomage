@@ -33,7 +33,7 @@ func unlock(obj *unstructured.Unstructured, input *bufio.Reader) (age.Identity, 
 			return nil, errors.New("expected an armored age file")
 		}
 		key, err := passphrase(name, input)
-		if err != nil {
+		if err != nil || key == nil {
 			return nil, err
 		}
 		plaintext, err = cryptography.Decrypt(sealed, key)
@@ -54,7 +54,7 @@ func unlock(obj *unstructured.Unstructured, input *bufio.Reader) (age.Identity, 
 func passphrase(name string, input *bufio.Reader) (*age.ScryptIdentity, error) {
 	password, ok := os.LookupEnv("CHOMAGE_IDENTITY_" + name)
 	if !ok {
-		fmt.Fprintf(os.Stderr, "Passphrase for Identity/%s: ", name)
+		fmt.Fprintf(os.Stderr, "Passphrase for Identity/%s (Enter to skip): ", name)
 		var line []byte
 		var err error
 		if fd := int(os.Stdin.Fd()); term.IsTerminal(fd) {
@@ -68,6 +68,9 @@ func passphrase(name string, input *bufio.Reader) (*age.ScryptIdentity, error) {
 			return nil, errors.New("cannot read passphrase from stdin")
 		}
 		password = strings.TrimSuffix(strings.TrimSuffix(string(line), "\n"), "\r")
+	}
+	if password == "" {
+		return nil, nil
 	}
 	key, err := age.NewScryptIdentity(password)
 	if err != nil {

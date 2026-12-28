@@ -60,7 +60,7 @@ func (r *reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 	r.cache = make(map[revision]age.Identity)
 	var grants []age.Identity
 	var blocked []base.Result
-	var unlocked bool
+	var changed bool
 	input := bufio.NewReader(os.Stdin)
 	for i := range list.Items {
 		obj := &list.Items[i]
@@ -71,8 +71,8 @@ func (r *reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 		if rev.uid == "" || rev.version == "" {
 			return base.Result{State: base.Unknown, Message: "incomplete Identity metadata"}, nil
 		}
-		id := previous[rev]
-		if id == nil {
+		id, cached := previous[rev]
+		if !cached {
 			if err := ctx.Err(); err != nil {
 				return base.Result{}, err
 			}
@@ -84,16 +84,18 @@ func (r *reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 				blocked = append(blocked, base.Result{State: base.Blocked, Message: "Identity/" + obj.GetName() + ": " + err.Error()})
 				continue
 			}
-			unlocked = true
+			changed = true
 		}
-		r.cache[rev] = id
-		grants = append(grants, id)
+		r.cache[rev] = id // A cached nil remembers an explicit skip.
+		if id != nil {
+			grants = append(grants, id)
+		}
 	}
 	if len(blocked) != 0 {
 		return compose.Merge(blocked...), nil
 	}
 	// Intent may have changed during a prompt. Reobserve before granting access.
-	if unlocked {
+	if changed {
 		return base.Result{State: base.Pending}, nil
 	}
 	return r.child.Reconcile(credentials.WithIdentities(ctx, grants...))
