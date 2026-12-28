@@ -1,0 +1,14 @@
+**
+!go.mod
+!go.sum
+!base/**
+!packages/**/*.go
+!packages/**/crds/*.yaml
+!packages/flux/*.yaml
+!packages/flux/upstream/**
+!packages/operator/*.tmpl
+!packages/talosenrollment/internal/debian/*.sh
+!packages/talosenrollment/internal/debian/*.py
+!runner/**
+!distribution/chomage-operator/**
+**/*_test.go
