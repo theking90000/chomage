@@ -63,3 +63,16 @@ both observe before either acts.
 
 An operator can also [ask what silence proves](silence.md) while the
 desired state remains unchanged.
+
+## What should the enclosing system report?
+
+An application can still serve clients while its release publisher has
+lost source access. A backup can meet today's recovery objective while
+the next copy is blocked. Report both the verified behavior and the
+unmet obligation. A supervisor must preserve a child's failure even
+when the [outside promise still holds](../../composition/partial.md).
+
+The decision to observe again is separate. A completed change to a
+definition may enable another publisher immediately. A provider outage
+in the same round does not erase that opportunity. Nor does an immediate
+revisit make the outage disappear.

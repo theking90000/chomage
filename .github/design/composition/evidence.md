@@ -47,3 +47,6 @@ If an enclosing system uses the answer to place an order, ask what could
 change between reading and acting. The owner accepting the order may
 need to validate the terms again. A more confident display cannot extend
 the lifetime of an expired offer.
+
+The reverse case also matters. [One site can fail](partial.md) while
+the whole still supplies the requested document.
