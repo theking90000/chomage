@@ -8,6 +8,9 @@ those choices are made**. Every substitution is open, including the
 publisher, the API, the native tools and the set of agents. The pages
 below explore one installation from different points of view.
 
+[Give the same team only existing tools](../native/README.md) and
+[compare the results that would matter](../native/comparison.md).
+
 ```text
    Approved editor or automation            Independent observers
                 |                                       ^

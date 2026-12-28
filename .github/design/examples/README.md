@@ -22,10 +22,11 @@ intact.
   problem without deploying any software maintained by Chomage.
 - [Connect two ordinary tools](direct.md). Change one observation and
   see what extra behavior appears without a shared control service.
-- [Operate the underlying infrastructure](infrastructure/README.md).
+- [Give two arrangements the same infrastructure test](team.md).
   The team also wants to supply its own machines, approve changes in
   a private repository and recover the installation independently.
-  Explore the consequences of those particular choices.
+  Try [existing tools alone](native/README.md) alongside
+  [additional shared contracts](infrastructure/README.md).
 
 A working solution to the first question can fail the larger requirement.
 Keep the simpler arrangement available for the cases it does satisfy.

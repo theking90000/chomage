@@ -1,0 +1,59 @@
+# Same team, same loss, different compositions
+
+[Design](../README.md) / [Examples](README.md)
+
+A team wants to run an ordinary application on its own equipment. Give
+two proposed arrangements exactly the same exam. An easier installation
+or a smaller codebase counts only if it still meets the team's needs.
+
+## What the team supplies
+
+A computer, two identified machines called `beacon` and `atlas`, a private
+repository, independently held access to the relevant accounts and a
+place to keep backups outside those machines. The team controls a DNS
+zone. It accepts a temporary service interruption after a machine loss.
+It wants to choose which disks may be repurposed.
+
+For this comparison the repository contains all desired declarations.
+The team accepts native formats and several independent tools. It has
+chosen an unmodified chart for `notes`. It wants an ordinary authorized
+change to be sufficient once it has delegated the necessary work.
+
+```text
+    Existing equipment + trusted choices + independent access
+                        |
+              +---------+---------+
+              v                   v
+     Existing tools only   Try additional contracts
+              |                   |
+              +---------+---------+
+                        v
+       Same checks by the same team from outside
+```
+
+## What counts as a pass?
+
+| Intervention | Evidence to ask for |
+|---|---|
+| Start with the machines and the computer | The intended hosts serve the intended system. Repeating the work preserves an existing match. No disk is erased by implication. |
+| Disconnect the computer | An accepted change installs `notes`. A client saves and reads a note at `notes.example.test`. Managed drift is repaired. |
+| Introduce a required provider token from a dashboard | A trusted editor can seal the token once. The delegated owner adopts it. A writer of sealed declarations alone cannot redirect the credential. |
+| Change an application outside its ordinary permissions | The extra effect is withheld. Another ordinary change still makes progress. |
+| Stop the active writer during a change | The replacement can distinguish a finished effect from one still missing. A delayed old write cannot reverse the new selection. |
+| Lose the computer and both machines | Rebuild on substitutes. Read a note at the agreed recovery point. Account for anything newer that may have been lost. |
+| Withdraw the application | Verify the endpoint closes. Retain the data under its own policy. |
+
+The editor test assumes a trusted place for plaintext entry. Change that
+assumption and the team has to evaluate a different credential path.
+
+## Competing proposals
+
+Try [existing tools alone](native/README.md) and
+[an arrangement with additional shared contracts](infrastructure/README.md).
+Both proposals leave open questions. An untried tool, a missing guarantee
+or an untested recovery procedure remains an open result in either one.
+
+The [comparison](native/comparison.md) identifies which differences could
+actually change the outcome. The infrastructure installation is one use of
+the [composition argument](../composition/README.md). Another team can
+choose different goals without changing the argument.
