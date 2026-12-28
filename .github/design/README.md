@@ -47,6 +47,17 @@ shared API.
 | What happens to an absent declaration? | [Withdrawal](withdrawal.md) |
 | Who maintains new kinds and versions? | [Definitions](definitions.md) |
 
+## Follow a privileged effect
+
+| Question | Read |
+|---|---|
+| Which actor is actually involved? | [Identity](identity.md) |
+| What makes this particular change permissible? | [Conditions on an effect](permission.md) |
+| Can a writer act indirectly through another agent? | [Indirect access](indirect-access.md) |
+| What powers move with a job? | [Delegation](delegation.md) |
+| Which rights should actually exist? | [Access](access.md) |
+| What if an irreversible operation is interrupted? | [Confirmation](confirmation.md) |
+
 ## How to read the designs
 
 An **owner** is responsible for a specific effect within a scope. A name
