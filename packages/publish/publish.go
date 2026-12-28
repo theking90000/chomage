@@ -2,219 +2,183 @@ package publish
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
-	"slices"
-	"strings"
 
+	v1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/apimachinery/pkg/util/managedfields"
-	"k8s.io/apimachinery/pkg/util/validation"
-	"k8s.io/client-go/discovery"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
-	"k8s.io/client-go/metadata"
-	"k8s.io/client-go/tools/clientcmd"
-	"sigs.k8s.io/structured-merge-diff/v6/typed"
 
 	"github.com/theking90000/chomage/base"
 	"github.com/theking90000/chomage/packages/compose"
 	"github.com/theking90000/chomage/packages/resources"
 )
 
-const ownerKey = "chomage.dev/publisher"
-
-// Both sides of the comparison must cover the same inventory-wide kinds.
-func publishable(r metav1.APIResource) bool {
-	return !r.Namespaced && !strings.Contains(r.Name, "/") &&
-		slices.Contains(r.Verbs, "list") && slices.Contains(r.Verbs, "patch")
+type item struct {
+	api dynamic.ResourceInterface
+	obj *unstructured.Unstructured
 }
 
-// Apply reconciles one publisher's complete set. A successful empty set
-// withdraws every object it owns. Never call Apply with a partial source.
-func Apply(ctx context.Context, owner string, objects []unstructured.Unstructured) (base.Result, error) {
-	if err := ctx.Err(); err != nil {
-		return base.Result{}, err
-	}
-	if len(validation.IsDNS1123Label(owner)) != 0 {
-		return base.Result{}, errors.New("invalid publisher name")
-	}
-	desired, err := validate(objects)
+func key(obj *unstructured.Unstructured) string {
+	return obj.GroupVersionKind().GroupKind().String() + "/" + obj.GetName()
+}
+
+// Apply reconciles all declarations in a dedicated Resources inventory.
+// Supply the complete set. An empty set removes every declaration.
+func Apply(ctx context.Context, objects []unstructured.Unstructured) (base.Result, error) {
+	api, err := resources.ClientFromContext(ctx)
 	if err != nil {
 		return base.Result{}, err
 	}
-	env, ok := base.EnvironmentFrom[resources.Environment](ctx)
-	if !ok {
-		return base.Result{}, errors.New("missing Resources environment")
-	}
-	cfg, err := clientcmd.RESTConfigFromKubeConfig(env.Kubeconfig)
+	defs, err := api.Resource(v1.SchemeGroupVersion.WithResource("customresourcedefinitions")).List(ctx, metav1.ListOptions{})
 	if err != nil {
-		return base.Result{}, errors.New("invalid Resources configuration")
-	}
-	api, err := dynamic.NewForConfig(cfg)
-	if err != nil {
-		return base.Result{}, errors.New("cannot open Resources client")
-	}
-	discover, err := discovery.NewDiscoveryClientForConfig(cfg)
-	if err != nil {
-		return base.Result{}, errors.New("cannot open discovery client")
+		return failure(ctx, "list definitions", err)
 	}
 
-	// Discover each group/version once per pass so newly installed CRDs are visible.
-	kinds := make(map[string]map[string]string)
-	var results []base.Result
-	var changes []change
-	for i := range objects {
-		obj := &objects[i]
-		version := obj.GetAPIVersion()
-		if _, seen := kinds[version]; !seen {
-			list, err := discover.ServerResourcesForGroupVersionWithContext(ctx, version)
-			if err != nil && !apierrors.IsNotFound(err) {
-				return failure(ctx, "discover "+version, err)
-			}
-			kinds[version] = make(map[string]string)
-			if list != nil && err == nil {
-				for _, r := range list.APIResources {
-					if publishable(r) {
-						kinds[version][r.Kind] = r.Name
-					}
-				}
-			}
+	// Read instances once per kind, even when the last declaration is gone.
+	kinds := map[schema.GroupVersionKind]dynamic.ResourceInterface{}
+	remaining := map[string]item{}
+	for _, raw := range defs.Items {
+		var def v1.CustomResourceDefinition
+		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(raw.Object, &def); err != nil {
+			return base.Result{}, errors.New("invalid resource definition")
 		}
-		plural := kinds[version][obj.GetKind()]
-		if plural == "" {
-			results = append(results, base.Result{State: base.Blocked, Message: "missing inventory definition for " + obj.GroupVersionKind().String()})
+		if def.Spec.Scope != v1.ClusterScoped {
 			continue
 		}
-		gvr := obj.GroupVersionKind().GroupVersion().WithResource(plural)
-		c, result, err := plan(ctx, api.Resource(gvr), owner, obj.DeepCopy())
+		var client dynamic.ResourceInterface
+		for _, version := range def.Spec.Versions {
+			if version.Served {
+				gv := schema.GroupVersion{Group: def.Spec.Group, Version: version.Name}
+				client = api.Resource(gv.WithResource(def.Spec.Names.Plural))
+				kinds[gv.WithKind(def.Spec.Names.Kind)] = client
+			}
+		}
+		if client == nil {
+			return base.Result{State: base.Blocked, Message: "no served version for " + def.Name}, nil
+		}
+		list, err := client.List(ctx, metav1.ListOptions{})
 		if err != nil {
-			return base.Result{}, err
+			return failure(ctx, "list "+def.Name, err)
 		}
-		if result.State == base.Blocked {
-			return result, nil
-		}
-		if c != nil {
-			changes = append(changes, *c)
+		for i := range list.Items {
+			obj := &list.Items[i]
+			remaining[key(obj)] = item{client, obj}
 		}
 	}
-	for _, c := range changes {
-		if _, err := c.apply(ctx, nil); err != nil {
-			result, err := failure(ctx, "publish "+c.target, err)
-			return compose.Merge(append(results, result)...), err
+
+	return syncDeclarations(ctx, objects, kinds, remaining)
+}
+
+func syncDeclarations(ctx context.Context, objects []unstructured.Unstructured,
+	kinds map[schema.GroupVersionKind]dynamic.ResourceInterface, remaining map[string]item,
+) (base.Result, error) {
+	var results []base.Result
+	var changes []item
+	seen := map[string]bool{}
+	for i := range objects {
+		want := objects[i].DeepCopy()
+		id := key(want)
+		if seen[id] {
+			return base.Result{}, fmt.Errorf("duplicate %s", id)
 		}
-		results = append(results, base.Result{State: base.Pending, Message: "published " + c.target})
+		seen[id] = true
+		meta, _ := want.Object["metadata"].(map[string]any)
+		if _, status := want.Object["status"]; status || want.GetName() == "" {
+			return base.Result{}, fmt.Errorf("declaration %d requires metadata.name and cannot set status", i+1)
+		}
+		for field := range meta {
+			if field != "name" && field != "labels" && field != "annotations" {
+				return base.Result{}, fmt.Errorf("%s has unsupported metadata", id)
+			}
+		}
+		client := kinds[want.GroupVersionKind()]
+		if client == nil {
+			results = append(results, base.Result{State: base.Blocked, Message: "missing inventory definition for " + want.GroupVersionKind().String()})
+			continue
+		}
+		live := remaining[id].obj
+		delete(remaining, id)
+		change := item{client, want}
+		if live != nil && live.GetDeletionTimestamp() != nil {
+			return base.Result{State: base.Blocked, Message: "waiting for deletion of " + id}, nil
+		}
+		same, err := change.matches(ctx, live)
+		if err != nil {
+			return failure(ctx, "validate "+id, err)
+		}
+		if same {
+			continue
+		}
+		changes = append(changes, change)
 	}
-	// A fresh pass must confirm the desired objects before removing old ones.
+
+	for _, change := range changes {
+		if _, err := change.write(ctx, nil); err != nil {
+			return failure(ctx, "publish "+key(change.obj), err)
+		}
+		results = append(results, base.Result{State: base.Pending, Message: "published " + key(change.obj)})
+	}
+	// Wait for a fresh pass to confirm every declaration before deleting.
 	if len(results) != 0 {
 		return compose.Merge(results...), nil
 	}
-	meta, err := metadata.NewForConfig(cfg)
-	if err != nil {
-		return base.Result{}, errors.New("cannot open Resources metadata client")
+	for id, old := range remaining {
+		if old.obj.GetDeletionTimestamp() != nil {
+			results = append(results, base.Result{State: base.Blocked, Message: "waiting for deletion of " + id})
+			continue
+		}
+		uid, version := old.obj.GetUID(), old.obj.GetResourceVersion()
+		err := old.api.Delete(ctx, old.obj.GetName(), metav1.DeleteOptions{
+			Preconditions: &metav1.Preconditions{UID: &uid, ResourceVersion: &version},
+		})
+		if err != nil && !apierrors.IsNotFound(err) {
+			return failure(ctx, "delete "+id, err)
+		}
+		results = append(results, base.Result{State: base.Pending, Message: "deleted " + id})
 	}
-	return withdraw(ctx, discover, meta, owner, desired)
+	return compose.Merge(results...), nil
 }
 
-func validate(objects []unstructured.Unstructured) (map[string]bool, error) {
-	seen := make(map[string]bool)
-	for i := range objects {
-		obj := &objects[i]
-		gvk := obj.GroupVersionKind()
-		if (gvk.Group != "" && len(validation.IsDNS1123Subdomain(gvk.Group)) != 0) ||
-			len(validation.IsDNS1035Label(gvk.Version)) != 0 || gvk.GroupVersion().String() != obj.GetAPIVersion() ||
-			len(validation.IsCIdentifier(gvk.Kind)) != 0 || len(validation.IsDNS1123Subdomain(obj.GetName())) != 0 {
-			return nil, fmt.Errorf("declaration %d needs a valid apiVersion, kind and metadata.name", i+1)
-		}
-		key := gvk.GroupKind().String() + "/" + obj.GetName()
-		if seen[key] {
-			return nil, fmt.Errorf("duplicate %s", key)
-		}
-		seen[key] = true
-		if _, exists := obj.Object["status"]; exists {
-			return nil, fmt.Errorf("%s cannot declare status", key)
-		}
-		meta, _, _ := unstructured.NestedMap(obj.Object, "metadata")
-		for field := range meta {
-			if field != "name" && field != "labels" && field != "annotations" {
-				return nil, fmt.Errorf("%s has unsupported metadata", key)
-			}
-		}
-		annotations, _, err := unstructured.NestedStringMap(obj.Object, "metadata", "annotations")
-		if _, exists := annotations[ownerKey]; exists || err != nil {
-			return nil, fmt.Errorf("%s has invalid or reserved annotations", key)
-		}
-	}
-	return seen, nil
-}
-
-// A change carries the resource version observed before the dry run.
-type change struct {
-	api                   dynamic.ResourceInterface
-	name, target, manager string
-	patch                 []byte
-}
-
-func (c change) apply(ctx context.Context, dryRun []string) (*unstructured.Unstructured, error) {
-	force := true
-	return c.api.Patch(ctx, c.name, types.ApplyPatchType, c.patch, metav1.PatchOptions{
-		FieldManager: c.manager, FieldValidation: metav1.FieldValidationStrict, Force: &force, DryRun: dryRun,
-	})
-}
-
-func plan(ctx context.Context, api dynamic.ResourceInterface, owner string, want *unstructured.Unstructured) (*change, base.Result, error) {
-	name := want.GetName()
-	target := want.GetKind() + "/" + name
-	manager := "chomage-publish-" + owner
-	annotations := want.GetAnnotations()
-	if annotations == nil {
-		annotations = map[string]string{}
-	}
-	annotations[ownerKey] = owner
-	want.SetAnnotations(annotations)
-	live, err := api.Get(ctx, name, metav1.GetOptions{})
-	switch {
-	case apierrors.IsNotFound(err):
-		want.SetResourceVersion("0")
-	case err != nil:
-		result, err := failure(ctx, "read "+target, err)
-		return nil, result, err
-	case live.GetDeletionTimestamp() != nil || live.GetAnnotations()[ownerKey] != owner || live.GetResourceVersion() == "":
-		return nil, base.Result{State: base.Blocked, Message: target + " is terminating or ownership cannot be confirmed"}, nil
-	default:
-		// Avoid a dry run on unchanged declarations, even with API defaults.
-		var owned unstructured.Unstructured
-		if managedfields.ExtractInto(live, typed.DeducedParseableType, manager, &owned, "") == nil {
-			owned.SetName(name)
-			if reflect.DeepEqual(owned.Object, want.Object) {
-				return nil, base.Result{State: base.Converged}, nil
-			}
-		}
-		want.SetResourceVersion(live.GetResourceVersion())
-	}
-	patch, err := json.Marshal(want.Object)
-	if err != nil {
-		return nil, base.Result{}, errors.New("cannot encode " + target)
-	}
-	c := &change{api: api, name: name, target: target, manager: manager, patch: patch}
-	// The API knows the defaults, validation rules and merge strategy for each kind.
-	preview, err := c.apply(ctx, []string{metav1.DryRunAll})
-	if err != nil {
-		result, err := failure(ctx, "validate "+target, err)
-		return nil, result, err
-	}
+func (i item) matches(ctx context.Context, live *unstructured.Unstructured) (bool, error) {
 	if live != nil {
-		preview.SetManagedFields(nil)
-		live.SetManagedFields(nil)
-		if reflect.DeepEqual(preview.Object, live.Object) {
-			return nil, base.Result{State: base.Converged}, nil
+		// Keep the observed resource version, server metadata and status.
+		meta := i.obj.Object["metadata"].(map[string]any)
+		for k, value := range live.Object["metadata"].(map[string]any) {
+			if k != "labels" && k != "annotations" {
+				meta[k] = value
+			}
+		}
+		if status, ok := live.Object["status"]; ok {
+			i.obj.Object["status"] = status
+		}
+		// Resources serves the same declaration across API versions.
+		live.SetAPIVersion(i.obj.GetAPIVersion())
+		if reflect.DeepEqual(i.obj.Object, live.Object) {
+			return true, nil
 		}
 	}
-	return c, base.Result{}, nil
+
+	// Let the API validate the declaration and fill in schema defaults.
+	preview, err := i.write(ctx, []string{metav1.DryRunAll})
+	if err != nil || live == nil {
+		return false, err
+	}
+	preview.SetManagedFields(nil)
+	live.SetManagedFields(nil)
+	return reflect.DeepEqual(preview.Object, live.Object), nil
+}
+
+func (i item) write(ctx context.Context, dryRun []string) (*unstructured.Unstructured, error) {
+	if i.obj.GetResourceVersion() == "" {
+		return i.api.Create(ctx, i.obj, metav1.CreateOptions{DryRun: dryRun, FieldValidation: metav1.FieldValidationStrict})
+	}
+	return i.api.Update(ctx, i.obj, metav1.UpdateOptions{DryRun: dryRun, FieldValidation: metav1.FieldValidationStrict})
 }
 
 // API errors can echo the contents of a declaration.

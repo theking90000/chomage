@@ -53,6 +53,8 @@ func TestReconcileCommit(t *testing.T) {
 	pass(base.Converged)
 	source.Commit = run("rev-parse", "HEAD")
 	run("commit", "-m", "Remove last file")
+	source.Dir = filepath.Join(t.TempDir(), "clone")
+	run("clone", "--local", ".", source.Dir)
 	pass(base.Converged)
 	source.Commit = "HEAD"
 	pass(base.Pending)

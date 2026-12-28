@@ -4,9 +4,7 @@ package git
 import (
 	"cmp"
 	"context"
-	"crypto/sha256"
 	"fmt"
-	"path/filepath"
 
 	gogit "github.com/go-git/go-git/v6"
 	"github.com/go-git/go-git/v6/plumbing"
@@ -20,11 +18,7 @@ import (
 type Reconciler struct{ Dir, Commit string }
 
 func (r Reconciler) Reconcile(ctx context.Context) (base.Result, error) {
-	dir, err := filepath.Abs(r.Dir)
-	if err != nil {
-		return base.Result{}, err
-	}
-	repo, err := gogit.PlainOpen(dir)
+	repo, err := gogit.PlainOpen(cmp.Or(r.Dir, "."))
 	if err != nil {
 		return base.Result{}, err
 	}
@@ -60,6 +54,5 @@ func (r Reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 		return base.Result{}, err
 	}
 
-	owner := fmt.Sprintf("git-%x", sha256.Sum224([]byte(dir)))
-	return publish.Apply(ctx, owner, declarations)
+	return publish.Apply(ctx, declarations)
 }
