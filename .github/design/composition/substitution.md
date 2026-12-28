@@ -53,3 +53,6 @@ There is a cost to each interaction. If both sides have to change
 together, trust the same actor and share one inseparable effect, try
 keeping the work together. If one side can be replaced, restricted or
 reused independently, the split may be worth maintaining.
+
+Now [upgrade the contract itself](upgrade.md) and account for promises
+that outlive the participants.

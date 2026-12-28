@@ -85,3 +85,4 @@ correct announcement pointing at the wrong documents.
 | Why do independent corrections keep repeating? | [Give two sites a switch each](feedback.md) or [limit the available capacity](capacity.md) |
 | Can we trust the overall result? | [Compare two successful checks](evidence.md) and [try to break the promise](counterexamples.md) |
 | Will a change stay small? | [Replace a participant](substitution.md) and [count the decisions that must change together](maintenance.md) |
+| Can old and new participants coexist? | [Change the meaning of an address](upgrade.md) |

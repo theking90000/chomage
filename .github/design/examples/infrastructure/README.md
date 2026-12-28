@@ -99,7 +99,8 @@ and [installation evidence](installation.md). Test [live route changes](network-
 [interactions across targets](two-targets.md) and [ownership handover](handover.md).
 Use [feedback and progress](progress.md) to explain why an arrangement
 settles or stalls. Try [removing the common runtime](execution.md) and
-[disconnecting the original computer](absence.md).
+[disconnecting the original computer](absence.md). What happens when
+[a publisher updates its own release](publisher-update.md)?
 
 ## Reach an application
 

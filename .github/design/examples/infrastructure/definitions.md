@@ -62,6 +62,9 @@ before withdrawing it. Do not infer this from an empty desired directory
 or from one application's removal. The loss of the definition itself
 may destroy access to stored data.
 
+An [address with a new lifetime](../../composition/upgrade.md) shows
+how a compatible representation can still break an old consumer.
+
 **Open.** For a proposed extension, identify its actual upgrade owner,
 the compatibility evidence it can provide and the consequences of
 retiring its definition. A distribution can limit automatic admission

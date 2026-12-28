@@ -62,3 +62,5 @@ selection and prevent immediate reselection of that same failure under
 unchanged evidence. Keep that decision observable across restarts.
 
 See [artifact selection](artifacts.md) and [ownership](ownership.md).
+Then [update the publisher itself](publisher-update.md) and try losing
+the only reader of the correction.
