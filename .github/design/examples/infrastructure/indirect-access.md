@@ -55,5 +55,6 @@ one nearby example that must fail. Name the actor that prevents the second
 effect. If that actor depends solely on a fact the requester can rewrite,
 the boundary has not been established.
 
+Compare [a team and a limited release bot](writers.md).
 See [Git publication](git.md), [identity](identity.md) and
 [the conditions on a change](permission.md).

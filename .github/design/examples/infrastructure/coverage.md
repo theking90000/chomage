@@ -52,7 +52,8 @@ tests for deliberately unauthorized actions separate.
 For example, 49 successful applications out of 50 give 98% on **that
 list**. They cannot establish a rate for all upstream software. Check
 human, dashboard and automated submissions under equivalent authority.
-Report discrepancies per route.
+Report discrepancies per route. Compare [a team with a release bot](writers.md)
+only after accounting for the difference in their assigned powers.
 
 [Try representative application shapes](profiles.md) before choosing a
 new abstraction. When a real installation fails, improve the interaction

@@ -41,7 +41,7 @@ marks a decision or missing proof.
 
 | Operator's concern | Relevant contracts and experiments |
 |---|---|
-| Publish an edit | [Authoring](authoring.md), [Git publication](git.md), [checkout](checkout.md), [what the repository can prove](repository-boundary.md) |
+| Publish an edit | [Authoring](authoring.md), [writer limits](writers.md), [Git publication](git.md), [checkout](checkout.md), [what the repository can prove](repository-boundary.md) |
 | Change Git hosts | [Host requirements](git-host.md), [source transfer](move-source.md), [self-hosting](self-hosting.md) |
 | Share observations | [Resources](resources.md), [temporary API](temporary-api.md), [trusted observations](observations.md) |
 | Publish related inputs | [Definitions](definitions.md), [complete sets](publication.md), [broken input](partial.md), [activation](activation.md) |
