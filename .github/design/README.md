@@ -58,6 +58,17 @@ shared API.
 | Which rights should actually exist? | [Access](access.md) |
 | What if an irreversible operation is interrupted? | [Confirmation](confirmation.md) |
 
+## Follow a credential
+
+| Question | Read |
+|---|---|
+| What does a reference select? | [Credentials](credentials.md) |
+| How can a dashboard supply an existing token? | [Import from an editor](credential-import.md) |
+| How can an application obtain a new secret unattended? | [Creation under contention](credential-creation.md) |
+| Who opens the material? | [Custody choices](custody.md) |
+| What if the application knows nothing about Chomage? | [Native secret consumption](application-secrets.md) |
+| When is the old access really gone? | [Rotation](credential-rotation.md) |
+
 ## How to read the designs
 
 An **owner** is responsible for a specific effect within a scope. A name
