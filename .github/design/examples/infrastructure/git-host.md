@@ -58,3 +58,6 @@ A repository can remain the single place to express desired infrastructure
 without being the sole authority able to establish every required fact.
 Keep the [outside dependencies](repository-boundary.md) visible when
 comparing hosts.
+
+Now [put the repository inside the installation](self-hosting.md) and
+remove the equipment that used to host it.

@@ -36,6 +36,9 @@ with the first computer offline. Replacing hardware may require a person.
   assume `beacon` already has the intended installation. `atlas` has an
   independently verified provisioning path. Machine and private
   [network selections](private-network.md) describe their intended use.
+  Reuse the member identities in that example. The owner here maintains
+  the [cluster role](cluster.md) as part of the effective configuration.
+  No standalone enrollment competes for the same host.
 - A trusted workload assignment and narrow source reader for the
   surviving target. The reader can publish only the approved application
   scope. Treat everything its repository credential can read as visible

@@ -62,3 +62,6 @@ repository account cannot restore a repository whose only copy was lost.
 Whether to preserve an independent copy of the selected history and
 artifacts depends on which losses the team wants to survive. Name that
 choice explicitly.
+
+Try [hosting the Git service on these same machines](self-hosting.md).
+That changes which copy of history the team can rely on after a loss.

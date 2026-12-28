@@ -42,7 +42,7 @@ marks a decision or missing proof.
 | Operator's concern | Relevant contracts and experiments |
 |---|---|
 | Publish an edit | [Authoring](authoring.md), [Git publication](git.md), [checkout](checkout.md), [what the repository can prove](repository-boundary.md) |
-| Change Git hosts | [Host requirements](git-host.md), [source transfer](move-source.md) |
+| Change Git hosts | [Host requirements](git-host.md), [source transfer](move-source.md), [self-hosting](self-hosting.md) |
 | Share observations | [Resources](resources.md), [definitions](definitions.md), [complete sets](publication.md), [broken input](partial.md), [activation](activation.md) |
 | Limit powers | [Identity](identity.md), [sessions](session.md), [permission](permission.md), [delegation](delegation.md), [indirect access](indirect-access.md) |
 | Check a decision | [Removing policy records](policy.md), [expiry](expiry.md), [confirmation](confirmation.md), [recovered history](history.md) |
