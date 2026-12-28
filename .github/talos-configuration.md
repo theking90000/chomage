@@ -37,8 +37,10 @@ certificates while Kubernetes and etcd are disabled.
 
 The [Talos machine type](https://github.com/siderolabs/talos/blob/e3d06c54ff647f9d532478881b710e6d02f25853/pkg/machinery/config/types/v1alpha1/v1alpha1_validation.go#L149-L189)
 determines which secrets can reach a host. A control plane requires the
-Talos CA signing key. A worker must receive only the public CA certificate
-and needs a reachable issuer. Never promote a worker to obtain access.
+Talos CA signing key. A worker receives the public CA certificate and
+generates its own private key. Its [Talos controller](https://github.com/siderolabs/talos/blob/e3d06c54ff647f9d532478881b710e6d02f25853/internal/app/machined/pkg/controllers/secrets/api.go#L353-L435)
+uses the token to request a server certificate from `trustd`. This affects
+when the worker can serve the API. It imposes no installation order.
 
 The [Talos reconciler](talos.md#resource-definitions) maintains both
 definitions. It does not render configurations or write status.

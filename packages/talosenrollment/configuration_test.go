@@ -71,17 +71,28 @@ func TestEnrollmentConfiguration(t *testing.T) {
 	_, peer, err := temporaryKey()
 	check(err)
 	create("chomage.dev", "clusters", "Cluster", "harbor", object{"id": "2Q5PVnBhK8c9r3qWJv8E5cRXywOTKlLjjDQ8Zuwc7vU=", "secret": "secret", "trustdToken": "token", "talosCA": "ca"})
-	create("talos.chomage.dev", "talosconfigurations", "TalosConfiguration", "os", object{"type": "controlplane", "cluster": "harbor"})
-
 	var target target
-	target.Machine, target.Configuration = "beacon", "os"
+	target.Machine, target.Configuration = "beacon", "worker"
 	subnet := netip.MustParsePrefix("10.68.0.0/24")
 	target.node = network.View{Subnet: subnet, Member: network.Member{Address: "10.68.0.1", Key: "node-key", PublicKey: pub, Endpoint: "192.0.2.1:51820"},
 		Topology: network.Topology{Address: "10.68.0.1/32", Peers: []network.Peer{{PublicKey: peer, AllowedIPs: []string{"10.68.0.2/32"}}}}}
 	target.from = network.View{Subnet: subnet, Member: network.Member{Address: "10.68.0.2", PublicKey: peer}, Topology: network.Topology{Address: "10.68.0.2/32"}}
-	target.config, err = talos.Current(ctx, "os")
+	// A worker can be the only declared machine. Its installer must never
+	// receive the signing key used to issue the caller's client certificate.
+	const mac = "02:00:00:00:00:01"
+	f := debian.Facts{Arch: "amd64", SSHPeerIPv4: "192.0.2.2", Identity: debian.Identity{Disk: "/dev/vda", MAC: mac}, Link: debian.Link{MAC: mac}}
+	create("talos.chomage.dev", "talosconfigurations", "TalosConfiguration", "worker", object{"type": "worker", "cluster": "harbor"})
+	target.config, err = talos.Current(ctx, target.Configuration)
 	check(err)
-	auth, err := talos.ClientTLS(ctx, "os", target.node.Address, 3*time.Minute)
+	worker, err := target.installConfig(ctx, f)
+	check(err)
+	docs, err := parse(worker)
+	check(err)
+	machine := child(docs.find("", ""), "machine")
+	if text(machine, "type") != "worker" || text(child(machine, "ca"), "key") != "" {
+		t.Fatal("worker role or CA material changed during enrollment")
+	}
+	auth, err := talos.ClientTLS(ctx, target.Configuration, target.node.Address, 3*time.Minute)
 	check(err)
 	leaf := auth.Certificates[0].Leaf
 	_, err = leaf.Verify(x509.VerifyOptions{Roots: auth.RootCAs, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}})
@@ -90,8 +101,10 @@ func TestEnrollmentConfiguration(t *testing.T) {
 		t.Fatal("wrong client issuer or lifetime")
 	}
 
-	const mac = "02:00:00:00:00:01"
-	f := debian.Facts{Arch: "amd64", SSHPeerIPv4: "192.0.2.2", Identity: debian.Identity{Disk: "/dev/vda", MAC: mac}, Link: debian.Link{MAC: mac}}
+	create("talos.chomage.dev", "talosconfigurations", "TalosConfiguration", "os", object{"type": "controlplane", "cluster": "harbor"})
+	target.Configuration = "os"
+	target.config, err = talos.Current(ctx, target.Configuration)
+	check(err)
 	temp, n, err := target.maintenanceConfig(f)
 	check(err)
 	defer clear(n.key)

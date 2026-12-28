@@ -109,10 +109,22 @@ evidence. Enrollment leaves them blocked.
 [Provisioning](../packages/talosenrollment/provision.go) uses the Talos
 v1.14.8 release pins and [Debian checks from main](https://github.com/theking90000/chomage/tree/300a158e2b1867d0486b99550f97833b9a6e7cd7/infrastructure/machines/debian).
 This path supports Debian 13 KVM guests on amd64 or arm64, a single plain
-root disk and a verified IPv4 uplink. Use a standalone `controlplane`
-configuration. A worker needs a reachable issuer that the current
-configuration cannot supply. Enrollment never promotes a worker.
-Kubernetes and etcd are outside this contract.
+root disk and a verified IPv4 uplink. Enrollment applies the machine type
+from `talos.Current` in any order. It never requires another machine to
+exist or checks cluster readiness. Kubernetes and etcd are outside this
+contract.
+
+A worker can be installed first. Its [Talos API certificate controller](https://github.com/siderolabs/talos/blob/e3d06c54ff647f9d532478881b710e6d02f25853/internal/app/machined/pkg/controllers/secrets/api.go#L256-L284)
+needs a reachable signing service before the installed API can be used.
+If that API is unavailable after dispatch, the installation remains
+`Unknown`. Other targets continue. A later pass verifies the machine
+without repeating an erase or checking the health of its cluster.
+
+The current [ingress rules](../packages/talosenrollment/configuration.go)
+allow the API on TCP 50000 and block `trustd` on TCP 50001. Installing a
+control plane alone therefore cannot provide worker certificate issuance
+over this network. Workers need a discoverable endpoint and permission
+to reach it. See [Talos API connectivity](https://docs.siderolabs.com/talos/v1.14/troubleshooting/troubleshooting#talos-api).
 
 A private API timeout leaves the installation unknown. With optional
 [provisioning access](machine.md#optional-provisioning-access), the

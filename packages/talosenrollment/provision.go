@@ -98,13 +98,6 @@ func (r *reconciler) provision(ctx context.Context, t *target) error {
 	if s.HostKey == "" || len(validation.IsDNS1123Subdomain(s.Key)) != 0 {
 		return blocked("inspection of Machine/%s requires a trusted Ed25519 ssh.hostKey and ssh.key Credential", t.Machine)
 	}
-	base, err := parse(t.config)
-	if err != nil {
-		return err
-	}
-	if text(child(base.find("", ""), "machine"), "type") != "controlplane" {
-		return blocked("standalone installation requires a local Talos issuer, no worker issuer is configured")
-	}
 	access := "root"
 	switch s.User {
 	case "debian":
@@ -117,10 +110,10 @@ func (r *reconciler) provision(ctx context.Context, t *target) error {
 		s.Port = 22
 	}
 	desc := fmt.Sprintf("Talos did not answer over WireGuard. Inspect provisional Machine/%s at %q port %d as %s using Credential/%s?", t.Machine, s.Address, s.Port, access, s.Key)
-	if err = approve(ctx, desc, "INSPECT "+t.Machine); err != nil {
+	if err := approve(ctx, desc, "INSPECT "+t.Machine); err != nil {
 		return err
 	}
-	if err = t.recheck(ctx); err != nil {
+	if err := t.recheck(ctx); err != nil {
 		return err
 	}
 	key, err := t.sshKey(ctx)
