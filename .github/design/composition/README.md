@@ -82,7 +82,8 @@ take to start again](start.md).
 
 [Trace what crosses a boundary](boundary.md), [check a substitution](substitution.md)
 and [estimate the maintenance cost](maintenance.md).
-Then [change the order of events](interleavings.md) or
-[let two corrections interact](feedback.md). Both can reveal a
+Then [change the order of events](interleavings.md),
+[overlap two editions](editions.md) or
+[let two corrections interact](feedback.md). Each can reveal a
 [counterexample](counterexamples.md) even when each participant keeps
 its own promise.

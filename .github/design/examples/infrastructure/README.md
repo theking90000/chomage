@@ -41,6 +41,7 @@ below explore one installation from different points of view.
 | Where does an edit become intent? | [Git publication](git.md) |
 | What does the shared API owner promise? | [Resources](resources.md) |
 | How can several agents use a consistent revision? | [Complete sets](publication.md) |
+| When does a new decision take effect? | [Activation and delay](activation.md) |
 | Who writes which parts of an object? | [Ownership](ownership.md) |
 | What happens to an absent declaration? | [Withdrawal](withdrawal.md) |
 | Who maintains new kinds and versions? | [Definitions](definitions.md) |

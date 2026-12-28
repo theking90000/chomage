@@ -69,5 +69,6 @@ the selection needs a check against the current choice. If each publisher
 independently replaces its only `latest` address, there is no pair to
 select. Revisit [the boundary](cuts.md) for each of those variations.
 
+Try [two overlapping publications](editions.md).
 Check [what the whole can report](evidence.md) and compare a
 [loop with equally simple local rules that can oscillate](feedback.md).

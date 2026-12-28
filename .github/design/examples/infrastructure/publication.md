@@ -47,11 +47,12 @@ through a protected public contract. A reader can compare this inventory
 against the facts it actually consumed. A digest covers canonical public
 inputs and stable identities. Keep secret plaintext out of the evidence.
 
-The previous inventory must cease to justify changes when the selected
-source has moved beyond it. If the consumer cannot establish which
-revision is current, it preserves affected effects. Protect against an old
-publisher finishing late. A marker written last is insufficient when
-overlapping writers can replace its inputs.
+For changes requiring current intent, an earlier inventory stops
+justifying a change when the authoritative choice moves beyond it.
+Establish [when that happens](activation.md). If a consumer cannot
+establish that a choice is still valid, withhold changes requiring it.
+Protect against an old publisher finishing late. A marker written last
+can [select inconsistent inputs](../../composition/editions.md).
 
 This is a proof requirement. A source supporting atomic verified snapshots
 could satisfy it differently. No particular inventory resource is required.
