@@ -57,3 +57,4 @@ boundary within which someone can actually maintain that relationship.
 
 Compare [corrections that preserve one another](convergence.md) and see
 [what can happen during transfer](interleavings.md#a-writer-overlaps-a-transfer).
+For a loop limited by the outside world, [try a queue under quota](capacity.md).

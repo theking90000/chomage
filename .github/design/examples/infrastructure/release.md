@@ -35,6 +35,10 @@ a release update must preserve that assignment. If two tools continually
 restore different replica counts, increasing the interval merely hides
 the conflict.
 
+Even one writer can request [ever more workers](../../composition/capacity.md)
+when the capacity provider has already reached its limit. Check requested
+and actual capacity separately.
+
 ## How to qualify an existing owner
 
 1. Reconcile an ordinary installation with no Chomage-specific image,

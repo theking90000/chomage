@@ -87,4 +87,5 @@ Then [change the order of events](interleavings.md),
 [overlap two editions](editions.md) or
 [let two corrections interact](feedback.md). Each can reveal a
 [counterexample](counterexamples.md) even when each participant keeps
-its own promise.
+its own promise. [Put a limit on capacity](capacity.md) and see why
+one loop recovers quickly but keeps making unnecessary changes.
