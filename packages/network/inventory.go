@@ -115,10 +115,12 @@ func (g *group) plan(ctx context.Context) (routing, error) {
 		if err != nil {
 			return routing{}, err
 		}
-		private, err := credentials.Resolve(ctx, credentials.Ref{Name: m.Key})
+		text, err := credentials.Resolve(ctx, credentials.Ref{Name: m.Key})
 		if err == nil {
-			m.PublicKey, err = topology.PublicKey(private)
-			clear(private)
+			var raw []byte
+			raw, m.PublicKey, err = topology.ParsePrivateKey(text)
+			clear(raw)
+			clear(text)
 		}
 		if err != nil {
 			slog.DebugContext(ctx, "Cannot derive WireGuard public key", "network", m.Network, "member", name, "credential", m.Key)

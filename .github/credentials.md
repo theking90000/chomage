@@ -1,8 +1,14 @@
 # Credentials
 
-A Credential is an encrypted value with a name.
-The [reconciler](../packages/credentials/credentials.go) maintains only
-the [Credential definition](../packages/credentials/crds/credentials.yaml).
+A Credential is an encrypted value with a name. The [reconciler](../packages/credentials/credentials.go)
+maintains only the [Credential definition](../packages/credentials/crds/credentials.yaml).
+
+Encrypt the exact bytes the consumer expects. Store the binary age file
+as standard padded base64 in `spec.encrypted`.
+
+```sh
+age -r "$RECIPIENT" < value | base64 -w0
+```
 
 ```yaml
 apiVersion: credentials.chomage.dev/v1
@@ -10,43 +16,18 @@ kind: Credential
 metadata:
   name: token
 spec:
-  encrypted: <output of credentials.Seal>
+  encrypted: <base64 output>
 ```
 
-The owner publishes the declaration. A reader selects it by name in the
-supplied [Resources](../packages/resources/README.md) inventory.
-The [Identity](identity.md) parent can supply the reader's age identities.
+The name selects the resource in [Resources](../packages/resources/README.md).
+Renaming it leaves the encrypted value unchanged. Keep a matching private
+identity independently recoverable and verify the source of the declaration.
 
-```go
-ref := credentials.Ref{Name: "token"}
-```
+The [Identity](identity.md) parent supplies age identities through
+`credentials.WithIdentities(ctx, identities...)`. Supplying none removes
+inherited decryption access.
 
-```text
-Seal       name + value ---> Encrypt with recipients ---> spec.encrypted
-
-Resolve    name ---> get Credential ---> Decrypt with identities
-                                                 |
-                        value <--- check name <--+
-```
-
-- `credentials.Seal(ctx, ref, value, recipients...)` takes a value of
-  1 byte to 64 KiB and the owner's chosen age recipients. Keep at least
-  one matching private key independently recoverable.
-- `credentials.WithIdentities(ctx, identities...)` supplies age identities
-  to the authorized reader. The derived context retains Resources access.
-  Supply no identities to remove inherited decryption access.
-- `credentials.Resolve(ctx, ref)` reads the current declaration on each
-  call and uses the age identities supplied in the context. Clear
-  the returned bytes after use. A failed read, decryption or name check
-  returns an error and no value.
-
-The plaintext is the name, one newline byte (LF) and the exact value
-bytes. [Cryptography](cryptography.md) encrypts the whole message.
-`spec.encrypted` holds the binary age file as standard padded base64.
-
-Copying ciphertext to a different name fails the name check. To rename
-a Credential, seal it again under its new name. Inventories that share
-a name and decryption key can read the same ciphertext.
-
-Anyone with a public key can encrypt a replacement. Verify the source
-of the declaration independently.
+`credentials.Resolve(ctx, ref)` reads the current declaration and returns
+the exact plaintext, including any trailing newline. The caller interprets
+the bytes and clears them after use. [Cryptography](cryptography.md) limits
+plaintext to 128 KiB and ciphertext to 256 KiB.

@@ -13,8 +13,15 @@ NetworkMember "laptop" --- spec.network ---+
 A [Network](../packages/network/crds/networks.yaml) defines a private IPv4
 subnet. Each [NetworkMember](../packages/network/crds/networkmembers.yaml)
 names a network and declares its own address. Its required `spec.key` names
-the [Credential](credentials.md) holding its raw 32-byte WireGuard private
-key. An optional endpoint tells peers where to initiate a connection.
+the [Credential](credentials.md) holding the base64 private key printed by
+`wg genkey`. Network accepts the trailing newline. An optional endpoint
+tells peers where to initiate a connection.
+
+To produce `spec.encrypted` for a new key, run
+
+```sh
+wg genkey | age -r "$RECIPIENT" | base64 -w0
+```
 
 Membership follows `NetworkMember.spec.network` alone. Add or delete one
 member declaration to join or leave. Change that field to move a member.
@@ -133,7 +140,7 @@ Matching private key ----------+                        |
 ```
 
 Pass the [source view](../packages/network/topology/view.go) from
-`network.Current` and the member's raw 32-byte private key. `Open` checks
+`network.Current` and the member's `wg genkey` output. `Open` checks
 the key against the derived public key and installs the view's peer
 routes. An advertised endpoint sets the local UDP listen port. Otherwise
 the OS assigns a port.

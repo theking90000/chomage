@@ -24,10 +24,11 @@ type Network struct {
 	routes map[netip.Addr]bool
 }
 
-// Open takes a view from network.Current and the member's raw
-// 32-byte WireGuard private key. The caller owns the returned network.
-func Open(view topology.View, privateKey []byte) (*Network, error) {
-	publicKey, err := topology.PublicKey(privateKey)
+// Open takes a view from network.Current and the member's wg genkey output.
+// The caller owns the returned network.
+func Open(view topology.View, text []byte) (*Network, error) {
+	privateKey, publicKey, err := topology.ParsePrivateKey(text)
+	defer clear(privateKey)
 	if err != nil || publicKey != view.PublicKey {
 		return nil, errors.New("WireGuard private key does not match the member")
 	}

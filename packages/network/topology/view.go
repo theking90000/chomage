@@ -2,6 +2,7 @@
 package topology
 
 import (
+	"bytes"
 	"crypto/ecdh"
 	"crypto/subtle"
 	"encoding/base64"
@@ -28,13 +29,21 @@ type Member struct {
 	Relay     bool   `json:"relay,omitempty"`
 }
 
-// PublicKey derives the WireGuard public key from a raw private key.
-func PublicKey(raw []byte) (string, error) {
-	key, err := ecdh.X25519().NewPrivateKey(raw)
-	if err != nil || subtle.ConstantTimeCompare(raw, make([]byte, 32)) == 1 {
-		return "", errors.New("invalid WireGuard private key")
+// ParsePrivateKey accepts wg genkey output. Clear the returned private bytes after use.
+func ParsePrivateKey(text []byte) ([]byte, string, error) {
+	text = bytes.TrimSpace(text)
+	raw := make([]byte, base64.StdEncoding.DecodedLen(len(text)))
+	n, err := base64.StdEncoding.Strict().Decode(raw, text)
+	if err != nil || n != 32 || subtle.ConstantTimeCompare(raw[:n], make([]byte, 32)) == 1 {
+		clear(raw)
+		return nil, "", errors.New("expected a base64 WireGuard private key")
 	}
-	return base64.StdEncoding.EncodeToString(key.PublicKey().Bytes()), nil
+	key, err := ecdh.X25519().NewPrivateKey(raw[:n])
+	if err != nil {
+		clear(raw)
+		return nil, "", err
+	}
+	return raw[:n], base64.StdEncoding.EncodeToString(key.PublicKey().Bytes()), nil
 }
 
 // Topology describes the desired WireGuard configuration from one member's perspective.

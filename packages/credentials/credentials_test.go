@@ -3,6 +3,7 @@ package credentials
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"io/fs"
 	"testing"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/theking90000/chomage/base"
 	"github.com/theking90000/chomage/packages/compose"
+	"github.com/theking90000/chomage/packages/cryptography"
 	"github.com/theking90000/chomage/packages/resources"
 	"github.com/theking90000/chomage/packages/resources/server"
 )
@@ -52,7 +54,7 @@ func testResolve(t *testing.T, ctx context.Context, recipient age.Recipient) {
 		t.Fatal(err)
 	}
 	ref := Ref{Name: "token"}
-	other := Ref{Name: "tok"} // Even a prefix of the original name must fail.
+	other := Ref{Name: "renamed"}
 	check := func(r Ref, want []byte, wantErr error) {
 		t.Helper()
 		value, err := Resolve(ctx, r)
@@ -73,12 +75,13 @@ func testResolve(t *testing.T, ctx context.Context, recipient age.Recipient) {
 		t.Fatal("expected the API to reject plaintext")
 	}
 
-	first := []byte("line one\n\x00\xff")
-	sealed, err := Seal(ctx, ref, first, recipient)
+	first := []byte("token\nline one\n\x00\xff\n")
+	sealed, err := cryptography.Encrypt(first, recipient)
 	if err != nil {
 		t.Fatal(err)
 	}
-	obj, err := create(ref.Name, sealed)
+	encoded := base64.StdEncoding.EncodeToString(sealed)
+	obj, err := create(ref.Name, encoded)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,19 +89,19 @@ func testResolve(t *testing.T, ctx context.Context, recipient age.Recipient) {
 		t.Fatal("cleared context retained decryption access")
 	}
 	check(ref, first, nil)
-	if _, err := create(other.Name, sealed); err != nil {
+	if _, err := create(other.Name, encoded); err != nil {
 		t.Fatal(err)
 	}
-	check(other, nil, errInvalid)
+	check(other, first, nil)
 
 	// A repeated read sees rotation without any intervening controller pass.
 	rotate := func(value []byte, recipient age.Recipient) {
 		t.Helper()
-		encrypted, err := Seal(ctx, ref, value, recipient)
+		encrypted, err := cryptography.Encrypt(value, recipient)
 		if err != nil {
 			t.Fatal(err)
 		}
-		obj.Object["spec"] = map[string]any{"encrypted": encrypted}
+		obj.Object["spec"] = map[string]any{"encrypted": base64.StdEncoding.EncodeToString(encrypted)}
 		obj, err = client.Update(ctx, obj, metav1.UpdateOptions{})
 		if err != nil {
 			t.Fatal(err)
@@ -108,7 +111,7 @@ func testResolve(t *testing.T, ctx context.Context, recipient age.Recipient) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	second := bytes.Repeat([]byte{0x42}, maxValue)
+	second := []byte("rotated")
 	rotate(second, wrong.Recipient())
 	check(ref, nil, errInvalid)
 	rotate(second, recipient)

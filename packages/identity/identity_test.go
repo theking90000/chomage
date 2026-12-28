@@ -3,6 +3,7 @@ package identity
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"testing"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/theking90000/chomage/base"
 	"github.com/theking90000/chomage/packages/compose"
 	"github.com/theking90000/chomage/packages/credentials"
+	"github.com/theking90000/chomage/packages/cryptography"
 	"github.com/theking90000/chomage/packages/resources"
 	"github.com/theking90000/chomage/packages/resources/server"
 	"github.com/theking90000/chomage/runner"
@@ -53,7 +55,7 @@ func TestIdentityScopeAndRotation(t *testing.T) {
 	key, err := age.GenerateHybridIdentity()
 	check(err)
 	ref := credentials.Ref{Name: "token"}
-	sealed, err := credentials.Seal(ctx, ref, []byte("value"), key.Recipient())
+	sealed, err := cryptography.Encrypt([]byte("value"), key.Recipient())
 	check(err)
 	create := func(kind, name string, spec map[string]any) *unstructured.Unstructured {
 		t.Helper()
@@ -67,7 +69,7 @@ func TestIdentityScopeAndRotation(t *testing.T) {
 		check(err)
 		return obj
 	}
-	create("Credential", ref.Name, map[string]any{"encrypted": sealed})
+	create("Credential", ref.Name, map[string]any{"encrypted": base64.StdEncoding.EncodeToString(sealed)})
 	pw, err := age.NewScryptRecipient("test passphrase")
 	check(err)
 	pw.SetWorkFactor(10)

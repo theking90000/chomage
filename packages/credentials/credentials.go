@@ -2,7 +2,6 @@
 package credentials
 
 import (
-	"bytes"
 	"context"
 	"embed"
 	"encoding/base64"
@@ -40,33 +39,9 @@ func (r Ref) valid() bool {
 	return len(validation.IsDNS1123Subdomain(r.Name)) == 0
 }
 
-const (
-	maxValue   = 64 << 10
-	maxEncoded = 349528 // spec.encrypted.maxLength in crds/credentials.yaml
-)
+const maxEncoded = 349528 // spec.encrypted.maxLength in crds/credentials.yaml
 
 var errInvalid = errors.New("invalid or inaccessible Credential")
-
-// Seal prepares spec.encrypted for the selected recipients.
-func Seal(ctx context.Context, ref Ref, value []byte, recipients ...age.Recipient) (string, error) {
-	if err := ctx.Err(); err != nil {
-		return "", err
-	}
-	if !ref.valid() || len(value) == 0 || len(value) > maxValue {
-		return "", errInvalid
-	}
-	// A valid resource name cannot contain a newline. The value is arbitrary bytes.
-	payload := append([]byte(ref.Name+"\n"), value...)
-	defer clear(payload)
-	sealed, err := cryptography.Encrypt(payload, recipients...)
-	if err != nil {
-		return "", err
-	}
-	if err := ctx.Err(); err != nil {
-		return "", err
-	}
-	return base64.StdEncoding.EncodeToString(sealed), nil
-}
 
 type identitiesKey struct{}
 
@@ -76,8 +51,7 @@ func WithIdentities(ctx context.Context, identities ...age.Identity) context.Con
 	return context.WithValue(ctx, identitiesKey{}, slices.Clone(identities))
 }
 
-// Resolve reads the current declaration on every call. The caller owns the
-// returned bytes and should clear them after use.
+// Resolve returns the exact age plaintext. The caller should clear it after use.
 func Resolve(ctx context.Context, ref Ref) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -127,10 +101,5 @@ func Resolve(ctx context.Context, ref Ref) ([]byte, error) {
 		clear(payload)
 		return nil, err
 	}
-	value, ok := bytes.CutPrefix(payload, []byte(ref.Name+"\n"))
-	if !ok || len(value) == 0 || len(value) > maxValue {
-		clear(payload)
-		return nil, errInvalid
-	}
-	return value, nil
+	return payload, nil
 }

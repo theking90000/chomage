@@ -28,7 +28,8 @@ func TestUserspaceNetwork(t *testing.T) {
 	member := func(address string) (topology.Member, []byte) {
 		key, err := ecdh.X25519().GenerateKey(rand.Reader)
 		check(err)
-		return topology.Member{Address: address, PublicKey: base64.StdEncoding.EncodeToString(key.PublicKey().Bytes())}, key.Bytes()
+		member := topology.Member{Address: address, PublicKey: base64.StdEncoding.EncodeToString(key.PublicKey().Bytes())}
+		return member, base64.StdEncoding.AppendEncode(nil, key.Bytes())
 	}
 	view := func(local, remote topology.Member) topology.View {
 		v := topology.View{Subnet: netip.MustParsePrefix("10.68.0.0/30"), Member: local}

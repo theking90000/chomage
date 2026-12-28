@@ -16,6 +16,7 @@ import (
 	"github.com/theking90000/chomage/base"
 	"github.com/theking90000/chomage/packages/compose"
 	"github.com/theking90000/chomage/packages/credentials"
+	"github.com/theking90000/chomage/packages/cryptography"
 	"github.com/theking90000/chomage/packages/resources"
 	"github.com/theking90000/chomage/packages/resources/server"
 )
@@ -74,21 +75,22 @@ func TestPublishedViews(t *testing.T) {
 		"endpoint": "192.0.2.10:51820",
 	})
 	keys := schema.GroupVersionResource{Group: "credentials.chomage.dev", Version: "v1", Resource: "credentials"}
-	seal := func(name string) (map[string]any, string) {
+	newKey := func() (map[string]any, string) {
 		t.Helper()
 		key, err := ecdh.X25519().GenerateKey(rand.Reader)
 		if err != nil {
 			t.Fatal(err)
 		}
-		encrypted, err := credentials.Seal(ctx, credentials.Ref{Name: name}, key.Bytes(), identity.Recipient())
+		private := append(base64.StdEncoding.AppendEncode(nil, key.Bytes()), '\n')
+		encrypted, err := cryptography.Encrypt(private, identity.Recipient())
 		if err != nil {
 			t.Fatal(err)
 		}
-		return map[string]any{"encrypted": encrypted}, base64.StdEncoding.EncodeToString(key.PublicKey().Bytes())
+		return map[string]any{"encrypted": base64.StdEncoding.EncodeToString(encrypted)}, base64.StdEncoding.EncodeToString(key.PublicKey().Bytes())
 	}
-	spec, _ := seal("laptop-wireguard")
+	spec, _ := newKey()
 	create(keys, "Credential", "laptop-wireguard", spec)
-	spec, public := seal("beacon-wireguard")
+	spec, public := newKey()
 	key := create(keys, "Credential", "beacon-wireguard", spec)
 	client := api.Resource(members)
 	get := func(name string) *unstructured.Unstructured {
@@ -114,7 +116,7 @@ func TestPublishedViews(t *testing.T) {
 		t.Fatalf("beacon: %+v, %v", b, err)
 	}
 
-	key.Object["spec"], public = seal("beacon-wireguard")
+	key.Object["spec"], public = newKey()
 	if _, err := api.Resource(keys).Update(ctx, key, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
