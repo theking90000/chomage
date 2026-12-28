@@ -34,6 +34,24 @@ tools. Keep the original computer off during the application checks.
 Use controlled test data. A failed isolation check ends the affected
 exercise. No real user data, account or destructive operation is needed.
 
+## Could the wrong participant have produced the success?
+
+Leave `r41` serving and prepare `r42` without changing the route.
+Both versions can use the same database. A client can read `N-1000`
+and save another note while the new version has served no requests.
+
+```text
+     Client ----> old release ----+
+                                  +----> team-notes
+                  new release ----+
+```
+
+The client has shown continued service. Credit the update only when
+independent evidence connects the actual request path to the
+[selected software](infrastructure/artifacts.md). If an unmodified
+application exposes no version, look at the endpoint and workload
+assignment. If the link cannot be established, [report the uncertainty](infrastructure/diagnosis.md).
+
 ## Now change one participant
 
 Replace the authoring route while leaving source acceptance and actual
@@ -41,6 +59,11 @@ effects unchanged. Then, on an independent copy of the trial environment,
 replace one publisher or native binding owner. Preserve access limits,
 failure cases and client observations. Never give two experimental
 writers overlapping authority on the same live target.
+
+The existing service may work for a long time without the new owner.
+Exercise the replacement with a new authorized change and a nearby
+forbidden one. It should make the first observable and keep the
+second from taking effect.
 
 A replacement that needs edits to unrelated owners has exposed a hidden
 dependency. An equally capable replacement that removes a service or

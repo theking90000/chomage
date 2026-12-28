@@ -44,7 +44,9 @@ endpoint must report that uncertainty before claiming retirement.
 Check provider state, resolution from the intended audiences, a new TLS
 connection and a data-level observation. If a recent write is visible on
 one path and missing on the other, surface the disagreement. Avoid
-declaring success from response codes alone.
+declaring success from response codes alone. If both versions use the
+same database, even [the expected note](../trial.md#could-the-wrong-participant-have-produced-the-success)
+cannot establish which endpoint served a client.
 
 The same [ownership handover](handover.md) applies when the DNS writer
 itself changes. Keep that decision independent of the change in destination.
