@@ -6,6 +6,9 @@ The network planner owns the desired topology. Other agents configure
 interfaces or use a private path. Planning can converge with all peers
 offline. The ability to reach a service requires its own observation.
 
+This example uses published peer views. Try [removing that choice](topology.md)
+or [changing how the complete set is expressed](membership.md).
+
 ## One concrete binding
 
 The following fragment names two explicitly declared members. It shows

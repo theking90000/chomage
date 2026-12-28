@@ -73,3 +73,5 @@ current, complete set and serialize conflicting publishers. A read followed
 by an unrelated external write cannot guarantee atomicity across systems.
 For an effect that cannot tolerate that gap, require enforcement at the
 target or withhold the write.
+
+Compare [three possible sources of complete membership](membership.md).

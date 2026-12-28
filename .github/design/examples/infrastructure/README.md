@@ -96,6 +96,9 @@ Start with [existing machines](machines.md). Check [first contact](first-contact
 and [installation evidence](installation.md). Test [live route changes](network-changes.md),
 [a difficult relay move](relay-move.md) and [cluster formation](cluster.md) separately.
 
+Try changing [how membership is published](membership.md) or
+[removing topology publication](topology.md) entirely.
+
 ## Change the arrangement of agents
 
 [Distributions](distributions.md) describe who participates. Inspect
