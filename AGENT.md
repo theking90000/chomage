@@ -288,6 +288,11 @@ declaration on its next pass. Neither reconciler calls the other.
 
 ## Working agreements
 
+Keep verification proportional to the scope and risk of the change. For a
+one-line schema edit such as making `hostKey` optional, review the diff.
+Do not create a temporary Git repository or run an end-to-end test for
+such a change.
+
 Discuss design choices with the user before recording decisions. During
 design exploration, wait for an explicit request before implementing a
 component or choosing its directory layout. Keep internal design
