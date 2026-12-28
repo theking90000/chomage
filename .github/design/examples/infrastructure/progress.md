@@ -60,3 +60,6 @@ the architecture still owes an explanation.
 Different owners writing separate fields can also [keep each other
 oscillating](../../composition/feedback.md). Check what happens when
 both observe before either acts.
+
+An operator can also [ask what silence proves](silence.md) while the
+desired state remains unchanged.

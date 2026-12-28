@@ -23,8 +23,8 @@ intent goes through the accepted history of that scope.
                                               Effect owner
 ```
 
-The operator can see both the accepted revision and the revision for
-which an outcome was verified. They can differ.
+Show the accepted revision and, where evidence permits, the revision
+for which an [outcome was verified](diagnosis.md). They can differ.
 
 ## Who owns each change?
 

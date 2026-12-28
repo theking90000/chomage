@@ -94,6 +94,12 @@ Follow a [client request](service.md) through [DNS](names.md),
 [certificate adoption](certificates.md) and a [traffic move](traffic.md).
 The private path for machine management is a separate condition.
 
+## Explain a result
+
+Read [what an operator sees during a partial update](diagnosis.md).
+Distinguish a service that works now from a publisher that can still
+repair it. [Silence](silence.md) can mean several things.
+
 ## Keep a user's data
 
 Start with [what has to survive](data.md). Follow a dataset from its
