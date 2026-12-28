@@ -2,6 +2,7 @@
 package credentials
 
 import (
+	"bytes"
 	"context"
 	"embed"
 	"encoding/base64"
@@ -9,6 +10,7 @@ import (
 	"fmt"
 	"io/fs"
 
+	"filippo.io/age"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -37,16 +39,29 @@ func (r Ref) valid() bool {
 	return len(validation.IsDNS1123Subdomain(r.Name)) == 0
 }
 
-// Purpose identifies encrypted Credential values when preparing an opener.
-const Purpose = "credential/v1"
+const (
+	maxValue   = 64 << 10
+	maxEncoded = 349528 // spec.encrypted.maxLength in crds/credentials.yaml
+)
 
-// Seal prepares spec.encrypted for the selected public recipients.
-func Seal(ctx context.Context, ref Ref, value []byte, recipients cryptography.Recipients) (string, error) {
-	if !ref.valid() {
-		return "", cryptography.ErrInvalid
+var errInvalid = errors.New("invalid or inaccessible Credential")
+
+// Seal prepares spec.encrypted for the selected recipients.
+func Seal(ctx context.Context, ref Ref, value []byte, recipients ...age.Recipient) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
 	}
-	sealed, err := recipients.SealNamed(ctx, Purpose, ref.Name, value)
+	if !ref.valid() || len(value) == 0 || len(value) > maxValue {
+		return "", errInvalid
+	}
+	// A valid resource name cannot contain a newline. The value is arbitrary bytes.
+	payload := append([]byte(ref.Name+"\n"), value...)
+	defer clear(payload)
+	sealed, err := cryptography.Encrypt(payload, recipients...)
 	if err != nil {
+		return "", err
+	}
+	if err := ctx.Err(); err != nil {
 		return "", err
 	}
 	return base64.StdEncoding.EncodeToString(sealed), nil
@@ -54,12 +69,12 @@ func Seal(ctx context.Context, ref Ref, value []byte, recipients cryptography.Re
 
 // Resolve reads the current declaration on every call. The caller owns the
 // returned bytes and should clear them after use.
-func Resolve(ctx context.Context, ref Ref, opener cryptography.Opener) ([]byte, error) {
+func Resolve(ctx context.Context, ref Ref, identities ...age.Identity) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	if !ref.valid() {
-		return nil, cryptography.ErrInvalid
+		return nil, errInvalid
 	}
 	api, err := resources.ClientFromContext(ctx)
 	if err != nil {
@@ -81,15 +96,28 @@ func Resolve(ctx context.Context, ref Ref, opener cryptography.Opener) ([]byte, 
 	}
 	if obj.GetAPIVersion() != credentials.GroupVersion().String() || obj.GetKind() != "Credential" ||
 		obj.GetNamespace() != "" || obj.GetName() != ref.Name || obj.GetDeletionTimestamp() != nil {
-		return nil, cryptography.ErrInvalid
+		return nil, errInvalid
 	}
 	encoded, ok, err := unstructured.NestedString(obj.Object, "spec", "encrypted")
-	if err != nil || !ok || len(encoded) > base64.StdEncoding.EncodedLen(cryptography.MaxSealed) {
-		return nil, cryptography.ErrInvalid
+	if err != nil || !ok || len(encoded) > maxEncoded {
+		return nil, errInvalid
 	}
 	sealed, err := base64.StdEncoding.Strict().DecodeString(encoded)
 	if err != nil || base64.StdEncoding.EncodeToString(sealed) != encoded {
-		return nil, cryptography.ErrInvalid
+		return nil, errInvalid
 	}
-	return opener.OpenNamed(ctx, Purpose, ref.Name, sealed)
+	payload, err := cryptography.Decrypt(sealed, identities...)
+	if err != nil {
+		return nil, errInvalid
+	}
+	if err := ctx.Err(); err != nil {
+		clear(payload)
+		return nil, err
+	}
+	value, ok := bytes.CutPrefix(payload, []byte(ref.Name+"\n"))
+	if !ok || len(value) == 0 || len(value) > maxValue {
+		clear(payload)
+		return nil, errInvalid
+	}
+	return value, nil
 }

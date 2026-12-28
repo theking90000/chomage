@@ -1,6 +1,8 @@
 # Credentials
 
-A Credential is a secret with a name. Keep the name when the secret changes.
+A Credential is an encrypted value with a name.
+The [reconciler](../packages/credentials/credentials.go) maintains only
+the [Credential definition](../packages/credentials/crds/credentials.yaml).
 
 ```yaml
 apiVersion: credentials.chomage.dev/v1
@@ -11,37 +13,36 @@ spec:
   encrypted: <output of credentials.Seal>
 ```
 
-The [reconciler](../packages/credentials/credentials.go) maintains only
-the [Credential definition](../packages/credentials/crds/credentials.yaml).
-
-A reference contains only the name. The caller supplies the inventory
-through [Resources](../packages/resources/README.md) and the recipients
-or opener through [Cryptography](cryptography.md).
-
-```text
-Write    name + value + recipients ---> Seal ---> spec.encrypted
-
-Read     name + opener ---> Resolve ---> value in memory
-                               |
-                               +---> get Credential by name
-```
+The owner publishes the declaration. A reader selects it by name in the
+supplied [Resources](../packages/resources/README.md) inventory.
 
 ```go
 ref := credentials.Ref{Name: "token"}
 ```
 
-- `credentials.Seal(ctx, ref, value, recipients)` returns the string to
-  store in `spec.encrypted`. Include a public key whose private key you
-  can recover independently.
-- `credentials.Resolve(ctx, ref, opener)` reads and opens the current
-  value. Clear the returned bytes after use.
+```text
+Seal       name + value ---> Encrypt with recipients ---> spec.encrypted
 
-Copying the encrypted value to a different name fails on read. To rename
-a Credential, seal its value for the new name.
+Resolve    name ---> get Credential ---> Decrypt with identities
+                                                 |
+                        value <--- check name <--+
+```
 
-Resolution never writes or caches anything. A missing declaration,
-denied read, wrong key or invalid value returns an error and no secret.
-The reader keeps its working state and tries again on a later pass.
+- `credentials.Seal(ctx, ref, value, recipients...)` takes a value of
+  1 byte to 64 KiB and the owner's chosen age recipients. Keep at least
+  one matching private key independently recoverable.
+- `credentials.Resolve(ctx, ref, identities...)` reads the current
+  declaration on each call and uses the caller's age identities. Clear
+  the returned bytes after use. A failed read, decryption or name check
+  returns an error and no value.
 
-The owner controls who may publish a new value. Anyone with a public key
-can encrypt, so successful decryption alone cannot establish who wrote it.
+The plaintext is the name, one newline byte (LF) and the exact value
+bytes. [Cryptography](cryptography.md) encrypts the whole message.
+`spec.encrypted` holds the binary age file as standard padded base64.
+
+Copying ciphertext to a different name fails the name check. To rename
+a Credential, seal it again under its new name. Inventories that share
+a name and decryption key can read the same ciphertext.
+
+Anyone with a public key can encrypt a replacement. Verify the source
+of the declaration independently.
