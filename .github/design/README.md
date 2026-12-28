@@ -46,6 +46,10 @@ arrangement. Explain the behavior at each scale through explicit
 interactions. Drawing a larger box creates no new actor, authority or
 ability to observe the world.
 
+Give no participant a special place in the design. When a rule seems
+to need an [exception](composition/exceptions.md), isolate the missing
+condition and try changing the composition.
+
 ## Read the argument
 
 [Ask who reconciles the whole](composition/whole.md).

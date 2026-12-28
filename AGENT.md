@@ -64,8 +64,9 @@ already follows from the existing contracts.
 
 ### Challenge every architectural exception
 
-**Default to no exceptions.** Treat a proposed special case as a design
-defect until its necessity is demonstrated. First reconsider the ownership
+**[Default to no exceptions](.github/design/composition/exceptions.md).**
+Treat a proposed special case as a design defect until its necessity
+is demonstrated. First reconsider the ownership
 boundary and try to express the behavior through ordinary reconciliation
 and composition. Keep domain-specific rules inside the subsystem that
 owns them.

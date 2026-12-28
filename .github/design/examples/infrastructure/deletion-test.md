@@ -40,6 +40,10 @@ use it. If no owner does, the missing effect is precise enough to design.
 
 ## Try it on an exception
 
+Start with the [empty directory after a loss](../../composition/exceptions.md).
+A rule framed as a first-run convenience can silently weaken the promise
+of an established installation.
+
 A proposed special startup sequence waits for every definition before
 letting any declaration reach the API. Remove the sequence. A publisher can
 observe which definitions are served, publish supported declarations and
