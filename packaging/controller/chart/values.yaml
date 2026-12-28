@@ -1,6 +1,0 @@
-# Bootstrap supplies the registry, digest and target namespace.
-image:
-  repository: ""
-  digest: ""
-  pullSecrets: []
-workloadNamespace: ""

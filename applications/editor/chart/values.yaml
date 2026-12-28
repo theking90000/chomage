@@ -1,5 +1,0 @@
-binding: ""
-image:
-  repository: ""
-  digest: ""
-  pullSecrets: []

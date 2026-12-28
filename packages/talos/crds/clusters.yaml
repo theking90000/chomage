@@ -1,0 +1,45 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: clusters.chomage.dev
+spec:
+  group: chomage.dev
+  scope: Cluster
+  names: {kind: Cluster, plural: clusters, singular: cluster}
+  versions:
+    - name: v1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          properties:
+            spec:
+              type: object
+              required: [id, secret, trustdToken, talosCA, accessFrom]
+              properties:
+                accessFrom:
+                  description: Name of the WireGuard NetworkMember used to reach this cluster's Talos and Kubernetes APIs.
+                  type: string
+                  minLength: 1
+                  maxLength: 253
+                id:
+                  description: Talos cluster ID.
+                  type: string
+                  minLength: 1
+                secret:
+                  description: Name of the Credential containing the Talos cluster secret.
+                  type: string
+                  minLength: 1
+                  maxLength: 253
+                trustdToken:
+                  description: Name of the Credential containing the trustd token.
+                  type: string
+                  minLength: 1
+                  maxLength: 253
+                talosCA:
+                  description: Name of the Credential containing the Talos CA certificate and signing key.
+                  type: string
+                  minLength: 1
+                  maxLength: 253

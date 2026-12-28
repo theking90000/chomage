@@ -1,0 +1,42 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: kubernetesconfigurations.kubernetes.chomage.dev
+spec:
+  group: kubernetes.chomage.dev
+  scope: Cluster
+  names: {kind: KubernetesConfiguration, plural: kubernetesconfigurations, singular: kubernetesconfiguration}
+  versions:
+    - name: v1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          properties:
+            spec:
+              type: object
+              required: [version, podSubnets, serviceSubnets, credentials]
+              properties:
+                version:
+                  description: Kubernetes release in major.minor.patch form.
+                  type: string
+                  pattern: '^[0-9]+\.[0-9]+\.[0-9]+$'
+                podSubnets:
+                  description: Pod CIDRs in primary address family order.
+                  type: array
+                  minItems: 1
+                  maxItems: 2
+                  items: {type: string, minLength: 1, maxLength: 43}
+                serviceSubnets:
+                  description: Service CIDRs in primary address family order.
+                  type: array
+                  minItems: 1
+                  maxItems: 2
+                  items: {type: string, minLength: 1, maxLength: 43}
+                credentials:
+                  description: Name of the Credential containing the Kubernetes subset of the Talos secrets bundle.
+                  type: string
+                  minLength: 1
+                  maxLength: 253

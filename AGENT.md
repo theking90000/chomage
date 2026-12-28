@@ -1,192 +1,311 @@
 # Working on Chomage
 
-A user should be able to describe personal infrastructure in ordinary YAML, commit it and run `chomage`. They should be able to recover on a replacement computer with a trusted private checkout and one master password.
+Operators should find it easy to manage their infrastructure as a whole.
+Maintainers should find it easy to understand and change one subsystem at
+a time. Give both goals equal weight in every design decision.
 
-Before writing code, follow one user action through to its observable result. Apply these four principles to the design, including bootstrap and the Applications we ship.
+See [Engineering workflow](.github/engineering-workflow.md) for task scope,
+proportionate verification and review against the agreed design.
+Start design work with [composition](.github/design/README.md). In an
+architectural review, assume every previous design choice and every line
+of code could be wrong. Derive what is needed from the outcome and test
+the case for removing each part. When implementing an agreed contract,
+preserve it until a change has been agreed.
 
-## 1. Declare and reconcile
+## Philosophy
 
-**Every managed effect follows from a resource and has an authoritative reconciler.** Identify the desired state, who maintains it, what proves convergence and who can remove it.
+Start with what a person or another system should be able to rely on.
+Draw how independent participants could produce that behavior together.
+When one supplies something another needs, explain the interaction, who
+owns each effect and what remains to be supplied from outside. Draw the
+whole as one participant and try using it in a different composition.
 
-**Do not implement infrastructure management as an imperative workflow.** Do not hide a command sequence in YAML, an install hook or a controller. Keep imperative operations at the boundary where the owner applies an observed, authorized difference.
+No list of components, concepts or steps is a prerequisite for this
+exercise. Try removing even the proposed agents. A solution that already
+works needs no new machinery.
 
-`load → validate → observe → compare → plan → apply authorized differences → verify → report status`
+### For operators
 
-- Events prompt a read. Only a difference between valid intent and observed state justifies a write. Cover creation, updates, drift and removal. A converged second pass writes nothing.
-- Share planning decisions between plan and apply. Batch independent reads. Order dependent writes by verified prerequisites.
-- Distinguish present, absent and unknown. An unreachable machine proves neither a blank disk nor empty etcd. Stop the affected operation when evidence is missing and explain how to obtain it safely.
-- Verify identity and ownership before mutation. Use conditional writes. After a timeout, interruption or conflict, read again before retrying. The previous write may have succeeded.
-- Remove only owned children proven obsolete by valid intent. A failed read or invalid declaration never authorizes cleanup. Account for external resources that Kubernetes garbage collection cannot remove.
-- Verify the observable result before reporting success. Distinguish a request accepted by an API from a ready dependency. If convergence requires a change to user intent or new credentials, report the required edit.
+An operator should be able to start with a personal computer and existing
+machines, describe the infrastructure and applications they want, and
+delegate work progressively. Reconciliation should continue with the
+workstation offline. When human intervention is necessary, make clear
+what is missing or needs approval.
 
-The CLI reconciles the conditions the cluster needs to reconcile resources on its own. Bootstrap runs a privileged reconciliation pass when the cluster cannot yet act or lacks authority. Approval authorizes a specific effect. Recheck its preconditions before acting. Privileged effects follow the ordinary resource model. A Permission has a CRD, reconciliation and status even though only bootstrap can apply the grant.
+If the infrastructure is lost, operators should be able to rebuild from
+independently preserved material and recover their application data.
 
-**Interrupt the design after any write.** Can a fresh reconciler discover what remains, repair later drift and handle withdrawal of intent? If it needs the original execution history, redesign it.
+### For developers and maintainers
 
-## 2. Simplify and derive
+Think of Chomage as a **multi-agent system of autonomous reconcilers**.
+Each agent observes its environment, decides what to do within its authority
+and verifies the effects it owns. A composition of agents can itself act as
+one agent under the same contract. Keep each subsystem understandable in
+isolation at every scale.
 
-**Ask only for decisions the user needs to make.** Use Chomage's knowledge of infrastructure, approved policy and fresh observations to supply context that underlying tools require. Prefer a reference when the user's intent is a relationship. Recompute the result when either side changes.
+Reason from first principles in design discussions, diagrams and code.
+Start from one desired outcome and identify who declares it. For each
+agent, describe the condition it maintains, what it can observe and what
+it can change. Explain how the outcome emerges from those local rules and
+explicit interactions. Distinguish the execution tree from the flow of
+intent and observations between agents.
 
-For example, if a DNS name should follow an Application's published endpoint, let the user identify the Application. Derive the target from its current endpoint. If several endpoints qualify, ask for the meaningful choice. If observation fails, report the uncertainty and preserve the existing record.
+Connect only the participants that need to interact. Identify what
+crosses each boundary and which decision depends on it. If two agents
+depend on the same limited supply, account for that condition without
+inventing a direct dependency between them.
 
-A Chomage resource can earn its place by removing duplicated facts, expressing a relationship, enforcing policy or coordinating a lifecycle, even when another operator performs every underlying action. Avoid wrappers that only rename fields or make APIs look alike.
+Treat reconciliation as a feedback loop. Trace how a change made by one
+agent affects the others through their public contracts. Can the loops
+converge together? Can they undo each other's work or wait forever for
+one another? What can still progress if a peer disappears? How does a
+fresh run verify the outcome when that peer returns? Make the cause of
+a stalled loop observable.
 
-| Fact | Representation |
-|---|---|
-| A choice the user must make | A field on its owning resource in Git |
-| An independently managed entity | A named resource such as `Machine`, `Registry` or `Application` |
-| An independent relationship | A resource such as `ClusterMember`, `NetworkMember` or `Permission` |
-| A requirement another controller must maintain on behalf of a parent | A derived child resource in the target system |
-| A value computable from inputs | Compute it where needed |
-| A fact available from infrastructure | A fresh observation |
-| A reconciliation result | Status in the system that owns it |
-| A managed credential | One encrypted [Key](docs/resources/core/key.md) |
-| An implementation detail | Internal code |
+Compose existing tools so there is as little Chomage-specific code as
+possible to maintain. Code should express the properties of the architecture
+directly. Before adding a mechanism, ask whether the desired behavior
+already follows from the existing contracts.
 
-**Git owns durable user intent. Controllers own derived intent.** Keep derived children out of instance Git. Reconstruct them from their parents, dependencies and observations. Preserve irreplaceable inputs such as credentials and application data independently. Never store progress flags, discovery results or execution journals in instance YAML.
+### Access constraints for every agent
 
-## 3. Reuse and delegate
+- Supply access explicitly. Execution location and position in the agent
+  tree alone grant no access.
+- Let each agent run with independently supplied credentials.
+- Never assume administrative privileges, escalate silently or fall back
+  to more powerful credentials.
+- Report missing permissions with the affected operation and target.
+  Keep credentials out of diagnostics.
 
-**Choose the user-facing declaration and the implementation independently.** Use an existing resource directly when it already expresses the intent. Otherwise derive the resources existing operators need. Implement only the behavior that remains missing.
+### Challenge every architectural exception
 
-Consider how an ordinary [Application](docs/resources/core/application.md) reaches a running workload.
+**Default to no exceptions.**
+Treat a proposed special case as a design defect until its necessity
+is demonstrated. First reconsider the ownership boundary and try to
+express the behavior through ordinary reconciliation and composition.
+Keep domain-specific rules inside the subsystem that owns them.
 
-1. The user declares an Application in Git. Flux syncs it into Kubernetes.
-2. The [Application controller](applications/core/operator/application.go) derives a HelmRelease and the Flux resources for the chart’s definitions. The [access controller](applications/core/access/) reconciles the workload namespace, identities and grants.
-3. Flux reconciles the definitions through Kustomize and the release through Helm. Kubernetes controllers maintain the resulting workloads.
+Never turn a familiar deployment example into an architectural rule.
+Execution location alone determines neither purpose nor authority.
+Recovery is an outcome of reconciliation that a suitably equipped
+distribution can achieve.
 
-The Application controller never runs Helm itself. A missing HelmRelease can be rebuilt from the Application and its dependencies. A missing Pod is repaired by the workload controller. Each owner can act without replaying the original installation.
+Before introducing an exception, name the required property, show a
+concrete case where the common contract cannot provide it, and explain
+why changing the decomposition would still fail. Discuss the trade-off
+with the user before adopting the exception. Implementation convenience
+alone is insufficient.
 
-- Compose through public resources and observed status. Never call another controller's internals, borrow its credentials or bypass it with a provider call. For example, request storage through a PersistentVolumeClaim when that expresses the need.
-- Give each managed field one authoritative writer. Separate ownership of a child's desired specification from ownership of its effects and status. Use stable identities and Kubernetes owner references where their scope and lifecycle fit. Verify parent identity across deletion and recreation.
-- Observe dependencies through their resources and current status. Report what is pending or blocked. Ensure changes to dependencies and external drift can trigger a fresh comparison. Avoid circular readiness dependencies.
-- When another Application is unavailable, report the missing capability on the affected resource and keep reconciling independent work. For example, the updater can discover releases without the editor. Only automatic publication needs it.
-- Define shared ownership explicitly. When several inputs contribute to one external object, one reconciler must combine them, detect conflicts and remove only withdrawn contributions. Never let the last writer silently win.
-- Reuse an existing controller when its responsibility and authority fit. Split processes for distinct trust, lifecycle or execution needs. A new domain need not imply a new binary, API group or plugin framework.
+### A concrete operator goal
 
-## 4. Build from Applications
+In one possible arrangement, a private Git repository on any Git host
+holds the desired state of the entire installation. Use the same
+declarative model for machine enrollment, networking and the application
+lifecycle. An authorized commit should ordinarily be enough to deploy
+or update an application that knows nothing about Chomage. Test rebuilding
+from a trusted checkout, independent recovery material and application
+backups.
 
-**Applications are the unit of delivery and extension.** An Application can provide workloads, APIs, controllers or a combination of them. Prefer delivering new functionality as an Application. Keep domain knowledge with the Application that owns it.
+Git and Resources are ordinary reconcilers in this
+[composition](.github/design/README.md#compose-recursively). GitOps
+emerges when agents automatically pull versioned declarations from Git
+and continuously reconcile them. Consider which participants the
+operator actually needs.
 
-- **Core** contains only what Chomage needs to bootstrap, establish trust, recover and deliver Applications. Justify each responsibility separately. Needing connectivity during bootstrap does not put every networking feature in core.
-- **The official distribution** assembles compatible components into a release. Shipping an editor, updater or DNS service by default is a distribution choice. It gives that Application no claim to a place in core or to additional privileges.
-- **Third-party Applications** must be able to extend Chomage from independently managed registries without changes to Chomage itself. Design the same public mechanisms for official, community and private Applications. Keep each Application's API groups, schemas, validation, controllers, documentation and tests with its implementation.
+## Working with the current implementation
 
-**Design for independently published Applications.** For example, the author of a community mail operator should be able to introduce `MailDomain` under their own API group and derive authorized DNS resources through a public API. The DNS service should need no knowledge of mail. The user should be able to select the package and approve its required access without anyone adding mail-specific code to bootstrap, the loader, editor, dashboard or release.
+Apply the following agreements when implementing against the existing
+contracts. A design exercise can question any of these choices. It does
+not by itself change the contract an implementation must follow.
 
-Keep the mail example hypothetical and outside this repository. Use the [HTTP example](applications/http/) for any temporary test CRDs.
+### Reconcile every managed condition
 
-Start the [resource catalog](configuration/catalog/) with the CRDs [selected by the distribution](distribution/applications.txt). Delegate [definitions supplied by Applications](docs/resources/core/application.md#resources-supplied-by-an-application) to Flux through an OCIRepository and Kustomization for each Application. Use the same digest as the release and retain CRDs on withdrawal. Keep derived definitions out of instance Git. A single commit can declare an Application and resources that depend on its API, even on an empty cluster.
+Give each managed effect one authoritative reconciler. This includes the
+prerequisites other reconcilers need, such as resource definitions. Use the
+same comparison for initial setup, updates, drift, recovery and withdrawal.
+Avoid installation hooks and special first-run sequences.
 
-Derive grant targets and online editor schemas from verified, established definitions. Keep typed checks for relationships and behavior Chomage owns. Offline validation checks each declaration’s structure and reports any schema checks it defers. Local schemas are optional and confer no authority. Never accept arbitrary manifests just because an Application supplies them.
+Validate intent and compare it with fresh observations. Before each write,
+recheck identity, ownership, authority and the conditions that justify the
+change. Verify the effect by observing again. At convergence, write nothing,
+including unchanged status.
 
-**Delegate authority at the Registry boundary.** The CLI reconciles Registry trust and the limits on what the cluster can grant. Approval covers charts under the repository prefix, including the namespaced APIs they provide. Derive only the access Flux needs to sync those resources and the isolated provider needs to observe them and report status. Keep editor access and direct client grants separate.
+Assume execution can stop after any write. After a timeout, conflict or
+interruption, observe again before retrying. A previous write may have
+succeeded. Caches and open connections may speed up a pass. Correctness
+must survive losing them. Keep irreplaceable inputs and ownership evidence
+recoverable independently of the process.
 
-### Designing a new Application
+Remove only effects whose ownership and withdrawal are established. Each
+domain must define sufficient evidence. An empty inventory during startup
+or a failed read cannot establish withdrawal. Require explicit approval for
+destructive operations such as erasing a disk.
 
-Use the [Application design template](.github/application-design/TEMPLATE.md) to define the Application’s purpose, scope, CRDs, status and reconciliation. Describe only the dependencies it needs to understand. Keep proposals in `.github/application-design/` until implementation begins. Follow the [implementation guide](.github/application-design/IMPLEMENT.md). Keep contributor guidance in the Application’s README and explain the public API, its use and the effects of removal in its `docs/` directory. Only changes to shared responsibilities require a central ownership edit.
+### Work inside one subsystem
 
-## Work with the current platform
+Treat every system as a subsystem of a larger one. Before writing code,
+take as much time as needed to identify what the selected subsystem owns,
+what it needs from others and where its responsibility ends. Repeat this
+review whenever a dependency appears. Reason from the subsystem's public
+contracts. Leave the design of the enclosing system and its peers alone.
 
-### Instance resources
+Implement only what belongs inside the selected subsystem. For every
+interaction that crosses its boundary, follow one of these two rules.
 
-Keep the `chomage` repository reusable and free of instance-specific knowledge. Keep instance declarations and encrypted recovery material in a private checkout such as `chomage-lab`. Flux reads `main` directly without a generated branch, Kustomize files or special directory layout.
+- If the public contract exists, use it directly. In most modules this
+  means reading or writing resources through the Resources API.
+- If a required contract has yet to be designed, write `// TODO: not designed`
+  at the point of use and describe the missing interaction. Leave the
+  dependency unresolved so the affected code fails to compile. Never
+  invent a resource format, interface, adapter, callback, stub or fallback
+  to make it build.
 
-Each document has `apiVersion`, `kind`, `metadata.name` and `spec`. Identity is **API group, kind and name**. The version describes the representation. Use the owning Application’s group for declarations, references, watches and grants. Core uses `chomage.dev/v1`. The editor checks Git access separately under `git.chomage.dev` using group-qualified resource names.
-Discover `*.yaml` recursively, including documents separated by `---`. Paths, order and wizard history carry no meaning.
+If the code compiles despite a missing required contract, treat that as a
+failure. Revisit the boundary and remove whatever concealed the dependency.
+Report which interaction is missing and why it prevents compilation. Leave
+the design of any new subsystem for a separate, explicit task.
 
-Keep `configuration/` independent of Applications, the distribution and bootstrap. It reads CRD schemas, preserves YAML streams and stages resource transactions. The distribution selects the schemas. The [instance package](infrastructure/bootstrap/instance/) assembles the typed inventory and calls each Application’s checks for the CLI and editor.
+### Keep modules independent
 
-For a new or changed resource, trace one handwritten example through parsing, validation, CRD schema, editing, admission, permissions, reconciliation and removal. Keep types, defaults and references consistent. Document the contract with a small example.
+Use the [Base contract](base/base.go) wherever reconciliation occurs. Each
+reconciler chooses its scope and obtains its own intent and observations.
+Keep Git, Kubernetes, resource formats, execution technology, scheduling
+and authorization policy outside Base.
 
-### Assign authority
+Each reconciler must be able to run from its declared environment alone.
+Build clients from that environment and use its authenticated identity to
+act. Implement observation and authority checks inside the module. Never
+require callers to inject clients, snapshots or callbacks to complete a pass.
 
-Consult the [ownership matrix](.github/OWNERSHIP.md) before changing a writer. Update it when responsibility moves and distinguish implemented behavior from proposals. Keep ordinary changes within existing grants. An Application using a trusted Registry needs only a Git change. Granting it editor access requires bootstrap.
+Before adding a dependency, ask “Which subsystem owns this decision?
+Am I using its public contract or creating a second way around it?”
+When callers must reconstruct a module’s observations or apply its rules,
+they depend on its internals. A rule change can then leave callers making
+inconsistent decisions. Exchange requests, evidence and results through
+the established public contract. Most modules use Resources. Reconcilers
+that share a Resources API exchange domain data exclusively through it.
 
-| Owner | Responsibility |
-|---|---|
-| Bootstrap CLI | Verify committed `main`, machines and trust. Install and recover without a working cluster. Reconcile Talos networking, platform identities, Registry approvals, privileged grants and admission. |
-| CLI editors and editor service | Publish explicit, validated Git transactions. The service authenticates and authorizes callers. |
-| Flux | Fetch Git and OCI artifacts, sync schemas and declarations, and reconcile HelmReleases with scoped identities. |
-| Application controller | Maintain each ordinary Application’s HelmRelease, definition source and Kustomization. Report Application status. |
-| Access controller | Reconcile workload namespaces, identities, installers and grants for Flux and isolated providers. Retain namespaces after uninstall. |
-| Updater | Observe approved Registries, report Registry and UpdatePolicy status and request authorized pin edits through the editor. |
-| Permission controller | Compare declared grants with live Roles and bindings and report differences. |
-| Network controller | Share the [network plan](applications/networking/plan/plan.go) with the CLI and report status. Only the CLI verifies and changes Talos interfaces. |
-| Kubernetes and Talos | Kubernetes schedules and maintains workloads. Talos manages the host OS and Kubernetes node services. |
+Modules own their domain logic and public definitions. Compose through
+public contracts and observable conditions. Never depend on another
+reconciler's internals, invocation order or execution history. Continue
+independent work when a dependency is unavailable.
 
-### Protect delegated effects and recovery
+Separate authority to observe, act and delegate. A notification prompts
+another observation and grants no authority. The CLI is a client. Establish
+initial trust independently of the system being reconciled.
 
-- Treat permission to declare a resource as authority to cause its effects. Constrain the targets and fields a caller can influence. Keep provider credentials with the reconciler that needs them.
-- Use dedicated ServiceAccounts, namespace isolation, Kubernetes RBAC and admission policies. Enforce least privilege independently of controller correctness. A recreated Application must never inherit its predecessor's access.
-- [Permission](docs/resources/editor/permission.md) controls editor access. [KubernetesAccess](docs/resources/core/kubernetes-access.md) controls direct client access. Only bootstrap can apply or revoke these grants. Keep grant authority out of the operator.
-- The editor authenticates with TokenReview and checks each operation with SubjectAccessReview. Adding a client requires no editor code. Never hardcode clients or grant implicit access.
-- Separate Flux's `git-reader`, the CLI's `git-bootstrap` and the editor's `git-writer`. Only a distribution with the editor creates or unlocks its master-only writer Key. Bootstrap supplies it only to the editor.
-- The password unlocks the master age identity. The master unlocks the operator identity and all managed credentials. Encrypt to the operator only where needed. Grant decryption and Kubernetes access independently.
-- Keep the master password, master identity, bootstrap Git credentials and Talos admin credentials outside the cluster. Never expose plaintext secrets in Git, logs, errors, fixtures or chat.
-- Create or rotate identities only during explicit initialization or edits. Reconciliation never generates replacements. Preserve independent trust anchors and encrypted recovery material. Recovery must survive loss of workstation state and the dashboard. Provider access and application data backups remain separate dependencies.
+### Compose reconcilers recursively
 
-### Separate editing from reconciliation
+A distribution selects the initial reconcilers, their arrangement and the
+conditions they need to start. It can be as small as a shell invocation
+running two independent reconcilers. Resources, Applications and Git are
+all optional. Keep domain workflows out of the distribution.
 
-Reconciliation never edits Git directly. A policy authorizing a change to durable intent goes through the same editor and permission checks as any other client.
+A parent can itself implement `base.Reconciler` and reconcile a whole
+subtree. Its caller uses the same contract as for a leaf. No separate
+distribution interface is needed. Children can be linked into the same
+executable or supplied as independent executables unknown at compile time.
+The initial tree can grow through reconciliation. For example, Applications
+can derive its children from Application declarations.
 
-- Share transaction and publication logic between CLI editors and the service. Callers address resources. The editor locates documents and chooses placement for new ones.
-- Validate the entire proposed collection. Create a managed NetworkMember and its Key together. Reject deletion of a referenced Key unless the same transaction resolves its references.
-- Preserve comments, unrelated documents, local edits and unchanged ciphertext. Publish one commit against the reviewed revision.
-- CLI editors show the exact combined diff before approval. Preserve the user's work on rejection. No diff means no prompt or commit.
+Let each parent establish and maintain the environment it provides to its
+children. It owns the lifetime of the processes and services it starts,
+including cleanup when a child is withdrawn or the parent stops. Tree
+position alone grants no authority and provides no security isolation.
 
-`chomage --validate` checks local configuration offline. Add `--schemas <path>` to check third-party declarations against local CRDs. `chomage recovery check` verifies credentials offline.
-`chomage --plan` observes live state without applying. `chomage` verifies the published revision and reconciles once with master authority.
+Keep the runner responsible for driving rounds and the native runtime
+responsible for executing subprocesses. Neither needs to know which
+packages are present or how to interpret their configuration.
 
-### Deliver the platform
+The pass's `context.Context` is its environment. Each subsystem owns its
+private context keys and typed accessors. Keep Base free of context keys,
+environment wrappers and registries. Derive a context from the caller's
+context to preserve cancellation, deadlines and unrelated values.
 
-`Application/chomage → pinned OCI bundle → CRDs and component releases → Application, access, Network and Permission controllers, editor and updater`
+Forwarding a context forwards its access. Start with a context appropriate
+for all children and add narrower grants only on the receiving child's
+branch. For example, `credentials.WithIdentities(ctx, identities...)`
+supplies the age identities used by `credentials.Resolve(ctx, ref)`.
+Calling `credentials.WithIdentities(ctx)` removes inherited identities.
+Keep domain declarations and observations in Resources.
 
-- `chomage init` creates recovery material without a platform pin. Editing the selected private Registry with `chomage create registry` can propose the first missing pin. Preserve existing pins during discovery.
-- Select Applications in [applications.txt](distribution/applications.txt) and keep their component ownership in [components.json](distribution/components.json). Build the CLI and bundle from the same selection.
-- Keep each Application's HelmRelease templates in `applications/<name>/releases/` and declare placement there. Keep charts portable. The [shared controller packaging](packaging/controller/) provides a Dockerfile and Helm chart. Bootstrap constrains placement and installers through the [platform inventory](integrations/flux/resources/platform.go). Derive grants and rollout checks from it.
-- Flux Kustomizations in `chomage-sync` apply the distribution’s CRDs without pruning before syncing components and declarations. The `chomage` and `chomage-extensions` Kustomizations [select declarations by API group](integrations/flux/resources/split.go) from the same Git revision. A missing third-party API must never block its provider.
-- In the official distribution, the Application, access, Network and Permission controllers run separately in `chomage-system`, the editor in `chomage-editor` and the updater in `chomage-updater`. Ordinary Applications and their HelmReleases live in `chomage-apps`. Workloads share `chomage-work-default` or a named `chomage-work-<group>`. Isolated clients run in `chomage-app-<name>` with a UID-specific runtime account.
-- Bootstrap seeds the source digest. With explicit self-update delegation, the operator advances it to the Git selection. Otherwise bootstrap does. Choosing a bundle authorizes code execution under its installers.
-- Product pushes to `main` trigger incremental builds. Changed platform inputs publish a verified candidate. Several digests can share a version. Stable promotion tags the selected artifact by digest without rebuilding.
+Keep native runtime imports in executable entry points. Only the subprocess
+boundary requires serialization. Select the child's JSON request explicitly
+with `native.WithRequest`. The runtime sends one line per pass over stdin,
+defaulting to JSON null. Never serialize the whole context. Use `native.Serve`
+to forward an opaque request or `native.ServeFunc` to decode it and supply
+values through the owning subsystems' accessors.
 
-## Write user documentation
+Keep the environment in memory. Running a reconciler must leave no
+runtime files or other incidental state on the host. Do not synchronize
+through files, temporary directories or shared memory. Keep credentials
+out of command arguments, logs and results.
 
-Assume readers know the domain and are new to Chomage. Explain each Application’s intended public behavior. Preserve documented functionality when implementation lags. Track gaps in the design and engineering issues.
+### Reconcile in rounds
 
-**Always delegate user-facing documentation to a fresh subagent with no conversation history (`fork_turns="none"`).** This includes revisions and documentation written during code changes. The writer works only from the brief, uses no tools, reads no files and returns Markdown directly to you. Send revisions back to the same writer.
+One pass invokes one reconciler. Use `compose.Group` for independent
+children. Use `compose.Sequential` for prerequisites. A sequential pass
+starts at the first child and stops at the first error or non-converged
+state. Propagate
+`Pending` up the tree so the outermost runner repeats the **whole round**,
+including siblings that previously reported `Converged`. Never loop inside
+a subtree waiting for a sibling to establish a prerequisite. Preserve
+errors and unresolved conditions in the report.
 
-Give the writer the user's wording, notes and instructions. Preserve their voice, emphasis and choice of what to leave implicit. Supply only the relevant public design, schema and existing prose. Neither you nor the writer may use implementation code or tests to define or verify the public API for documentation.
+- Return `Pending` when you change a condition that could affect another
+  pass, even if your own work is complete. Also return it when you can make
+  more progress immediately. This takes precedence over blockers elsewhere
+  in the same pass.
+- When no immediate work remains, report `Blocked` for a known obstacle,
+  `Unknown` for insufficient evidence or `Converged` for verified agreement
+  with intent. Report execution failures and cancellation as errors.
+- Stop when a full round produces no `Pending` results. Report outstanding
+  blockers, uncertainty and failures. A quiet round can still leave work
+  unresolved. Bound execution and never spin while waiting for an external
+  event, a timer or approval.
 
-Check fields and examples against the public schema. Flag discrepancies with the intended design separately. Apply the text and check links and formatting.
+### Resources design
 
-## Keep changes simple and verifiable
+Supply exactly one `base.Reconciler` with `server.WithChild(ctx, child)`. Use a
+Compose group as that child to share the API. One distribution might
+select Filesystem and Applications, another Git and Applications, and a
+third Filesystem and Machine. The same Resources implementation must work
+with all three without knowing those children by name. Two Resources
+parents in one tree can maintain independent inventories.
 
-- Use English throughout. For engineering work, inspect the implementation first. For user documentation, follow the writing rule above. Discuss design requests before editing. Challenge assumptions and explain disagreements.
-- Prefer one coherent behavior, native Kubernetes, Flux, Helm, Talos and WireGuard mechanisms and established Go libraries. Share decisions across callers. Minimize configuration, dependencies and moving parts. Avoid special cases for particular applications, providers or installations.
-- Generalize from concrete needs. Question earlier decisions and refactor when it substantially simplifies the result. Prefer a clean breaking change over a compatibility layer unless the user requests backward compatibility. Remove superseded implementations, aliases, formats and obsolete tests. Avoid speculative migrations.
-- Keep documentation current. Explain breaking changes and their operational consequences. Always preserve user data, interruption safety and recovery guarantees.
-- Decide routine details independently. Ask only about consequential ambiguity or missing authority. Continue independent work while waiting. Read selectively, batch independent operations and reuse verified information. Delegate substantial independent work when requested and useful.
-- Preserve unrelated work and explicit exclusions. Commit coherent changes regularly. Keep progress updates brief. Format changed files and review the complete diff before finishing.
-- Test the invariants most at risk, such as convergence after interruption or refusal to delete on uncertain evidence. Skip low-value coverage tests. Never weaken safeguards for testing.
-- Use focused Go tests or build an affected component when useful (`make build`, `make operator`, `make access`, `make network`, `make permission`, `make editor`). Avoid routine full-suite runs. Aim for roughly 10 seconds for the entire local suite, excluding compilation. The user handles integration testing.
-- Stop once proportionately verified. Report changes, checks and remaining uncertainty. Distinguish a build, a plan, an applied change and a verified rollout.
+For local runs, Resources maintains an authenticated in-memory API server
+and supplies its child with `resources.WithKubeconfig(ctx, config)`.
+Only the executable entry point decodes the trusted child
+command. Reuse its process across passes and keep the command fixed.
+The server can live across passes. Its inventory and status can disappear
+on exit. Use the Kubernetes API and CRD format so the same clients can
+work against an established Kubernetes API. Support only the features
+we need.
 
-## Respect operational boundaries
+Distinguish initial access from discovery. A child needs a way to reach
+the API before it can read any resource. Once connected, independent
+reconcilers discover and exchange domain information exclusively through
+resources. Do not add a parallel registry or use reconciliation results
+to relay credentials or domain data.
 
-- Never inspect or modify `background`. Keep `server-setup` read-only. Leave unrelated applications alone.
-- Check workflow triggers before pushing. Push completed changes to `main` unless instructed otherwise. Automatic CI follows an authorized push. Manual CI, stable promotion, instance changes and live operations each need appropriate authorization.
-- No VM or disposable cluster creation without an explicit request. Stay off production. Access live infrastructure only when explicitly authorized, including for diagnostics.
-- Verify the exact target before destructive actions. Require explicit permission before erasing machines, disks or persistent data, including in a lab.
-- Use instance-scoped `chomage kubectl` and `chomage talosctl`. Fix convergence in the product so rerunning it repairs the system. Keep instance procedures with the [CLI](docs/cli/README.md), lab procedures with [tests](tests/README.md) and release instructions with the [workflows](.github/RELEASING.md).
+For example, the Machine reconciler maintains its own ResourceDefinition.
+The YAML reconciler publishes declarations it can validate and reports
+missing definitions. Publishing either a definition or a declaration
+requests another round. If Machine ran before YAML, it discovers the new
+declaration on its next pass. Neither reconciler calls the other.
 
-## Where to start
+## Working agreements
 
-| Question | Start here |
-|---|---|
-| What can a user declare? | [Resource reference](docs/resources/README.md) · [YAML resources](configuration/resources/) · [Instance](infrastructure/bootstrap/instance/) · [Distribution](distribution/README.md) |
-| Who acts on a change? | [Components](docs/integrations/README.md) · [Ownership](.github/OWNERSHIP.md) · [Flux delivery](integrations/flux/delivery/README.md) |
-| How does an edit reach Git? | [CLI editors](infrastructure/bootstrap/editor/) · [Editor API](applications/editor/) · [Transactions](configuration/transactions/) · [Git](integrations/gitaccess/) |
-| How does bootstrap work? | [CLI](infrastructure/bootstrap/main.go) · [Installation](infrastructure/bootstrap/installation/) · [Networking](infrastructure/networking/) · [Grants](integrations/flux/resources/) · [Verification](integrations/flux/delivery/) |
-| How do I operate an instance? | [Diagnose convergence](docs/cli/diagnose.md) · [Reset a lab platform](tests/reset-platform.md) · [Recover](docs/cli/recovery-check.md) |
-| How do I publish? | [Build and promote](.github/RELEASING.md) · [Build planning](.github/platform.py) |
+Keep verification proportional to the scope and risk of the change. For
+small, low-risk edits, reviewing the diff is enough. Create a temporary
+repository or run an end-to-end test only when a specific risk warrants it.
+
+Discuss design choices with the user before recording decisions. During
+design exploration, wait for an explicit request before implementing a
+component or choosing its directory layout. Keep internal design
+notes in `.github`, including [Base design questions](.github/base.md).
+The README, website and docs are preserved for a later rewrite. They do
+not define the new design. Write in English.
+
+Use short descriptive branch names without the `codex/` prefix. Open pull
+requests ready for review, never as drafts.
