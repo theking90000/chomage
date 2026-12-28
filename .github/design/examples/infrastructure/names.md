@@ -29,8 +29,8 @@ for this example.
 |---|---|
 | Verified account, zone and name | Team account, `example.test`, `notes.example.test` |
 | Owned type | A |
-| Desired addresses | `192.0.2.10`, `192.0.2.11` |
-| Observed addresses | `192.0.2.11`, `192.0.2.10` |
+| Desired addresses | `198.51.100.10`, `198.51.100.11` |
+| Observed addresses | `198.51.100.11`, `198.51.100.10` |
 | Result | The unordered sets agree. No write. |
 
 Treat other record types and provider settings as independently owned
@@ -53,7 +53,7 @@ prevent unsafe traffic can justify containment under its own authority.
 
 ## Interrupted publication
 
-The intended set changes to `192.0.2.20`. A provider write times out.
+The intended set changes to `198.51.100.20`. A provider write times out.
 Read the provider again and compare the entire owned set. If it already
 matches, avoid another write. If the target changed concurrently, reassess
 scope and ownership before applying a correction. If the provider cannot
@@ -63,3 +63,6 @@ that operation.
 A resolver can still have an earlier answer after the provider converges.
 Expose the separate observations. Rewriting the same record on every probe
 cannot force all clients to forget cached answers.
+
+The [timing example](../../composition/time.md) illustrates the difference
+between a promise at the source and what a client can rely on.

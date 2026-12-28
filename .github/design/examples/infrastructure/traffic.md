@@ -2,7 +2,7 @@
 
 [Design](../../README.md) / [Infrastructure example](README.md) / [Service access](service.md)
 
-The team wants to move `notes` from address `192.0.2.10` to `192.0.2.20`.
+The team wants to move `notes` from address `198.51.100.10` to `198.51.100.20`.
 A successful DNS update is just one of several conditions. The service
 must also preserve the identity of the data being served.
 

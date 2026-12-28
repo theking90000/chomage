@@ -83,6 +83,7 @@ correct announcement pointing at the wrong documents.
 | Does a shared outcome need one writer? | [Let two teams retain the same copy](shared.md) |
 | What does the operator still owe? | [Turn off the editor's computer](environment.md) and [start after a loss](start.md) |
 | Can the previous answer be retired? | [Follow an outstanding reader](readers.md) and [try every ordering](interleavings.md) |
+| How long can another system rely on an answer? | [Spend a 15-minute guarantee across several participants](time.md) |
 | Did the work happen before the interruption? | [Lose the answer to an irreversible request](repetition.md) |
 | Why do independent corrections keep repeating? | [Give two sites a switch each](feedback.md) or [limit the available capacity](capacity.md) |
 | Can we trust the overall result? | [Compare two successful checks](evidence.md) and [try to break the promise](counterexamples.md) |

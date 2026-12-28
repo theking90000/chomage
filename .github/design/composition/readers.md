@@ -30,7 +30,8 @@ originally justified it. Decide which party carries that obligation.
 
 A timer chosen for convenience proves none of these. If no one can
 establish the lifetime of an answer and the reader cannot retry, the
-composition cannot justify removal.
+composition cannot justify removal. [Account for every delay](time.md)
+when deciding how much of a bounded promise remains.
 
 ## Try changing the order
 
