@@ -41,6 +41,7 @@ func TestCurrentFromDeclarations(t *testing.T) {
 			return o
 		}
 		laptop := create(members, "NetworkMember", "laptop", map[string]any{
+			"key":     "laptop-wireguard",
 			"network": "backbone", "address": "10.68.0.2", "publicKey": "xUcY1EKI+qLoYEw8bfiAYMpNALQjdADWLIhD3nwvHXk=",
 		})
 		if _, err := Current(ctx, "laptop"); !errors.Is(err, ErrIncomplete) {
@@ -50,12 +51,13 @@ func TestCurrentFromDeclarations(t *testing.T) {
 		create(networks, "Network", "backbone", map[string]any{"subnet": "10.68.0.0/24"})
 		create(networks, "Network", "other", map[string]any{"subnet": "10.68.0.0/24"})
 		beacon := create(members, "NetworkMember", "beacon", map[string]any{
+			"key":     "beacon-wireguard",
 			"network": "backbone", "address": "10.68.0.1", "publicKey": "Ddd7cN+c15PzssB2EbipOsbyJquv2vORfrYVX+0sgF8=",
 			"endpoint": "192.0.2.10:51820",
 		})
 		// No reconciliation pass between declaration changes and reads.
 		a, err := Current(ctx, "laptop")
-		if err != nil || len(a.Topology.Peers) != 1 || a.Topology.Peers[0].Endpoint != "192.0.2.10:51820" {
+		if err != nil || a.Key != "laptop-wireguard" || len(a.Topology.Peers) != 1 || a.Topology.Peers[0].Endpoint != "192.0.2.10:51820" {
 			t.Fatalf("laptop: %+v, %v", a, err)
 		}
 		b, err := Current(ctx, "beacon")

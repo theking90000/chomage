@@ -12,8 +12,9 @@ NetworkMember "laptop" --- spec.network ---+
 A [Network](../packages/network/crds/networks.yaml) defines a private IPv4
 subnet. Each [NetworkMember](../packages/network/crds/networkmembers.yaml)
 names a network in the same inventory and declares its own address and
-WireGuard public key. An optional endpoint tells peers where to initiate
-a connection.
+WireGuard public key. Each member must also name the [Credential](credentials.md)
+holding its private key in `spec.key`. Network derives routes without reading
+Credentials. An optional endpoint tells peers where to initiate a connection.
 
 Membership follows `NetworkMember.spec.network` alone. Add or delete one
 member declaration to join or leave. Change that field to move a member.
@@ -36,6 +37,7 @@ metadata:
 spec:
   network: backbone
   address: 10.68.0.1
+  key: beacon-wireguard
   publicKey: Ddd7cN+c15PzssB2EbipOsbyJquv2vORfrYVX+0sgF8=
   endpoint: 192.0.2.10:51820
 ---
@@ -46,6 +48,7 @@ metadata:
 spec:
   network: backbone
   address: 10.68.0.2
+  key: laptop-wireguard
   publicKey: xUcY1EKI+qLoYEw8bfiAYMpNALQjdADWLIhD3nwvHXk=
 ```
 

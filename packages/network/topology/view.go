@@ -12,11 +12,12 @@ type View struct {
 	Topology Topology `json:"topology"`
 }
 
-// Member is the public identity declared in NetworkMember.spec.
+// Member describes NetworkMember.spec. Key names the private key Credential.
 type Member struct {
 	Network   string `json:"network"`
 	Address   string `json:"address"`
 	PublicKey string `json:"publicKey"`
+	Key       string `json:"key"`
 	Endpoint  string `json:"endpoint,omitempty"`
 	Relay     bool   `json:"relay,omitempty"`
 }
