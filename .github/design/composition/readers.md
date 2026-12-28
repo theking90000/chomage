@@ -47,3 +47,6 @@ After a crash, inspect actual copies, the current selection and evidence
 about outstanding readers. Treat an unresolved use as a reason to retain
 the copy. The external requirement determines whether lack of cleanup
 is merely costly or itself a violation that must be reported.
+
+[Try all ten orders](interleavings.md#a-reader-overlaps-a-publication)
+for one publisher and one reader.

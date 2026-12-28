@@ -36,6 +36,10 @@ writes carrying an old assignment can establish exclusion. A timeout,
 a missing heartbeat or one writer promising to stop cannot establish it
 under a network partition.
 
+[Try the four orders of one transfer](../../composition/interleavings.md#a-writer-overlaps-a-transfer).
+Even a provider that rejects stale record versions can accept an old
+writer after the assignment has changed.
+
 ## Resume in the middle
 
 | Fresh observations | Response |

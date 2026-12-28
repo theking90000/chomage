@@ -56,3 +56,7 @@ a generic `lastChecked` field on every pass prevents quiet convergence.
 When reviewing a loop, name the observation that should eventually leave
 the state unchanged. If the only answer is that a retry counter expires,
 the architecture still owes an explanation.
+
+Different owners writing separate fields can also [keep each other
+oscillating](../../composition/feedback.md). Check what happens when
+both observe before either acts.

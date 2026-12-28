@@ -71,6 +71,8 @@ Follow [two systems becoming one](inside.md) through two levels of
 composition. [Move a decision across the boundary](cuts.md) and see what
 breaks [while a reader still holds an old answer](readers.md).
 
-[Trace what crosses a boundary](boundary.md), [check a substitution](substitution.md)
-or [find a counterexample](counterexamples.md). These are ways to challenge
-a design. No list of components is assumed.
+[Trace what crosses a boundary](boundary.md) and [check a substitution](substitution.md).
+Then [change the order of events](interleavings.md) or
+[let two corrections interact](feedback.md). Both can reveal a
+[counterexample](counterexamples.md) even when each participant keeps
+its own promise.
