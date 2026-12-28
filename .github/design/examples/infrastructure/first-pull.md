@@ -50,6 +50,17 @@ For instance, `I + G` can read the source but cannot use its sealed
 registry credential. `E` by itself is insufficient. `G + K` cannot
 start the only process able to fetch the sealed credential it needs.
 
+## Check the difference
+
+Each input can survive or disappear. Of the 32 combinations, 12
+include `G` and at least one of `A` or `I`. Eight include both `E`
+and `K`. Three meet both descriptions, so 17 allow a fresh read.
+
+Exactly two of those 17 lack both `A` and `K`. They have the image
+and Git access, with or without the sealed export. That leaves 15
+combinations able to fetch the new image. These counts describe the
+possible cases, with no assumption that they are equally likely.
+
 ## What changes the result?
 
 Losing the original disk invalidates `I`. If the registry uses separate

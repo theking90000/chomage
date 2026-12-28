@@ -51,6 +51,22 @@ can agree perfectly with an obsolete announcement. The counts describe
 the possible orders in this model. They say nothing about how often
 a particular installation encounters them.
 
+## Check the surprising row by hand
+
+If older announcements are rejected, the final announcement is always
+2. Both mutable files contain 2 only if `A` follows `a` and `B` follows
+`b`. Exactly seven of the orders meet both conditions.
+
+```text
+    Last attempt announces 2        abcABC   abAcBC   abABcC   aAbcBC   aAbBcC
+    Last attempt announces 1        abABCc   aAbBCc
+```
+
+The other thirteen orders leave at least one file behind. With
+unconditional announcements, only the first five orders finish with
+both files and the announcement at 2. Exchanging lower and upper case
+gives five more orders that finish entirely at 1.
+
 ## What to take away
 
 Coherence of the selected content and freshness of the selection are two
