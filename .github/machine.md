@@ -1,5 +1,9 @@
 # Machine
 
+> **Scope.** This page describes the existing declaration. The
+> [equipment example](design/examples/infrastructure/machines.md) separates
+> that declaration from proof of identity and the effects of installation.
+
 A `Machine` names an existing physical or virtual machine within a namespace.
 The operator owns the declaration. Machine reconciles only the
 [CRD](../packages/machine/crds/machines.yaml).

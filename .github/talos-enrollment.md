@@ -1,5 +1,9 @@
 # TalosEnrollment
 
+> **Scope.** This proposal concerns a standalone installation. See
+> [the cluster example](design/examples/infrastructure/cluster.md) before
+> choosing who owns the configuration of a cluster member.
+
 **Design proposal.** A `TalosEnrollment` declares that an existing machine
 should boot a particular standalone Talos installation and remain manageable
 through a declared WireGuard network. Kubernetes, etcd and cluster membership

@@ -1,5 +1,9 @@
 # How small can Chomage Base be?
 
+> **Scope.** The [composition study](design/examples/infrastructure/execution.md)
+> asks which behavior actually requires a common invocation. This page
+> explores one implementation of that choice.
+
 **Working hypothesis.** Independently published reconcilers can share a
 resource contract and a reconciliation contract. The same reconciler could
 run once on an external host for bootstrap or recovery, then continuously

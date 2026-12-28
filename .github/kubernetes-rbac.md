@@ -1,5 +1,9 @@
 # Kubernetes RBAC
 
+> **Scope.** This proposal explores a privileged writer with independent enforcement.
+> Compare [how to establish the desired rights](design/examples/infrastructure/access.md)
+> and [when delegated authority is needed](design/examples/infrastructure/policy.md).
+
 **Design proposal.** A Registry approval can authorize Roles for future APIs without
 `cluster-admin`, but an independent admission guard must keep the writer within that
 approval.

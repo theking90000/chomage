@@ -1,5 +1,9 @@
 # Implement Cryptography as a local library
 
+> **Scope.** This guide assumes particular holders, keys and private operations.
+> A [change of custody](../design/examples/infrastructure/custody.md)
+> requires reviewing those assumptions.
+
 Read the [design](../cryptography.md),
 [Credentials contract](credentials.md#seal-and-deliver) and
 [Authorization design](../authorization.md). The acceptance case is a clean replacement

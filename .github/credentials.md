@@ -1,5 +1,9 @@
 # Credentials
 
+> **Scope.** This proposal includes an online delivery exchange. Compare
+> [direct recipients and external custody](design/examples/infrastructure/custody.md)
+> before depending on that exchange.
+
 **Design proposal.** Credentials keeps secrets recoverable and delivers them to approved
 holders. Any domain can own a credential. The owner decides which provider identity it
 represents, which version to use and how to verify that it works.
