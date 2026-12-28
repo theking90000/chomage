@@ -6,9 +6,11 @@ a time. Give both goals equal weight in every design decision.
 
 See [Engineering workflow](.github/engineering-workflow.md) for task scope,
 proportionate verification and review against the agreed design.
-Start with the [system design](.github/design/README.md) for operator
-outcomes, agent interactions and open questions. Treat proposals as
-candidates until their contracts are agreed.
+Start design work with [composition](.github/design/README.md). In an
+architectural review, assume every previous design choice and every line
+of code could be wrong. Derive what is needed from the outcome and test
+the case for removing each part. When implementing an agreed contract,
+preserve it until a change has been agreed.
 
 ## Philosophy
 

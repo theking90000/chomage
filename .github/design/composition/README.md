@@ -1,0 +1,70 @@
+# Build a whole from independent behavior
+
+[Design](../README.md) / Composition
+
+Imagine a reader who always uses the same name to reach a service. The
+machine serving it can disappear. The reader wants the same service to
+be reachable again without learning a new address.
+
+What would have to remain true? First ask someone outside the system to
+demonstrate the result.
+
+```text
+  Before a move       reader -- same name --> intended service on A
+  After a move        reader -- same name --> intended service on B
+```
+
+The reader can check the identity and content of the answer. They care
+about the interruption they experienced. They have no reason to specify
+how many processes maintain the behavior.
+
+## Find a composition
+
+One existing system keeps the service running somewhere and exposes its
+current address. Another maintains the association between a name and a
+chosen address. Neither promise alone satisfies the reader.
+
+```text
+  Before connecting the systems
+
+  Placement needs capacity             Naming needs a destination
+      |                                     |
+      v                                     v
+  Serving location                     Resolvable name
+
+  Connect the matching conditions
+
+             +-----------------------------------------------+
+  Capacity ->| Placement ---- current location ----> Naming   |-> Stable name
+             +-----------------------------------------------+
+                                    |
+                       Who can see a stale location?
+```
+
+The composition supplies one of its own prerequisites internally.
+Naming no longer needs a person to enter a destination on every move.
+The operator still owes capacity, an accepted service selection and the
+means to maintain the name. The reader still needs to reach the result.
+
+## Check the connection
+
+Placement might expose the assigned address before the service is ready.
+Naming might need an address that already serves the correct content.
+Similar field names hid a gap. Publishing faster would make it worse.
+
+A solution might already exist. Placement may expose a verified serving
+endpoint which Naming can use directly. Another arrangement might keep
+a stable front door and change its backend. Both can satisfy the reader.
+If a single managed service already does so under the required conditions,
+try removing both proposed parts.
+
+## Look inside, then zoom out
+
+Placement may itself compose a scheduler, a process supervisor and a
+readiness check. Naming may be an independent service. Each can change
+internally as long as its observable behavior still satisfies the other.
+A third system can now rely on the whole to send a request by name.
+
+[Trace what crosses a boundary](boundary.md), [check a substitution](substitution.md)
+or [find a counterexample](counterexamples.md). These are ways to challenge
+a design. No list of components is assumed.

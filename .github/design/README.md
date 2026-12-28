@@ -1,113 +1,55 @@
-# Chomage, from desired outcomes to independent agents
+# Chomage as composition
 
-**Design proposal for `next`.** An operator should be able to describe an
-entire infrastructure in one private Git repository. A maintainer should
-be able to explain one small feedback loop at a time.
+**What can independent systems accomplish together that none of them
+can accomplish alone?**
 
-Start with a change an operator can see. Follow the evidence back to the
-agents responsible for it. Chomage earns its place wherever the public
-contracts of existing tools leave a condition without an owner.
+Imagine discarding the entire project. We still want to change the world
+by describing an outcome, leave the participants to maintain it and
+understand a failure by following a small number of interactions.
+Every previous design choice is up for challenge, including this one.
 
 ```text
- Operator, editor or automation
-              |
-              | accepted change
-              v
-    Versioned declarations                Evidence for the operator
-              |                                       ^
-              | pull                                  | observe
-              v                                       |
-      Independent agents <---- fresh facts ----- Actual systems
-              |                                       ^
-              +--------- owned corrections -----------+
+  From outside
+
+          conditions we can supply ----> [ S ] ----> result we can verify
+
+  Look inside S
+
+          +------------------------- S -------------------------+
+          |                                                     |
+          |     [ A ] ---- makes a condition observable ---+    |
+          |                                                v    |
+          |     [ B ] ---- supplies another condition -> [ C ]  |
+          |       ^                                        |    |
+          |       +----------- observes an effect ---------+    |
+          |                                                     |
+          +-----------------------------------------------------+
+
+  Zoom out
+
+          [ S ] ---- participates in a larger composition ----> [ T ]
 ```
 
-This picture describes the GitOps product. The same reasoning applies to
-one agent working from a single declaration without Git, a cluster or a
-shared API.
+The interesting design decision is the boundary. From outside, a team
+should be able to rely on S without learning its internals. Inside, a
+maintainer should be able to change B by understanding its own behavior
+and the few interactions that cross its boundary. A change to B can still
+break the whole. Show how the participants influence each other and
+test the resulting behavior.
 
-## Start here
+An agent here means a participant that observes its surroundings and
+acts on a condition it owns. An existing system may already do the job.
+A composition can play the same part in another arrangement. Its boundary
+can be drawn without adding a single program.
 
-| Question | Read |
-|---|---|
-| What should an operator be able to do? | [Five outcomes](outcomes.md) |
-| What does one agent promise? | [The feedback loop](agent.md) |
-| Where does an agent get its inputs and powers? | [The environment](environment.md) |
-| How can small loops work together? | [Composition and interaction](composition.md) |
-| When should Chomage own new code? | [The deletion test](deletion-test.md) |
+## Read the argument
 
-## Follow a declaration
+[Build a composition](composition/README.md) from an observable outcome.
+[Try to break it](composition/counterexamples.md) by removing an input,
+changing the timing or replacing a participant. Then
+[compare concrete arrangements](examples/README.md) that make different
+choices about how to achieve the same result.
 
-| Question | Read |
-|---|---|
-| Where does an edit become intent? | [Git publication](git.md) |
-| What does the shared API owner promise? | [Resources](resources.md) |
-| How can several agents use a consistent revision? | [Complete sets](publication.md) |
-| Who writes which parts of an object? | [Ownership](ownership.md) |
-| What happens to an absent declaration? | [Withdrawal](withdrawal.md) |
-| Who maintains new kinds and versions? | [Definitions](definitions.md) |
-
-## Follow a privileged effect
-
-| Question | Read |
-|---|---|
-| Which actor is actually involved? | [Identity](identity.md) |
-| What makes this particular change permissible? | [Conditions on an effect](permission.md) |
-| Can a writer act indirectly through another agent? | [Indirect access](indirect-access.md) |
-| What powers move with a job? | [Delegation](delegation.md) |
-| Which rights should actually exist? | [Access](access.md) |
-| What if an irreversible operation is interrupted? | [Confirmation](confirmation.md) |
-
-## Follow a credential
-
-| Question | Read |
-|---|---|
-| What does a reference select? | [Credentials](credentials.md) |
-| How can a dashboard supply an existing token? | [Import from an editor](credential-import.md) |
-| How can an application obtain a new secret unattended? | [Creation under contention](credential-creation.md) |
-| Who opens the material? | [Custody choices](custody.md) |
-| What if the application knows nothing about Chomage? | [Native secret consumption](application-secrets.md) |
-| When is the old access really gone? | [Rotation](credential-rotation.md) |
-
-## Run ordinary applications
-
-Start with [the application contract](applications.md) and follow [one
-commit to a saved note](notes.md). The design covers [requirements](requirements.md),
-[artifact selection](artifacts.md), [native releases](release.md),
-[extensions](extensions.md) and [updates](updates.md).
-
-## Establish capacity
-
-Start with [existing machines](machines.md). Check [first contact](first-contact.md),
-[network identities](private-network.md) and [installation evidence](installation.md).
-Test [live route changes](network-changes.md) and [cluster formation](cluster.md)
-separately.
-
-## Change the arrangement of agents
-
-[Distributions](distributions.md) describe who participates. Inspect
-[first access](initial-access.md), [child lifetimes](lifetime.md),
-[interactions across targets](two-targets.md) and [ownership handover](handover.md).
-Use [feedback and progress](progress.md) to explain why an arrangement
-settles or stalls.
-
-## Reach an application
-
-Follow a [client request](service.md) through [DNS](names.md),
-[certificate adoption](certificates.md) and a [traffic move](traffic.md).
-The private path for machine management is a separate condition.
-
-## How to read the designs
-
-An **owner** is responsible for a specific effect within a scope. A name
-in a diagram can stand for an existing tool, a person, a small reconciler
-or an entire composition. An arrow names an interaction. Its direction
-alone gives no authority and imposes no startup order.
-
-Examples use synthetic names. They describe contracts to assess. A box
-does not commit the project to a package, service or CRD. A question marked
-**Open** identifies a decision or missing proof that matters to the outcome.
-
-The [operator and maintainer objectives](../../AGENT.md#philosophy) are
-the review criteria. The existing code is one candidate for delivering
-them. These documents make no claims about what a released binary supports.
+The decision to write Chomage-specific software comes last. If removing
+it leaves the promised behavior intact and the system equally easy to
+operate and maintain, leave it out.
