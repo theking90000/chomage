@@ -76,6 +76,13 @@ commit to a saved note](notes.md). The design covers [requirements](requirements
 [artifact selection](artifacts.md), [native releases](release.md),
 [extensions](extensions.md) and [updates](updates.md).
 
+## Establish capacity
+
+Start with [existing machines](machines.md). Check [first contact](first-contact.md),
+[network identities](private-network.md) and [installation evidence](installation.md).
+Test [live route changes](network-changes.md) and [cluster formation](cluster.md)
+separately.
+
 ## How to read the designs
 
 An **owner** is responsible for a specific effect within a scope. A name
