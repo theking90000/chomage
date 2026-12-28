@@ -85,19 +85,21 @@ declaring an etcd member or a Kubernetes control plane missing its etcd
 reference. An unresolved reference blocks rendering. Only omitting both
 references selects standalone Talos.
 
-`talos.Current(ctx, name)` keeps its signature. Each package supplies a
-reader for its declared settings in Resources. Keep these readers
-independent of the Talos SDK and the running etcd and Kubernetes services.
-Resolve the role's Credentials with `credentials.Resolve(ctx, ref)`,
-assemble one native configuration and validate it locally. Preserve the
-discovery identity and service. Recheck all selected declarations and
-resolved values before returning. A caller rendering a worker still
-handles the Kubernetes CA pair in memory and sends only the certificate
-to that worker.
+`talos.Current(ctx, name)` keeps its signature. Read the selected specs
+through their owning packages and resolve each Credential with
+`credentials.Resolve(ctx, ref)`. The Kubernetes reference selects
+[one encrypted bundle](kubernetes-configuration.md#one-credential-per-kubernetes-cluster).
+Filter its contents by machine type before encoding the native documents.
+Preserve the discovery identity and service. Validate locally and recheck
+all selected declarations and resolved values before returning.
 
-Rendering never lists TalosEnrollment or waits for
-[TalosControlPlane](talos-control-plane.md). Enrollment can apply the
-result before the first etcd member exists.
+The native [KubeClusterConfig](https://docs.siderolabs.com/talos/v1.15/reference/configuration/kubernetes/kubeclusterconfig)
+requires a URL. For Kubernetes, `Current` renders the shared private name
+`https://api.chomage.invalid:6443` in the base configuration.
+[TalosEnrollment](talos-enrollment.md#kubernetes-api-endpoints) finalizes
+the URL and host records from the enrolled WireGuard addresses before
+applying it. Rendering never lists enrollments or contacts running
+services. The first worker can be configured before a control plane boots.
 
 ## Read a configuration
 

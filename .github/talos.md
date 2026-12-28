@@ -99,20 +99,25 @@ own their definition and a reader for their declared inputs. Keep those
 readers independent of the clients that manage running services.
 
 ```text
-TalosEnrollment  ----> talos.Current ----> etcd configuration reader
-                              |
-                              +----------> Kubernetes configuration reader
+TalosEnrollment
+    +-- per machine
+    |     +-- talos.Current --> etcd and Kubernetes configuration readers
+    |     +-- Talos client ---> Observe, Apply
+    +-- per Cluster
+          +-- Talos client ---> membership, status, Bootstrap
 
-TalosEnrollment  ----> Talos client -----> Observe, Apply
-TalosControlPlane ---> Talos client -----> membership, status, Bootstrap
-Admin caller     ----> Talos client -----> Kubeconfig
+Admin caller
+    +-- Talos client ---------> Kubeconfig
 ```
 
-Extend the Talos client with reads of membership, outstanding bootstrap
-requests, live etcd health and Kubernetes static pod status.
-[TalosControlPlane](talos-control-plane.md)
-decides when to call [Bootstrap](https://github.com/siderolabs/talos/blob/v1.15.0/pkg/machinery/client/client.go#L487).
+Extend `LookupConfiguration` with the etcd and Kubernetes references.
+[Enrollment](talos-enrollment.md#kubernetes-api-endpoints) can then
+classify peers and compute API endpoints without resolving their secrets.
+Keep the Talos SDK here, including reads of membership, outstanding
+bootstrap requests, etcd health, KubePrism and static pod status.
+[Enrollment](talos-enrollment.md#etcd-bootstrap-and-health) decides when
+to call [Bootstrap](https://github.com/siderolabs/talos/blob/v1.15.0/pkg/machinery/client/client.go#L487).
 Keep [Kubeconfig](https://github.com/siderolabs/talos/blob/v1.15.0/pkg/machinery/client/client.go#L343)
 an explicit read for a caller needing Kubernetes admin access. The caller
 supplies those bytes to a Kubernetes client and clears them after use.
-None of these operations belongs in `talos.Current` or `talos.New()`.
+Neither `talos.Current` nor `talos.New()` contacts a machine.

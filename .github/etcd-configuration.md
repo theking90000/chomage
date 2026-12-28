@@ -33,12 +33,12 @@ select different machines and WireGuard addresses.
 2. `talos.Current` resolves the Credential, verifies the pair and renders
    `EtcdCAConfig` and [`EtcdMemberConfig`](https://docs.siderolabs.com/talos/v1.15/reference/configuration/etcd/etcdmemberconfig).
    Workers receive neither document.
-3. [TalosEnrollment](talos-enrollment.md#proposed-control-plane-and-worker-updates)
+3. [TalosEnrollment](talos-enrollment.md#proposed-cluster-reconciliation)
    selects the enrolled WireGuard address for advertisement and listening.
    It applies the machine configuration and verifies the local result.
-4. [TalosControlPlane](talos-control-plane.md) derives the expected members
-   from the enrollments. It compares them with live etcd membership and
-   decides whether to initialize the cluster.
+4. Once per Cluster, the same reconciler compares the expected members
+   with live etcd membership. It [bootstraps one member](talos-enrollment.md#etcd-bootstrap-and-health)
+   when all declared members are verified empty and waiting to join.
 
 Adding a member requires another enrollment. It leaves this declaration
 unchanged. There is no member list, bootstrap target or progress flag here.

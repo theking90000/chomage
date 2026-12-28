@@ -133,19 +133,80 @@ pass verifies the live effect. Peer withdrawal, identity replacement,
 release changes and moves between clusters require separate recovery
 evidence. Enrollment leaves them blocked.
 
-## Proposed control plane and worker updates
+## Proposed cluster reconciliation
 
 The [configuration references](talos-configuration.md#proposed-configuration-references)
-require no change to the TalosEnrollment CRD. Enrollment remains the only
-reconciler that writes a Talos machine configuration.
+leave the TalosEnrollment CRD unchanged. Extend the existing
+[reconciler](../packages/talosenrollment/enrollment.go) with one decision
+per Cluster after the individual machine checks.
+
+```text
+TalosEnrollment.Reconcile
+    |
+    +-- List enrollments and resolve declarations
+    +-- Group by Cluster and identify control planes
+    |
+    +-- For each machine
+    |     +-- Combine talos.Current with its WireGuard view
+    |     +-- Compute API addresses and reconcile the configuration
+    |
+    +-- For each Cluster with etcd enabled
+          +-- Observe the expected members together
+          +-- Bootstrap if empty and verify the resulting cluster
+```
+
+Reuse the [peer classification](../packages/talosenrollment/firewall.go)
+for ingress, API addresses and membership. Read each enrollment's role,
+Cluster and optional configuration references with `talos.LookupConfiguration`.
+Group by the referenced Cluster, even when the machines use different
+TalosConfigurations. Check that the members agree on the etcd and
+Kubernetes references they share. Conflicting claims block the affected
+group. Continue work on independent machines and clusters.
+
+### Kubernetes API endpoints
+
+For each Kubernetes node, select control planes in the same Cluster
+using the same [KubernetesConfiguration](kubernetes-configuration.md).
+Resolve their `network.member` references through `network.Current` on
+the same network and revision. Include the local control plane's own
+address and each remote member's routed WireGuard address, including
+routes through relays. Deduplicate and sort the addresses. Keep the
+address set stable across outages. A declaration and a route suffice
+to configure a peer before it boots.
+
+Follow [the endpoint selection on main](https://github.com/theking90000/chomage/blob/300a158e2b1867d0486b99550f97833b9a6e7cd7/infrastructure/bootstrap/talosconfig/talos.go#L165-L170)
+when finalizing `KubeClusterConfig.endpoint` on every node.
+
+| Declared API servers | Native endpoint | Local records |
+|---|---|---|
+| One | The server's WireGuard IP over HTTPS, e.g. `https://10.68.0.1:6443` | None required |
+| Two or more | `https://api.chomage.invalid:6443` | One [StaticHostConfig](https://docs.siderolabs.com/talos/v1.15/reference/configuration/network/statichostconfig) per IP mapping the same name |
+
+These [local records](https://github.com/theking90000/chomage/blob/300a158e2b1867d0486b99550f97833b9a6e7cd7/infrastructure/bootstrap/talosconfig/api_hosts.go#L15-L41)
+work before cluster DNS starts. Include the endpoint host in the API
+serving certificates. When adding a server, [preserve the verified service
+account issuer](https://github.com/theking90000/chomage/blob/300a158e2b1867d0486b99550f97833b9a6e7cd7/infrastructure/bootstrap/talosconfig/patch.go#L191-L196)
+on every control plane, including the new one. Changing the API address
+must never rotate the issuer or signing key.
+If the set is empty or incomplete, retain existing settings and report
+the missing input. Never overwrite an unrelated URL or host record.
+
+Render [KubePrismConfig](https://docs.siderolabs.com/talos/v1.15/configure-your-talos-cluster/system-configuration/kubeprism)
+on every Kubernetes node with `port: 7445` and `readinessCheck: true`.
+KubePrism supplies local clients with a load balancer on `127.0.0.1:7445`.
+It checks `/readyz` across the cluster endpoint, discovered API servers
+and the local API server where present. Preserve the Talos default
+that permits this readiness check. External clients use
+[their own WireGuard routes](kubernetes-configuration.md#rendering-and-access).
+
+### Machine configuration
 
 For both installation and later passes, combine `talos.Current` with the
 machine and its current member view. Use the member's WireGuard `/32` for
 the [etcd address selectors and Kubernetes node IP](https://docs.siderolabs.com/talos/v1.15/networking/multihoming)
-where those components are enabled. Verify the local address selection
-against that same view. The shared Kubernetes API endpoint remains the one
-declared in [KubernetesConfiguration](kubernetes-configuration.md).
-Check for overlapping network ranges before applying the configuration.
+where those components are enabled. Advertise the API server on that
+private address. Check for overlapping network ranges and validate the
+combined documents before applying them.
 
 The [current comparison](../packages/talosenrollment/verify.go) handles
 discovery, ingress and WireGuard changes. Extend it to compare the
@@ -161,10 +222,57 @@ configuration before a running service picks it up](https://docs.siderolabs.com/
 Report a required restart or disruptive change explicitly. Removing a
 reference alone cannot authorize data loss or a change of cluster identity.
 
-Enrollment verifies local configuration without waiting for etcd quorum,
-Kubernetes readiness or another machine. [TalosControlPlane](talos-control-plane.md)
-observes the resulting machines independently. An etcd member waiting to
-join can already have the correct machine configuration.
+Enrollment remains the only writer of the Talos machine configuration.
+Verify the local settings without waiting for etcd quorum or Kubernetes
+readiness. A member waiting to join can already be configured correctly.
+
+### Etcd bootstrap and health
+
+The expected members are the Cluster's control plane enrollments with
+an [EtcdConfiguration](etcd-configuration.md). Skip this check for
+standalone Talos. Use the existing authenticated Talos route to each
+member to verify its boot, machine identity, configuration and advertised
+peer address. Read [EtcdMembershipStatus](https://docs.siderolabs.com/talos/v1.15/troubleshooting/troubleshooting)
+on each one. Compare live membership and etcd status on running members.
+Bootstrap requires no Kubernetes API access.
+
+| Observation | Decision |
+|---|---|
+| An existing member, learner or evidence of prior membership | Verify the existing cluster. Talos handles [joining additional members](https://docs.siderolabs.com/talos/v1.15/learn-more/control-plane). |
+| Partial inventory, unreachable member, uncertain identity or outstanding request | Return `Unknown` with the affected target. |
+| Conflicting settings, denied access or a member leaving or already removed | Report `Blocked`. Preserve the members and data. |
+| Every expected member is verified empty and waiting to join | Recheck the group and initialize one member. |
+
+The last case requires a complete, nonempty group. Every member must
+report [`joining`](https://github.com/siderolabs/talos/blob/v1.15.0/pkg/machinery/resources/etcd/membership_phase.go)
+with no member ID, outstanding error, existing data or pending bootstrap.
+For example, if `quay` is joining and `beacon` is unreachable, the state
+of `beacon` is unknown. Never initialize `quay` to repair that outage.
+
+Choose the lexicographically first Machine name in the full group.
+Recheck declarations, routes, boot IDs and membership immediately before
+dispatch. A change invalidates the decision. Send one asynchronous
+[bootstrap request](https://github.com/siderolabs/talos/blob/v1.15.0/internal/pkg/etcd/requests.go#L40-L95)
+without an interactive prompt or stored flag. Return `Pending` for fresh
+observations even after a lost reply. Never switch targets on timeout.
+Inspect the request and its effects before considering another write.
+Run a single initializer per Cluster. Independent processes choosing
+the same member could still send competing requests.
+
+Verify a common etcd cluster ID, the expected voting members and peer
+addresses, a leader and healthy quorum. Preserve unexpected members and
+report the discrepancy. For Kubernetes, verify KubePrism health and the
+[static pod status](https://github.com/siderolabs/talos/blob/v1.15.0/pkg/machinery/resources/k8s/static_pod_status.go)
+of the API server, controller manager and scheduler through Talos.
+Loss of quorum or Kubernetes readiness cannot justify bootstrap.
+Merge these observations with the machine results. Waiting alone never
+drives another round. At convergence write nothing.
+
+**Recovery consequence.** If all members lose their data and satisfy
+the empty condition, this policy creates a fresh, empty cluster.
+[Restoring a snapshot](https://docs.siderolabs.com/talos/v1.15/build-and-extend-talos/cluster-operations-and-maintenance/disaster-recovery)
+requires separate intent and must take precedence over initialization.
+An omitted enrollment never authorizes eviction, reset or erasure.
 
 ## First installation
 

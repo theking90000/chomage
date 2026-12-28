@@ -14,14 +14,9 @@ metadata:
   name: production
 spec:
   version: "1.38.0"
-  endpoint: https://10.68.0.1:6443
   podSubnets: [10.244.0.0/16]
   serviceSubnets: [10.96.0.0/12]
-  ca: harbor-kubernetes-ca
-  aggregatorCA: harbor-aggregator-ca
-  serviceAccountKey: harbor-service-account
-  bootstrapToken: harbor-kubelet-token
-  secretboxEncryptionSecret: harbor-secretbox
+  credentials: harbor-kubernetes
 ```
 
 The [TalosConfiguration](talos-configuration.md#proposed-configuration-references)
@@ -31,33 +26,41 @@ The version selects the Kubernetes component images for a supported
 Talos release. Pod and service ranges must be disjoint from one another
 and from the machine and WireGuard networks.
 
-The example uses a single control plane's WireGuard IP. For HA, supply a
-stable HTTPS endpoint reachable by all nodes even when one member is down.
-The operator supplies any DNS or load balancing it needs. The API server
-certificate must cover the endpoint host. Declaring the endpoint lets
-`talos.Current` render the first worker without listing enrollments,
-contacting the endpoint or waiting for a control plane.
+[TalosEnrollment](talos-enrollment.md#kubernetes-api-endpoints) derives
+the API endpoint and local host records from the control plane enrollments
+and their WireGuard addresses. It configures KubePrism on every Kubernetes
+node. Adding a control plane leaves this declaration unchanged.
 
-## Credentials and roles
+## One Credential per Kubernetes cluster
 
-Each field below names a separate [Credential](credentials.md). The values
-follow the [Talos 1.15 secrets bundle](https://github.com/siderolabs/talos/blob/v1.15.0/pkg/machinery/config/generate/secrets/bundle.go#L342-L389).
-CA pairs use the `crt` and `key` fields. The service account key uses
-`key` alone. These fields contain base64-encoded PEM. The last two
-Credentials contain the respective scalar values as text.
+`spec.credentials` names one [Credential](credentials.md) for the cluster.
+Generate the material once and encrypt the
+Kubernetes subset of the [Talos 1.15 secrets bundle](https://github.com/siderolabs/talos/blob/v1.15.0/pkg/machinery/config/generate/secrets/bundle.go#L342-L433)
+as a single YAML document. The paths below use the native nested keys.
+The [Talos identity](cluster.md) and [etcd CA](etcd-configuration.md)
+stay in their own Credentials.
 
-| Field | Bundle value | Control plane receives | Worker receives |
-|---|---|---|---|
-| `ca` | `certs.k8s` | API CA pair | Public certificate |
-| `aggregatorCA` | `certs.k8saggregator` | Aggregation CA pair | None |
-| `serviceAccountKey` | `certs.k8sserviceaccount` | Signing key | None |
-| `bootstrapToken` | `secrets.bootstraptoken` | Kubelet bootstrap token | Kubelet bootstrap token |
-| `secretboxEncryptionSecret` | `secrets.secretboxencryptionsecret` | Secret encryption key | None |
+| Path in the encrypted YAML | Purpose | Worker receives |
+|---|---|---|
+| `certs.k8s` | Kubernetes API CA certificate and signing key | Certificate only |
+| `certs.k8saggregator` | Aggregation layer CA certificate and signing key | Nothing |
+| `certs.k8sserviceaccount.key` | [Signs service account tokens](https://docs.siderolabs.com/talos/v1.15/reference/configuration/kubernetes/kubeserviceaccountconfig) | Nothing |
+| `secrets.bootstraptoken` | [Authenticates a kubelet requesting its first certificate](https://kubernetes.io/docs/reference/access-authn-authz/kubelet-tls-bootstrapping/) | Token |
+| `secrets.secretboxencryptionsecret` | [Encrypts Kubernetes Secrets in etcd](https://docs.siderolabs.com/talos/v1.15/reference/configuration/kubernetes/kubeetcdencryptionconfig) | Nothing |
 
-The kubelet token is independent of the Talos trustd token and the
-operation that initializes etcd. The [encryption key](https://docs.siderolabs.com/talos/v1.15/reference/configuration/kubernetes/kubeetcdencryptionconfig)
-protects Kubernetes Secrets stored in etcd. Preserve it with the other
-recovery material. Recreating a lost key cannot recover encrypted data.
+CA pairs contain `crt` and `key`. Certificates and private keys use the
+bundle's base64-encoded PEM format. Preserve the two `secrets` values
+as text. The signing key, kubelet bootstrap token and encryption key are
+independently generated, declarative inputs. They cannot be recovered
+from the Kubernetes CA. Preserve the bundle and its decryption identity
+independently of the cluster. A new key cannot decrypt existing Secrets.
+
+`talos.Current` resolves the bundle with `credentials.Resolve(ctx, ref)`.
+Anyone able to render a worker can decrypt the entire bundle. Only a
+trusted renderer should have that access. Validate the complete bundle,
+send each machine only its role's settings and clear the plaintext after
+use. Missing or invalid material blocks rendering. Reconciliation never
+generates replacements.
 
 ## Rendering and access
 
@@ -65,13 +68,18 @@ The configuration reader returns settings and references. `talos.Current`
 uses the [Talos generator's role split](https://github.com/siderolabs/talos/blob/v1.15.0/pkg/machinery/config/generate/kubernetes.go)
 for the cluster, network, kubelet, node and API trust documents. Control
 planes also receive the API server, controller manager, scheduler, signing
-and encryption settings. [TalosEnrollment](talos-enrollment.md#proposed-control-plane-and-worker-updates)
+and encryption settings. [TalosEnrollment](talos-enrollment.md#machine-configuration)
 supplies the node address and writes the combined configuration.
 
 Access to a running cluster is separate. An authorized caller can request
 the [admin kubeconfig](https://docs.siderolabs.com/talos/v1.15/reference/cli#talosctl-kubeconfig)
 through the proposed Talos client operation on a control plane. The
 Kubernetes library can build a client from explicitly supplied kubeconfig
-bytes and a WireGuard route. Keep the credentials in memory. The client
-member needs [ingress to TCP 6443](talos-enrollment.md#control-plane-ingress).
-The Resources kubeconfig continues to select the declaration inventory.
+bytes. Keep the credentials in memory. KubePrism listens on the node's
+loopback interface. An external Chomage client dials the derived control
+plane IPs over WireGuard, verifies the shared TLS name
+[`kubernetes.default.svc`](https://github.com/theking90000/chomage/blob/300a158e2b1867d0486b99550f97833b9a6e7cd7/infrastructure/bootstrap/instance/endpoint.go)
+against the Kubernetes CA and can try another server on connection failure.
+Require [ingress to TCP 6443](talos-enrollment.md#control-plane-ingress)
+on each candidate. The Resources kubeconfig continues to select the
+declaration inventory.
