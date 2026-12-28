@@ -69,6 +69,13 @@ shared API.
 | What if the application knows nothing about Chomage? | [Native secret consumption](application-secrets.md) |
 | When is the old access really gone? | [Rotation](credential-rotation.md) |
 
+## Run ordinary applications
+
+Start with [the application contract](applications.md) and follow [one
+commit to a saved note](notes.md). The design covers [requirements](requirements.md),
+[artifact selection](artifacts.md), [native releases](release.md),
+[extensions](extensions.md) and [updates](updates.md).
+
 ## How to read the designs
 
 An **owner** is responsible for a specific effect within a scope. A name
