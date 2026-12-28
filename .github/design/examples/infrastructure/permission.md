@@ -35,6 +35,29 @@ check the resulting effect, including indirect effects. A writer may
 select a chart that installs a controller able to act far beyond the
 application. Evaluating only the initial object would miss that power.
 
+## Does a permission need its own reconciler?
+
+```text
+  Maintain the name                       Maintain access to the name
+
+  address differs                         writer assignment differs
+        |                                           |
+  may I change this record?               may I change this assignment?
+        |                                           |
+  correct and verify the record           correct and verify the right
+```
+
+On the left, permission is a condition on an effect. On the right, a
+specific right is the effect another owner maintains. That owner still
+needs permission for its own action. The same rule applies in both cases.
+
+If a protected provider account already supplies the required access,
+the right-hand side may be entirely outside this installation. If the
+team wants the assignment continuously maintained, trace that owner's
+authority to an independently established limit. An author who can edit
+both the assignment and the only rule restricting it effectively
+controls both.
+
 ## How small can the model be?
 
 Suppose a provider account can edit exactly the intended zone, the

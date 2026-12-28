@@ -21,6 +21,17 @@ A public key can select an encryption recipient. An authenticated API
 session identifies a caller to that API. The provider recognizes its own
 account. None of these facts alone proves the other two belong together.
 
+| Question | Answer at the provider |
+|---|---|
+| Which identity does it recognize? | The team account making this request |
+| Which credential establishes access? | The current provider token presented by the holder |
+| What authority is in effect? | The operations the provider permits that account to perform |
+
+The team may authorize the holder to change only one name while the
+provider permits changes to an entire zone. The difference is real
+exposure. Identify a boundary that can enforce the narrower limit or
+account for the full power of the token.
+
 ## Who establishes the association?
 
 | Fact needed | Source of evidence | What it cannot decide on its own |

@@ -31,6 +31,19 @@ a constrained service request and perform the permitted effect without
 disclosing a reusable credential. Verify both the originating request
 and the actual executor's powers.
 
+## Hold the assignment constant
+
+Run the same decision on two hosts. Give both the same approved name,
+provider access and evidence about the caller. The permitted change is
+the same. Now take the provider token away from one. That instance can
+still explain the intended correction but cannot perform it directly.
+Give it access to an intermediary that accepts arbitrary zone edits and
+the lost power has returned indirectly.
+
+Missing private material can enforce a useful limit only if no other
+available route supplies the same power. Check [the paths of influence](indirect-access.md)
+before relying on that separation.
+
 ## What must be established before transferring work?
 
 - **Scope.** Identify the real external account, owned targets, allowed
