@@ -1,0 +1,61 @@
+# Identity
+
+An Identity supplies one age private identity to a subtree. A
+[Credential](credentials.md) holds a value encrypted for one or more age
+recipients. The Identity name selects a passphrase. The Credential name
+selects an encrypted value.
+
+```text
+Resources
+  Group
+    Git
+    Machine
+    Credentials
+    Identity
+      Group
+        Network
+```
+
+In `chomage-k8s`, Git publishes the declarations. Identity maintains the
+[Identity definition](../packages/identity/crds/identities.yaml) and reads
+all Identity objects on each pass. It supplies the complete set of unlocked
+identities to its child through `credentials.WithIdentities`. An empty set
+gives the child no decryption access. Git, Machine and Credentials retain
+their original context. Network currently maintains its definitions only.
+
+## Passphrase
+
+Encrypt an existing age identity file with `age -p -a`. Use a strong,
+unique passphrase and keep independent recovery material. Put the complete
+armored output in `spec.identity`.
+
+```yaml
+apiVersion: credentials.chomage.dev/v1
+kind: Identity
+metadata:
+  name: operator
+spec:
+  encryptionMode: passphrase
+  identity: |
+    -----BEGIN AGE ENCRYPTED FILE-----
+    ...
+    -----END AGE ENCRYPTED FILE-----
+```
+
+Identity reads `CHOMAGE_IDENTITY_operator` if set. The suffix is the exact
+resource name. Otherwise it prompts on standard error and reads one line
+from standard input with terminal echo disabled. The environment variable
+is visible to the whole process. The reader accepts age's scrypt work
+factor up to 2^18.
+
+The reconciler caches unlocked identities in memory for the current run.
+It checks each object's UID and resource version again after unlocking and
+before passing access to the child. A changed or removed object loses its
+cached grant. If any identity cannot be unlocked, the child stays blocked.
+
+## Plaintext
+
+**Plaintext exposes the private key.** With `encryptionMode: none`,
+`spec.identity` contains an unencrypted age identity. Every reader of the repository, its
+history or the shared inventory can use it to decrypt matching Credentials.
+The execution tree does not isolate processes or restrict inventory access.

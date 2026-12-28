@@ -12,6 +12,7 @@ import (
 	"github.com/theking90000/chomage/packages/compose"
 	"github.com/theking90000/chomage/packages/credentials"
 	"github.com/theking90000/chomage/packages/git"
+	"github.com/theking90000/chomage/packages/identity"
 	"github.com/theking90000/chomage/packages/machine"
 	"github.com/theking90000/chomage/packages/network"
 	"github.com/theking90000/chomage/packages/resources/server"
@@ -30,7 +31,12 @@ func run() int {
 		slog.SetLogLoggerLevel(slog.LevelDebug)
 	}
 
-	children := compose.Group{machine.New(), network.New(), credentials.New(), source}
+	children := compose.Group{
+		source,
+		machine.New(),
+		credentials.New(),
+		identity.New(compose.Group{network.New()}),
+	}
 	var root server.Reconciler
 	defer root.Destroy()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)

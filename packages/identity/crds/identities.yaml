@@ -1,0 +1,29 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: identities.credentials.chomage.dev
+spec:
+  group: credentials.chomage.dev
+  scope: Cluster
+  names: {kind: Identity, plural: identities, singular: identity}
+  versions:
+    - name: v1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          properties:
+            spec:
+              type: object
+              required: [encryptionMode, identity]
+              properties:
+                encryptionMode:
+                  type: string
+                  enum: [passphrase, none]
+                identity:
+                  type: string
+                  minLength: 1
+                  maxLength: 65536
+                  description: One age identity. Use passphrase-protected age armor or explicitly expose plaintext to every reader with none.

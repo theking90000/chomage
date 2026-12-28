@@ -1,0 +1,100 @@
+// Package identity unlocks age identities for one child reconciler.
+package identity
+
+import (
+	"bufio"
+	"context"
+	"embed"
+	"fmt"
+	"os"
+
+	"filippo.io/age"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
+
+	"github.com/theking90000/chomage/base"
+	"github.com/theking90000/chomage/packages/compose"
+	"github.com/theking90000/chomage/packages/credentials"
+	"github.com/theking90000/chomage/packages/resources"
+)
+
+//go:embed crds/*.yaml
+var definitions embed.FS
+
+var identities = schema.GroupVersionResource{Group: "credentials.chomage.dev", Version: "v1", Resource: "identities"}
+
+// New maintains the Identity definition and scopes the cache to this execution.
+func New(child base.Reconciler) base.Reconciler {
+	return compose.Sequential{resources.Definitions(definitions), &reconciler{child: child}}
+}
+
+type revision struct {
+	uid     types.UID
+	version string
+}
+
+type reconciler struct {
+	child base.Reconciler
+	cache map[revision]age.Identity
+}
+
+func (r *reconciler) Reconcile(ctx context.Context) (base.Result, error) {
+	api, err := resources.ClientFromContext(ctx)
+	if err != nil {
+		return base.Result{}, err
+	}
+	list, err := api.Resource(identities).List(ctx, metav1.ListOptions{})
+	if apierrors.IsForbidden(err) || apierrors.IsUnauthorized(err) {
+		return base.Result{State: base.Blocked, Message: "list Identity: access denied"}, nil
+	}
+	if err != nil {
+		return base.Result{}, fmt.Errorf("list Identity: %s", apierrors.ReasonForError(err))
+	}
+	if list.GetContinue() != "" {
+		return base.Result{State: base.Unknown, Message: "incomplete Identity list"}, nil
+	}
+
+	previous := r.cache
+	r.cache = make(map[revision]age.Identity)
+	var grants []age.Identity
+	var blocked []base.Result
+	var unlocked bool
+	input := bufio.NewReader(os.Stdin)
+	for i := range list.Items {
+		obj := &list.Items[i]
+		if obj.GetDeletionTimestamp() != nil {
+			continue
+		}
+		rev := revision{obj.GetUID(), obj.GetResourceVersion()}
+		if rev.uid == "" || rev.version == "" {
+			return base.Result{State: base.Unknown, Message: "incomplete Identity metadata"}, nil
+		}
+		id := previous[rev]
+		if id == nil {
+			if err := ctx.Err(); err != nil {
+				return base.Result{}, err
+			}
+			id, err = unlock(obj, input)
+			if ctx.Err() != nil {
+				return base.Result{}, ctx.Err()
+			}
+			if err != nil {
+				blocked = append(blocked, base.Result{State: base.Blocked, Message: "Identity/" + obj.GetName() + ": " + err.Error()})
+				continue
+			}
+			unlocked = true
+		}
+		r.cache[rev] = id
+		grants = append(grants, id)
+	}
+	if len(blocked) != 0 {
+		return compose.Merge(blocked...), nil
+	}
+	// Intent may have changed during a prompt. Reobserve before granting access.
+	if unlocked {
+		return base.Result{State: base.Pending}, nil
+	}
+	return r.child.Reconcile(credentials.WithIdentities(ctx, grants...))
+}

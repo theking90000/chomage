@@ -15,6 +15,7 @@ spec:
 
 The owner publishes the declaration. A reader selects it by name in the
 supplied [Resources](../packages/resources/README.md) inventory.
+The [Identity](identity.md) parent can supply the reader's age identities.
 
 ```go
 ref := credentials.Ref{Name: "token"}

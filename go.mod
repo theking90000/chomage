@@ -7,6 +7,7 @@ require (
 	github.com/go-git/go-git/v6 v6.0.0-beta.2
 	github.com/k3s-io/kine v0.17.9
 	github.com/siderolabs/talos/pkg/machinery v1.14.8
+	golang.org/x/term v0.48.0
 	golang.zx2c4.com/wireguard v0.0.0-20261024220952-b3bc704ef0ee
 	google.golang.org/grpc v1.85.0
 	k8s.io/apiextensions-apiserver v0.37.0
@@ -149,7 +150,6 @@ require (
 	golang.org/x/oauth2 v0.38.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
-	golang.org/x/term v0.48.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
 	golang.org/x/time v0.16.0 // indirect
 	golang.zx2c4.com/wintun v0.0.0-20230126152724-0fa3db229ce2 // indirect
