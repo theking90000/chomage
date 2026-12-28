@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"log/slog"
 
 	gogit "github.com/go-git/go-git/v6"
 	"github.com/go-git/go-git/v6/plumbing"
@@ -54,5 +55,6 @@ func (r Reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 		return base.Result{}, err
 	}
 
+	slog.DebugContext(ctx, "Read Git declarations", "commit", hash.String(), "count", len(declarations))
 	return publish.Apply(ctx, declarations)
 }

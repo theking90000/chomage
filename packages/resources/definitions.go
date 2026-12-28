@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"path"
 	"slices"
 	"time"
@@ -154,6 +155,7 @@ func (d definition) Reconcile(ctx context.Context) (base.Result, error) {
 	if err != nil {
 		return base.Result{}, err
 	}
+	slog.DebugContext(ctx, "Applied resource definition", "name", name)
 	// The next pass verifies the stored definition and discovery before use.
 	return base.Result{State: base.Pending, Message: "Published " + name}, nil
 }

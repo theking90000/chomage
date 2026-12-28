@@ -4,6 +4,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"log/slog"
 	"os"
 	"time"
 
@@ -23,7 +24,11 @@ func run() int {
 	var source git.Reconciler
 	flag.StringVar(&source.Dir, "dir", ".", "local Git repository")
 	flag.StringVar(&source.Commit, "commit", "HEAD", "commit hash or Git reference")
+	verbose := flag.Bool("v", false, "enable debug logs")
 	flag.Parse()
+	if *verbose {
+		slog.SetLogLoggerLevel(slog.LevelDebug)
+	}
 
 	children := compose.Group{machine.New(), network.New(), credentials.New(), source}
 	var root server.Reconciler

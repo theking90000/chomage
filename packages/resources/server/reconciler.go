@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"time"
 
 	client "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset/typed/apiextensions/v1"
@@ -43,6 +44,7 @@ func (r *Reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 	state := base.Converged
 	if r.config == nil {
 		lifetime, stop := context.WithCancel(context.Background())
+		slog.InfoContext(ctx, "Starting local Resources API")
 		config, err := start(lifetime)
 		if err != nil {
 			stop()
