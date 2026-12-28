@@ -32,3 +32,7 @@ A working solution to the first question can fail the larger requirement.
 Keep the simpler arrangement available for the cases it does satisfy.
 Neither where a participant runs nor how many components it contains
 tells us which promise it can keep.
+
+For a decision on the team's larger request, read
+[the feasibility assessment](assessment.md) and
+[a small comparison that could change it](trial.md).

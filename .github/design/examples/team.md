@@ -71,6 +71,9 @@ assumption and the team has to evaluate a different credential path.
 
 ## Competing proposals
 
+Read [the feasibility assessment](assessment.md) for the shortest
+route through the trade-offs.
+
 Try [existing tools alone](native/README.md) and
 [an arrangement with additional shared contracts](infrastructure/README.md).
 Both proposals leave open questions. An untried tool, a missing guarantee
