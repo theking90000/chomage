@@ -1,6 +1,7 @@
 package kubernetes
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -14,13 +15,14 @@ import (
 
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/clientcmd"
 
 	"github.com/theking90000/chomage/packages/network"
 	"github.com/theking90000/chomage/packages/talos"
 	"github.com/theking90000/chomage/packages/talosenrollment"
 )
 
-// Client owns its Kubernetes transport and borrows the management device.
+// Client uses either client-go's shared transport or a private WireGuard route.
 type Client struct {
 	dynamic.Interface
 	cancel context.CancelFunc
@@ -30,13 +32,34 @@ type Client struct {
 // Close releases the private transport. It is also closed on context cancellation
 // or expiry of the temporary client certificate.
 func (c *Client) Close() {
+	if c.cancel == nil {
+		return // client-go manages the shared transport.
+	}
 	c.cancel()
 	<-c.done
 }
 
-// ClientFromContext connects to the single Kubernetes cluster declared in
-// Resources. It requires decryption access to its Kubernetes and WireGuard keys.
+type kubeconfigKey struct{}
+
+// WithKubeconfig explicitly selects the target API independently of Resources.
+func WithKubeconfig(ctx context.Context, config []byte) context.Context {
+	return context.WithValue(ctx, kubeconfigKey{}, bytes.Clone(config))
+}
+
+// ClientFromContext uses the supplied kubeconfig or, when none was supplied,
+// the cluster and WireGuard route declared in Resources.
 func ClientFromContext(ctx context.Context) (*Client, error) {
+	if config, ok := ctx.Value(kubeconfigKey{}).([]byte); ok {
+		cfg, err := clientcmd.RESTConfigFromKubeConfig(config)
+		if err != nil {
+			return nil, err
+		}
+		api, err := dynamic.NewForConfig(cfg)
+		if err != nil {
+			return nil, err
+		}
+		return &Client{Interface: api}, nil
+	}
 	route, err := talosenrollment.KubernetesEndpoints(ctx)
 	if err != nil {
 		return nil, err
