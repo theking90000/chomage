@@ -74,6 +74,12 @@ installation. Machine and Network need no knowledge of Talos. Change
 only `accessFrom` and enrollment can use another authorized peer
 without rewriting an already correct installation.
 
+The [proposed control plane](../talos-control-plane.md) adds two optional
+inputs to TalosConfiguration, [EtcdConfiguration](../etcd-configuration.md)
+and [KubernetesConfiguration](../kubernetes-configuration.md). Enrollment
+still writes each machine's configuration. A separate reconciler derives
+membership from the same enrollments and observes the machines together.
+
 ## Compose recursively
 
 A group of reconcilers has the [same contract](../../base/base.go) as
@@ -101,6 +107,11 @@ provides access to a shared API for a single child. That child is a
 The tree shows who runs whom. The references above show who needs what.
 If Git runs before the Machine definition exists, it can publish `beacon`
 on a later pass. Machine never needs to know Git exists.
+
+In the proposed extension, the etcd and Kubernetes definition reconcilers
+run alongside Talos. TalosControlPlane runs alongside TalosEnrollment
+with explicit access to the private network and Talos API. Neither
+reconciler depends on which sibling runs first.
 
 Replace [Git](../git.md) with a publisher that reads a directory and the
 other agents keep their contracts. A Chomage instance manages at most one

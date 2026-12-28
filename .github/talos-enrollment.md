@@ -133,6 +133,39 @@ pass verifies the live effect. Peer withdrawal, identity replacement,
 release changes and moves between clusters require separate recovery
 evidence. Enrollment leaves them blocked.
 
+## Proposed control plane and worker updates
+
+The [configuration references](talos-configuration.md#proposed-configuration-references)
+require no change to the TalosEnrollment CRD. Enrollment remains the only
+reconciler that writes a Talos machine configuration.
+
+For both installation and later passes, combine `talos.Current` with the
+machine and its current member view. Use the member's WireGuard `/32` for
+the [etcd address selectors and Kubernetes node IP](https://docs.siderolabs.com/talos/v1.15/networking/multihoming)
+where those components are enabled. Verify the local address selection
+against that same view. The shared Kubernetes API endpoint remains the one
+declared in [KubernetesConfiguration](kubernetes-configuration.md).
+Check for overlapping network ranges before applying the configuration.
+
+The [current comparison](../packages/talosenrollment/verify.go) handles
+discovery, ingress and WireGuard changes. Extend it to compare the
+fields and documents supplied by the Talos renderer. Preserve the
+observed installer, host identity, unrelated settings and any unrecognized
+documents. Reject conflicting ownership or an unsafe change. Use the
+existing preview, fresh checks, apply and readback path.
+
+For example, adding both references to `beacon-os` should configure the
+already installed `beacon` through its Talos API. This change never invokes
+Debian provisioning or authorizes another disk erase. [Talos may accept a
+configuration before a running service picks it up](https://docs.siderolabs.com/talos/v1.15/configure-your-talos-cluster/system-configuration/editing-machine-configuration).
+Report a required restart or disruptive change explicitly. Removing a
+reference alone cannot authorize data loss or a change of cluster identity.
+
+Enrollment verifies local configuration without waiting for etcd quorum,
+Kubernetes readiness or another machine. [TalosControlPlane](talos-control-plane.md)
+observes the resulting machines independently. An etcd member waiting to
+join can already have the correct machine configuration.
+
 ## First installation
 
 [Provisioning](../packages/talosenrollment/provision.go) pins kernel
@@ -142,8 +175,8 @@ The metal installer uses the Linux platform manifest digest from the
 This path supports Debian 13 KVM guests on amd64 or arm64, a single plain
 root disk and a verified IPv4 uplink. Enrollment applies the machine type
 from `talos.Current` in any order. It never requires another machine to
-exist or checks cluster readiness. Kubernetes and etcd are outside this
-contract.
+exist or checks cluster readiness. The current implementation installs
+standalone Talos.
 
 A worker can be installed first. Its [Talos API certificate controller](https://github.com/siderolabs/talos/blob/v1.15.0/internal/app/machined/pkg/controllers/secrets/api.go#L264-L295)
 observes discovered control planes and requests a certificate from

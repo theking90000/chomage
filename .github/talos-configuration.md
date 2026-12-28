@@ -46,6 +46,59 @@ Older control planes cannot satisfy that check.
 The [Talos reconciler](talos.md#resource-definitions) maintains both
 definitions. It does not render configurations or write status.
 
+## Proposed configuration references
+
+The current CRD serves `cluster` and `type`. The proposal adds two
+optional references to the same declaration. [Cluster](cluster.md) keeps
+its existing fields.
+
+```yaml
+apiVersion: talos.chomage.dev/v1
+kind: TalosConfiguration
+metadata:
+  name: beacon-os
+spec:
+  cluster: harbor
+  type: controlplane
+  etcd: production
+  kubernetes: production
+---
+apiVersion: talos.chomage.dev/v1
+kind: TalosConfiguration
+metadata:
+  name: dock-os
+spec:
+  cluster: harbor
+  type: worker
+  kubernetes: production
+```
+
+| Selection | Configuration produced by `talos.Current` |
+|---|---|
+| Neither reference | Standalone Talos, as today. |
+| Control plane with `etcd` | Add the [etcd authority and member](etcd-configuration.md). |
+| Control plane with `etcd` and `kubernetes` | Also configure the [Kubernetes control plane and kubelet](kubernetes-configuration.md). |
+| Worker with `kubernetes` | Configure the kubelet, cluster network and API trust. |
+
+This design uses local etcd on Kubernetes control planes. Reject a worker
+declaring an etcd member or a Kubernetes control plane missing its etcd
+reference. An unresolved reference blocks rendering. Only omitting both
+references selects standalone Talos.
+
+`talos.Current(ctx, name)` keeps its signature. Each package supplies a
+reader for its declared settings in Resources. Keep these readers
+independent of the Talos SDK and the running etcd and Kubernetes services.
+Resolve the role's Credentials with `credentials.Resolve(ctx, ref)`,
+assemble one native configuration and validate it locally. Preserve the
+discovery identity and service. Recheck all selected declarations and
+resolved values before returning. A caller rendering a worker still
+handles the Kubernetes CA pair in memory and sends only the certificate
+to that worker.
+
+Rendering never lists TalosEnrollment or waits for
+[TalosControlPlane](talos-control-plane.md). Enrollment can apply the
+result before the first etcd member exists.
+
 ## Read a configuration
 
 [`talos.Current`](../packages/talos/current.go) renders a named configuration
@@ -86,7 +139,7 @@ Machine observations --> Enrollment <-- current member view and key
                      Talos API
 ```
 
-The reader fetches both declarations from Resources on each call.
+For standalone Talos the reader fetches both declarations on each call.
 It resolves required values with
 [`credentials.Resolve(ctx, ref)`](../packages/credentials/credentials.go)
 using the caller's age identities. The [renderer](../packages/talos/render.go)
@@ -103,11 +156,11 @@ Enrollment adds the host's private address to the certificate names in
 the existing root. It must preserve the identity supplied by the reader.
 [`talos.Build`](../packages/talos/config.go) combines distinct documents
 and rejects competing roots. Validate the final configuration before
-applying any change. Only enrollment opens a connection to the machine.
+applying any change. Rendering needs no connection to the machine.
 
 ## Freshness and failure
 
-Before returning, `Current` resolves the three Credentials again and
+For standalone Talos, `Current` resolves the three Credentials again and
 compares their plaintext. It also checks the UID and resource version
 of both declarations. A change discards the result. These reads cannot
 lock the inventory. Enrollment must read again before dispatch and

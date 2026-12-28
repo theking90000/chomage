@@ -90,3 +90,29 @@ or `NoReboot` to require a live change. Set `dryRun` to preview the request.
 The caller owns connectivity, trust, authorization and host reconciliation.
 An acknowledgement alone cannot establish convergence. After an uncertain
 response, observe the target before deciding whether another change is needed.
+
+## Proposed control plane integration
+
+The [extended configuration reader](talos-configuration.md#proposed-configuration-references)
+keeps native rendering in Talos. The etcd and Kubernetes packages each
+own their definition and a reader for their declared inputs. Keep those
+readers independent of the clients that manage running services.
+
+```text
+TalosEnrollment  ----> talos.Current ----> etcd configuration reader
+                              |
+                              +----------> Kubernetes configuration reader
+
+TalosEnrollment  ----> Talos client -----> Observe, Apply
+TalosControlPlane ---> Talos client -----> membership, status, Bootstrap
+Admin caller     ----> Talos client -----> Kubeconfig
+```
+
+Extend the Talos client with reads of membership, outstanding bootstrap
+requests, live etcd health and Kubernetes static pod status.
+[TalosControlPlane](talos-control-plane.md)
+decides when to call [Bootstrap](https://github.com/siderolabs/talos/blob/v1.15.0/pkg/machinery/client/client.go#L487).
+Keep [Kubeconfig](https://github.com/siderolabs/talos/blob/v1.15.0/pkg/machinery/client/client.go#L343)
+an explicit read for a caller needing Kubernetes admin access. The caller
+supplies those bytes to a Kubernetes client and clears them after use.
+None of these operations belongs in `talos.Current` or `talos.New()`.
