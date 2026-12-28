@@ -40,6 +40,9 @@ For a decision on the team's larger request, read
 [the feasibility assessment](assessment.md),
 [what the exercises establish](findings.md) and
 [what remains unproven](unresolved.md). Try
-[a small comparison](trial.md). Then
-[remove Chomage from a working installation](exit.md) and see what
-the team still depends on.
+[a small comparison](trial.md).
+
+Then test two different losses. [Restore an older database](after-loss.md)
+while the rest of the world keeps changing. Or
+[remove Chomage from a working installation](exit.md) while keeping
+the service, its data and the ability to maintain it.
