@@ -28,23 +28,51 @@ preserved recovery material, then restore application data from backups.
 
 ### For developers and maintainers
 
-Reason from first principles. Start from one desired outcome. Trace who
-declares it, who can observe and change it, and how a fresh run can verify
-it after interruption.
+Think of Chomage as a **multi-agent system of autonomous reconcilers**.
+Each agent observes its environment, decides what to do within its authority
+and verifies the effects it owns. A composition of agents can itself act as
+one agent under the same contract. Keep each subsystem understandable in
+isolation at every scale.
 
-Let complex behavior emerge from the explicit interactions of small,
-independent subsystems. Each should be understandable in isolation, even
-when it is itself composed of smaller subsystems.
+Reason from first principles in design discussions, diagrams and code.
+Start from one desired outcome and identify who declares it. For each
+agent, describe the condition it maintains, what it can observe and what
+it can change. Explain how the outcome emerges from those local rules and
+explicit interactions. Distinguish the execution tree from the flow of
+intent and observations between agents.
 
-Treat reconciliation as a feedback loop. Observe, compare, correct and
-observe again. Trace how a change made by one loop affects the others.
-Can they converge together? Can two loops undo each other's work or wait
-forever for one another? Make the cause of a stalled loop observable.
+Treat reconciliation as a feedback loop. Trace how a change made by one
+agent affects the others through their public contracts. Can the loops
+converge together? Can they undo each other's work or wait forever for
+one another? What can still progress if a peer disappears? How does a
+fresh run verify the outcome when that peer returns? Make the cause of
+a stalled loop observable.
 
 Compose existing tools so there is as little Chomage-specific code as
 possible to maintain. Code should express the properties of the architecture
 directly. Before adding a mechanism, ask whether the desired behavior
 already follows from the existing contracts.
+
+### Challenge every architectural exception
+
+**Default to no exceptions.** Treat a proposed special case as a design
+defect until its necessity is demonstrated. First reconsider the ownership
+boundary and try to express the behavior through ordinary reconciliation
+and composition. Keep domain-specific rules inside the subsystem that
+owns them.
+
+Never turn a familiar deployment example into an architectural rule.
+Git and Resources are ordinary reconcilers. GitOps emerges when agents
+pull versioned declarations from Git and continuously reconcile them.
+Execution location alone determines neither purpose nor authority.
+Recovery is an outcome of reconciliation that a suitably equipped
+distribution can achieve.
+
+Before introducing an exception, name the required property, show a
+concrete case where the common contract cannot provide it, and explain
+why changing the decomposition would still fail. Discuss the trade-off
+with the user before adopting the exception. Implementation convenience
+alone is insufficient.
 
 ## Reconcile every managed condition
 
