@@ -152,3 +152,84 @@ func TestDomainSelection(t *testing.T) {
 		}
 	}
 }
+
+func TestRawToEdgeWaitsForReplacement(t *testing.T) {
+	now := time.Now().UTC()
+	e := &u.Unstructured{Object: map[string]any{
+		"metadata": map[string]any{"generation": int64(1)},
+		"spec":     map[string]any{"members": []any{map[string]any{"machine": "web"}}},
+	}}
+	const name = "www.example.com"
+	raw := record{Type: "A", Value: "192.0.2.1", Owned: true}
+	p := &fakeDNS{records: []*endpoint.Endpoint{endpoint.NewEndpoint(name, "A", raw.Value)}}
+	pass := func(previous []record, reason string, writes int, want string) []record {
+		t.Helper()
+		b := &binding{Name: name, Previous: previous}
+		b.resolveEdge(e, now)
+		if got := reconcile(t.Context(), p, zone{Bindings: []*binding{b}}); got != "Ready" || b.Reason != reason || p.writes != writes {
+			t.Fatalf("%s: %+v, writes %d", got, b, p.writes)
+		}
+		if len(p.records) != 1 || !slices.Equal(p.records[0].Targets, []string{want}) || len(b.Desired) != 1 || !b.Desired[0].Owned {
+			t.Fatalf("records %v, desired %v", p.records, b.Desired)
+		}
+		b.Desired[0].Held = false // status stores contributions without the transient hold
+		return b.Desired
+	}
+	previous := pass([]record{raw}, "PartialEdge", 0, raw.Value)
+	previous = pass(previous, "PartialEdge", 0, raw.Value)
+	e.Object["status"] = map[string]any{"members": []any{map[string]any{
+		"machine": "web", "address": "192.0.2.2", "reason": "Resolved",
+		"observedGeneration": int64(1), "observedAt": now.Format(time.RFC3339Nano),
+	}}}
+	previous = pass(previous, "Published", 1, "192.0.2.2")
+	// Once the handoff is complete, removing the member still withdraws its address.
+	e.Object["spec"] = map[string]any{"members": []any{}}
+	b := &binding{Name: name, Previous: previous}
+	b.resolveEdge(e, now)
+	if reconcile(t.Context(), p, zone{Bindings: []*binding{b}}) != "Ready" || len(p.records) != 0 {
+		t.Fatalf("removed member still published: %v", p.records)
+	}
+}
+
+func TestCNAMETransitions(t *testing.T) {
+	p := &fakeDNS{}
+	b := &binding{Name: "www.example.com"}
+	z := zone{Bindings: []*binding{b}}
+	for i, r := range []record{
+		{Type: "A", Value: "192.0.2.1"},
+		{Type: "CNAME", Value: "target.example.com"},
+		{Type: "A", Value: "192.0.2.2"},
+	} {
+		for range 2 {
+			b.resolveRecord("aws", r.Type, r.Value)
+			if got := reconcile(t.Context(), p, z); got != "Ready" || b.Reason != "Published" || p.writes != i+1 {
+				t.Fatalf("%s: %+v, writes %d", got, b, p.writes)
+			}
+			if len(p.records) != 1 || p.records[0].RecordType != r.Type || !slices.Equal(p.records[0].Targets, []string{r.Value}) {
+				t.Fatal(p.records)
+			}
+			b.Previous = b.Desired
+		}
+	}
+	// The A set also has an external value. It must survive the planned withdrawal.
+	p.records[0].Targets = append(p.records[0].Targets, "192.0.2.3")
+	b.resolveRecord("aws", "CNAME", "target.example.com")
+	if reconcile(t.Context(), p, z) != "Ready" || b.Reason != "CNAMEConflict" || p.writes != 3 {
+		t.Fatalf("%+v, writes %d", b, p.writes)
+	}
+}
+
+func TestOVHTTLChange(t *testing.T) {
+	b := &binding{Name: "www.example.com", TTL: 60}
+	b.resolveRecord("ovh", "A", "192.0.2.1")
+	b.Previous = []record{{Type: "A", Value: "192.0.2.1", Owned: true}}
+	p := &fakeDNS{records: []*endpoint.Endpoint{endpoint.NewEndpointWithTTL(b.Name, "A", 300, "192.0.2.1")}}
+	z := zone{Provider: "ovh", Bindings: []*binding{b}}
+	if reconcile(t.Context(), p, z) != "Ready" || b.Reason != "UnsupportedTTLChange" || p.writes != 0 {
+		t.Fatalf("%+v, writes %d", b, p.writes)
+	}
+	b.resolveRecord("ovh", "A", "192.0.2.2")
+	if reconcile(t.Context(), p, z) != "Ready" || b.Reason != "Published" || p.writes != 1 || p.records[0].RecordTTL != 60 {
+		t.Fatalf("%+v, records %v", b, p.records)
+	}
+}

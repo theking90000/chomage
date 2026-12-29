@@ -32,15 +32,20 @@ spec:
   publish A and AAAA values, including private addresses. Check the Edge
   before publishing to a public zone. Stale observations retain existing
   contributions without creating records. Explicitly removing a member
-  withdraws its owned address unless another binding needs it.
+  withdraws its owned address unless another binding needs it. When switching
+  from a raw record to an Edge, DNS retains the existing value until a
+  member supplies a fresh address.
 - `record` supplies one type and string value. Use A, AAAA, TXT, CNAME, MX,
   NS or SRV where supported. Supply TXT as plain text. For MX use
   `"10 mail.example.com."`. MX is enabled for Cloudflare, Route 53, Google, Azure and PowerDNS.
   The OVH driver cannot read MX records. Use a fully qualified SRV target
   ending in a dot.
 - Optional `ttl` in seconds defaults to the existing TTL or the provider's
-  default on creation. Incompatible values report `TTLConflict`. Conflicting
-  CNAME targets report `CNAMEConflict`.
+  default on creation. Incompatible values report `TTLConflict`. OVH cannot
+  change the TTL of a retained target. If you see `UnsupportedTTLChange`,
+  change the TTL at OVH or omit `ttl` to keep the current value.
+- DNS can replace an owned CNAME with an A record or vice versa. A conflicting
+  value that must remain at the same name blocks the change with `CNAMEConflict`.
 
 ## Ownership
 

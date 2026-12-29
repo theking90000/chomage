@@ -103,4 +103,15 @@ func (b *binding) resolveEdge(edge *u.Unstructured, now time.Time) {
 			}
 		}
 	}
+	// A raw contribution has no member to match. Hold it until the Edge
+	// supplies its first usable address, without resurrecting missing data.
+	if len(b.Desired) == 0 {
+		for _, r := range b.Previous {
+			if r.Machine == "" {
+				b.Reason = "PartialEdge"
+				r.Held = true
+				b.Desired = append(b.Desired, r)
+			}
+		}
+	}
 }

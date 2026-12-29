@@ -40,7 +40,7 @@ func reconcile(ctx context.Context, p provider.Provider, z zone) string {
 	changes := &plan.Changes{}
 	expected := inventory{}
 	for name, group := range hosts {
-		sets, reason := mergeHost(name, group, before, p)
+		sets, reason := mergeHost(name, group, before, p, z.Provider)
 		if reason != "" {
 			for _, b := range group {
 				if b.Reason == "Published" || b.Reason == "PartialEdge" {
@@ -116,7 +116,7 @@ func cloudflareDelta(a, b *endpoint.Endpoint) (*endpoint.Endpoint, *endpoint.End
 
 // Group by hostname first so a CNAME conflict blocks the entire name.
 // Absent bindings never enter this loop and thus never authorize removal.
-func mergeHost(name string, group []*binding, current inventory, p provider.Provider) (inventory, string) {
+func mergeHost(name string, group []*binding, current inventory, p provider.Provider, driver string) (inventory, string) {
 	kinds := map[string]bool{}
 	for _, b := range group {
 		if b.Reason != "Published" && b.Reason != "PartialEdge" {
@@ -131,14 +131,6 @@ func mergeHost(name string, group []*binding, current inventory, p provider.Prov
 			}
 		}
 	}
-	for k := range current {
-		if k.name == name && ((k.kind == "CNAME" && !kinds["CNAME"]) || (k.kind != "CNAME" && kinds["CNAME"])) {
-			return nil, "CNAMEConflict"
-		}
-	}
-	if kinds["CNAME"] && len(kinds) > 1 {
-		return nil, "CNAMEConflict"
-	}
 	sets := inventory{}
 	for kind := range kinds {
 		k := rrset{name, kind}
@@ -146,7 +138,7 @@ func mergeHost(name string, group []*binding, current inventory, p provider.Prov
 		if exists && old == nil {
 			return nil, "AmbiguousRecordSet"
 		}
-		next, reason := mergeSet(k, group, old)
+		next, reason := mergeSet(k, group, old, driver)
 		if reason != "" {
 			return nil, reason
 		}
@@ -159,10 +151,25 @@ func mergeHost(name string, group []*binding, current inventory, p provider.Prov
 		}
 		sets[k] = next
 	}
+	// Only surviving sets conflict. Include untouched and ambiguous sets
+	// while allowing a fully owned type to be replaced in the same batch.
+	for k := range current {
+		if k.name == name {
+			kinds[k.kind] = true
+		}
+	}
+	for k, next := range sets {
+		if next == nil {
+			delete(kinds, k.kind)
+		}
+	}
+	if kinds["CNAME"] && len(kinds) > 1 {
+		return nil, "CNAMEConflict"
+	}
 	return sets, ""
 }
 
-func mergeSet(k rrset, group []*binding, old *endpoint.Endpoint) (*endpoint.Endpoint, string) {
+func mergeSet(k rrset, group []*binding, old *endpoint.Endpoint, driver string) (*endpoint.Endpoint, string) {
 	owned := map[string]bool{}
 	required := map[string]bool{}
 	var ttl endpoint.TTL
@@ -196,8 +203,14 @@ func mergeSet(k rrset, group []*binding, old *endpoint.Endpoint) (*endpoint.Endp
 		next = old.DeepCopy()
 		next.Targets = nil
 		for _, v := range old.Targets {
-			if !owned[v] && ttl != 0 && ttl != old.RecordTTL {
-				return nil, "TTLConflict"
+			if ttl != 0 && ttl != old.RecordTTL {
+				if !owned[v] {
+					return nil, "TTLConflict"
+				}
+				// OVH only updates the TTL of targets it replaces.
+				if driver == "ovh" && required[v] {
+					return nil, "UnsupportedTTLChange"
+				}
 			}
 			if !owned[v] || required[v] {
 				next.Targets = append(next.Targets, v)
