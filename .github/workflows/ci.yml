@@ -57,8 +57,11 @@ jobs:
       - name: Compile test binaries
         run: |
           mkdir "$RUNNER_TEMP/units"
-          go test -c -vet=off -ldflags="-s -w" -o "$RUNNER_TEMP/units/" ./...
+          # Go checks output names even for commands with no test files.
           go list -f '{{if or .TestGoFiles .XTestGoFiles}}{{.Dir}}{{end}}' ./... > "$RUNNER_TEMP/packages"
+          mapfile -t packages < "$RUNNER_TEMP/packages"
+          test "${#packages[@]}" -gt 0
+          go test -c -vet=off -ldflags="-s -w" -o "$RUNNER_TEMP/units/" "${packages[@]}"
       - name: Run unit suite (10s total)
         run: |
           test -s "$RUNNER_TEMP/packages"
