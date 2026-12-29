@@ -48,7 +48,7 @@ func approve(ctx context.Context, description, phrase string) error {
 	return ctx.Err()
 }
 
-func (t *target) approveBoot(ctx context.Context, f debian.Facts, maintenanceID string, relay *target) error {
+func (t *target) approveBoot(ctx context.Context, f debian.Facts, maintenanceID string) error {
 	pin, _, _, _, err := ssh.ParseAuthorizedKey([]byte(f.SSHHostKey))
 	if err != nil {
 		return blocked("invalid SSH host key")
@@ -60,10 +60,7 @@ func (t *target) approveBoot(ctx context.Context, f debian.Facts, maintenanceID 
 		what += "\nFirst use. Verify the SSH fingerprint independently before approving."
 	}
 	if f.UsesGRUB() && maintenanceID == "" {
-		if relay != nil {
-			what += fmt.Sprintf("\nUse relay Machine/%s without changing it. The GRUB image on the Debian disk will contain this node's WireGuard private key.", relay.Machine)
-		}
-		return approve(ctx, what+"\nStage a one-shot GRUB entry and reboot into temporary Talos maintenance.",
+		return approve(ctx, what+"\nStage a one-shot GRUB image containing this node's WireGuard private key and reboot into Talos maintenance.",
 			"BOOT "+t.Machine+" "+f.BootID)
 	}
 	boot := f.BootID

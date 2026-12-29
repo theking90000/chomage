@@ -129,7 +129,7 @@ type Transfer struct {
 	required      int64
 }
 
-func (g *Guest) Stage(ctx context.Context, f Facts, downloaded *Images, config []byte) (*Transfer, error) {
+func (g *Guest) Stage(ctx context.Context, f Facts, downloaded *Images, config, evidence []byte) (*Transfer, error) {
 	if err := f.Eligible(); err != nil {
 		return nil, err
 	}
@@ -138,7 +138,7 @@ func (g *Guest) Stage(ctx context.Context, f Facts, downloaded *Images, config [
 		return nil, ErrUnsupported
 	}
 	k, init := assets[0], assets[1]
-	tail, err := embedded.Build(ctx, config, init.size)
+	tail, err := embedded.Build(ctx, config, evidence, init.size)
 	if err != nil {
 		return nil, err
 	}

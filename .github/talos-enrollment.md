@@ -328,7 +328,7 @@ swap and unresolved boot operations.
 ```text
 Pinned Debian inspection
     |
-    +-- GRUB --> approve one boot --> temporary private maintenance
+    +-- GRUB --> approve one boot --> maintenance over wg0
     |                                  |
     |                        verify new boot and disk
     |                                  |
@@ -351,28 +351,28 @@ authenticated access and the relay's live WireGuard configuration before
 inspection and again before dispatch. Neither etcd nor Kubernetes health
 is required. Each pass still visits independent enrollments.
 
-[GRUB](../packages/talosenrollment/maintenance.go) uses an end-to-end
-disposable WireGuard pair. Direct handoff limits temporary UDP ingress to
-the IPv4 address seen over SSH. For a relayed handoff, the GRUB image
-contains the guest's permanent WireGuard private key. The boot prompt
-identifies this exposure before staging. Keep the workstation key,
-cluster credentials and installation directives out of the image.
+[GRUB](../packages/talosenrollment/maintenance.go) uses the declared wg0
+identity, peers and routes. The maintenance API allows only the management
+member’s /32. The management network, including any relay, is trusted.
+The guest’s WireGuard private key is in the boot image on the Debian disk.
+Keep the workstation key, cluster credentials and installation directives
+out of that image.
 
-The guest uses its published wg0 address and the selected relay's
-endpoint, limiting the route to the management member. The relay uses
-its existing configuration throughout. The guest accepts UDP 51821 from
-the management address for a second, disposable WireGuard session on
-wg1. The inner session uses 169.254.253.1 and 169.254.253.2 locally.
-Only the inner client address is allowed TCP access to the maintenance
-API. The relay cannot impersonate the guest during certificate pinning.
+The embedded-config extension carries an encrypted copy of the Debian
+inspection and the planned configuration digest in its extraInfo field.
+Enrollment derives the encryption key from the provisioning SSH credential
+and binds the record to the declared machine, enrollment and member keys.
+The record contains no erase approval. It survives a workstation restart
+as part of the observed boot, independent of temporary inventory UIDs.
 
-The temporary peer authenticates the maintenance connection. Enrollment
-pins its TLS certificate and checks the new boot, hardware and original
-partitions again before sending the installation configuration.
+Talos checks the normal cluster certificate first. Only the Talos
+maintenance certificate name and the declared IP qualify for a pinned
+connection without client credentials over the trusted network. Confirm
+maintenance stage, then compare the running boot, hardware, uplink, disk
+and partitions with the inspection. Recheck the planned configuration
+and observed machine around a fresh erase approval.
 
 A lost reply can mean the handoff succeeded. Subsequent passes inspect
-the host and never reuse an erase approval. A dispatched change requests
-another round. Waiting for a reboot or human input alone does not. If
-temporary access is lost, inspect the guest console. A new process can
-verify a completed installation directly. An unfinished maintenance boot
-requires returning to the inspected provisional OS for fresh approval.
+the host and never replay an erase approval. A fresh process can resume
+the same maintenance boot from the declared inventory and guest evidence.
+Missing or mismatched evidence blocks installation.

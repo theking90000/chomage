@@ -310,7 +310,7 @@ func checkPeers(live []talos.Peer, desired []network.Peer) error {
 }
 
 func normalizedNetwork(v network.View, key string) (documents, error) {
-	docs, err := wireguardDocs(v, key, "0.0.0.0/0")
+	docs, err := wireguardDocs(v, key, "")
 	if err != nil {
 		return nil, err
 	}

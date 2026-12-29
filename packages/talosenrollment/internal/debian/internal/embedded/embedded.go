@@ -6,6 +6,7 @@ package embedded
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"fmt"
 )
@@ -22,6 +23,7 @@ const (
       name: embedded-config
       version: "%x"
       author: Imager
+      extraInfo: "%s"
       description: Virtual extension which embeds the machine configuration.
       compatibility:
         talos:
@@ -33,8 +35,8 @@ var errBuild = errors.New("could not build the in-memory Talos embedded configur
 
 // Build returns a newc archive to append directly to an unmodified, verified
 // stock initramfs. The caller owns and must clear both sensitive slices.
-func Build(ctx context.Context, machineConfig []byte, initramfsSize int64) ([]byte, error) {
-	if len(machineConfig) == 0 || len(machineConfig) > maxConfig || initramfsSize <= 0 || initramfsSize > 512<<20 {
+func Build(ctx context.Context, machineConfig, evidence []byte, initramfsSize int64) ([]byte, error) {
+	if len(evidence) > 64<<10 || len(machineConfig) == 0 || len(machineConfig) > maxConfig || initramfsSize <= 0 || initramfsSize > 512<<20 {
 		return nil, errBuild
 	}
 	if err := ctx.Err(); err != nil {
@@ -45,7 +47,7 @@ func Build(ctx context.Context, machineConfig []byte, initramfsSize int64) ([]by
 	if len(image) > maxTail-4096 {
 		return nil, errBuild
 	}
-	metadata := fmt.Appendf(nil, layers, sha256.Sum256(machineConfig))
+	metadata := fmt.Appendf(nil, layers, sha256.Sum256(machineConfig), base64.StdEncoding.EncodeToString(evidence))
 	defer clear(metadata)
 	tail := archive(image, metadata, initramfsSize)
 	if err := ctx.Err(); err != nil {

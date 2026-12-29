@@ -36,6 +36,7 @@ type Observation struct {
 	Routes                             []Route
 	Active, Persistent                 []byte
 	ActiveVersion                      string
+	EmbeddedInfo                       string
 }
 
 type Disk struct {
@@ -159,6 +160,11 @@ func (c *Client) observe(ctx context.Context, o *Observation) error {
 	o.Stage = stage.TypedSpec().Stage.String()
 	switch stage.TypedSpec().Stage {
 	case runtime.MachineStageMaintenance:
+		ext, err := safe.StateGetByID[*runtime.ExtensionStatus](ctx, st, "embedded-config")
+		if err != nil || ext.Metadata().Phase() != resource.PhaseRunning {
+			return readError("maintenance boot metadata", err)
+		}
+		o.EmbeddedInfo = ext.TypedSpec().Metadata.ExtraInfo
 		if err := c.maintenanceStorage(ctx, o); err != nil {
 			return err
 		}

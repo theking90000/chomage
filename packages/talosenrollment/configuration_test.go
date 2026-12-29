@@ -2,7 +2,7 @@ package talosenrollment
 
 import (
 	"bytes"
-	"crypto/tls"
+	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
 	"fmt"
@@ -15,6 +15,7 @@ import (
 	"filippo.io/age"
 	talosx509 "github.com/siderolabs/crypto/x509"
 	"go.yaml.in/yaml/v4"
+	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -81,6 +82,7 @@ func TestEnrollmentConfiguration(t *testing.T) {
 	laptopKey, peer, err := temporaryKey()
 	check(err)
 	secret("laptop-key", laptopKey)
+	secret("ssh", []byte("test provisioning key"))
 	create("chomage.dev", "clusters", "Cluster", "harbor", object{"id": "2Q5PVnBhK8c9r3qWJv8E5cRXywOTKlLjjDQ8Zuwc7vU=", "secret": "secret", "trustdToken": "token", "talosCA": "ca", "accessFrom": "laptop"})
 	var target target
 	target.Machine, target.Configuration = "beacon", "worker"
@@ -109,9 +111,9 @@ func TestEnrollmentConfiguration(t *testing.T) {
 	check(err)
 	docs, err := parse(worker)
 	check(err)
-	machine := child(docs.find("", ""), "machine")
-	if text(machine, "type") != "worker" || text(child(machine, "ca"), "key") != "" ||
-		child(machine, "features")["trustdCheckExtKeyUsage"] != true {
+	workerMachine := child(docs.find("", ""), "machine")
+	if text(workerMachine, "type") != "worker" || text(child(workerMachine, "ca"), "key") != "" ||
+		child(workerMachine, "features")["trustdCheckExtKeyUsage"] != true {
 		t.Fatal("worker role or CA material changed during enrollment")
 	}
 	// Talos 1.15 backdates NotBefore to account for clock skew. The requested
@@ -132,13 +134,16 @@ func TestEnrollmentConfiguration(t *testing.T) {
 	target.config, err = talos.Current(ctx, target.Configuration)
 	check(err)
 	checkDiscovery(target.config)
-	temp, n, err := target.maintenanceConfig(ctx, f, nil)
+	temp, err := target.maintenanceConfig(ctx, f)
 	check(err)
-	defer clear(n.key)
-	for _, value := range [][]byte{key, n.key, []byte("UnattendedInstallConfig"), []byte("DiscoveryIdentityConfig"), []byte("DiscoveryServiceConfig"), []byte("machine:")} {
+
+	for _, value := range [][]byte{laptopKey, []byte("UnattendedInstallConfig"), []byte("DiscoveryIdentityConfig"), []byte("DiscoveryServiceConfig"), []byte("machine:")} {
 		if bytes.Contains(temp, value) {
 			t.Fatal("leaked install data into GRUB")
 		}
+	}
+	if !bytes.Contains(temp, key) {
+		t.Fatal("direct GRUB boot missing permanent node key")
 	}
 	data, err := target.installConfig(ctx, f)
 	check(err)
@@ -154,6 +159,52 @@ func TestEnrollmentConfiguration(t *testing.T) {
 		Routes: []talos.Route{{Link: "wg0", Index: 2, Destination: prefix, Source: netip.MustParseAddr(target.node.Address),
 			Table: "main", Type: "unicast", Scope: "link", Protocol: "static", Priority: 1024}},
 	}
+	t.Run("restart in maintenance", func(t *testing.T) {
+		guest := target
+		sshKey := []byte("test provisioning key")
+		guest.provisioning = &machine.Provisioning{SSH: machine.SSH{Key: "ssh", Address: "192.0.2.3"}}
+		guest.from.PublicKey = peer
+		f := f
+		f.BootID = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+		f.Identity.UUID = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+		f.Identity.Bytes = 1 << 30
+		f.GuestAddress, f.Link.PrefixLength = "192.0.2.3", 24
+		before := guest.attempt(f, sha256.Sum256(data))
+		evidence, err := guest.sealInspection(sha256.Sum256(sshKey), before)
+		if err != nil {
+			t.Fatal(err)
+		}
+		info := base64.StdEncoding.EncodeToString(evidence)
+		guest.node.Revision = "new-publication"
+		guest.machineRev.uid = "fresh-inventory"
+		recovered, err := guest.recoverInspection(ctx, info)
+		if err != nil {
+			t.Fatal(err)
+		}
+		live := *o
+		live.BootID = "cccccccc-cccc-cccc-cccc-cccccccccccc"
+		live.Metal, live.Release, live.UUID, live.Stage = true, debian.Version, f.Identity.UUID, "maintenance"
+		live.Disks = []talos.Disk{{Path: f.Identity.Disk, Size: uint64(f.Identity.Bytes), Writable: true}}
+		live.Addresses = append(live.Addresses, talos.Address{Link: "eth0", Index: 1, Prefix: netip.MustParsePrefix("192.0.2.3/24")})
+		if !recovered.matches(&guest) || recovered.submitted || recovered.installHash != before.installHash {
+			t.Fatal("invalid recovery")
+		}
+		if err = recovered.maintenance(&live); err != nil {
+			t.Fatal(err)
+		}
+		live.Disks[0].Size++
+		if recovered.maintenance(&live) == nil {
+			t.Fatal("changed disk accepted")
+		}
+		evidence[0] ^= 1
+		if _, err = guest.recoverInspection(ctx, base64.StdEncoding.EncodeToString(evidence)); err == nil {
+			t.Fatal("tampered inspection accepted")
+		}
+		guest.Machine = "another"
+		if _, err = guest.recoverInspection(ctx, info); err == nil {
+			t.Fatal("cross-machine evidence accepted")
+		}
+	})
 	change, err := target.compare(ctx, o)
 	check(err)
 	if change != nil {
@@ -259,50 +310,41 @@ func TestEnrollmentConfiguration(t *testing.T) {
 			if _, err := guest.relayForBoot(ctx, nil); err == nil {
 				t.Fatal("missing relay enrollment accepted")
 			}
-			if _, _, err := guest.maintenanceConfig(ctx, f, nil); err == nil {
-				t.Fatal("outbound guest accepted without relay")
-			}
-			f := f
-			f.GuestAddress, f.Link.Gateway, f.Link.PrefixLength = "192.0.2.3", "192.0.2.1", 24
-			overlap := f
-			overlap.GuestAddress = maintenanceGuest
-			if _, _, err := guest.maintenanceConfig(ctx, overlap, relay); err == nil {
-				t.Fatal("overlapping maintenance subnet accepted")
-			}
-			payload, n, err := guest.maintenanceConfig(ctx, f, relay)
+			payload, err := guest.maintenanceConfig(ctx, f)
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer clear(n.key)
 			defer clear(payload)
 			guestKey, err := privateKey(ctx, guest.node)
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer clear(guestKey)
-			for _, forbidden := range [][]byte{key, laptopKey, n.key, []byte("machine:"), []byte("UnattendedInstallConfig")} {
+			for _, forbidden := range [][]byte{key, laptopKey, []byte("machine:"), []byte("UnattendedInstallConfig")} {
 				if bytes.Contains(payload, forbidden) {
 					t.Fatal("unexpected key or installation directive in relay handoff")
 				}
 			}
 			guestDocs, err := parse(payload)
-			if err != nil || guestDocs.find("WireguardConfig", "wg1") == nil || guestDocs.find("WireguardConfig", "wg0") == nil {
+			if err != nil || guestDocs.find("WireguardConfig", "wg1") != nil || guestDocs.find("WireguardConfig", "wg0") == nil {
 				t.Fatalf("missing transport: %v", err)
 			}
 			carrier := guestDocs.find("WireguardConfig", "wg0")
-			if text(carrier, "privateKey") != string(bytes.TrimSpace(guestKey)) || !n.relayed {
+			if text(carrier, "privateKey") != string(bytes.TrimSpace(guestKey)) {
 				t.Fatal("missing node identity")
 			}
-			peers := list(carrier, "peers")
-			if len(peers) != 1 || text(peers[0].(object), "publicKey") != relay.node.PublicKey || text(peers[0].(object), "endpoint") != relay.node.Endpoint {
-				t.Fatal("wrong relay peer")
+			installed, err := guest.installConfig(ctx, f)
+			if err != nil {
+				t.Fatal(err)
 			}
-			if n.from.Topology.Peers[0].Endpoint != "10.68.0.4:51821" {
-				t.Fatal("expected declared guest address")
+			defer clear(installed)
+			permanent, err := parse(installed)
+			if err != nil || !reflect.DeepEqual(carrier, permanent.find("WireguardConfig", "wg0")) {
+				t.Fatal("GRUB and installed topologies differ")
 			}
 			apiRule := guestDocs.find("NetworkRuleConfig", "chomage-talos")
-			if !reflect.DeepEqual(apiRule, rule("chomage-talos", "tcp", []any{object{"subnet": maintenanceClient + "/32"}}, apiPort)) {
-				t.Fatal("maintenance API must require the inner tunnel")
+			if !reflect.DeepEqual(apiRule, rule("chomage-talos", "tcp", []any{object{"subnet": guest.from.Topology.Address}}, apiPort)) {
+				t.Fatal("maintenance API must allow only the management member")
 			}
 
 			return
@@ -419,17 +461,7 @@ func TestWireGuardPeerDiagnostics(t *testing.T) {
 	}
 }
 
-func TestMaintenanceCertificatePin(t *testing.T) {
-	var n bootNetwork
-	if n.verify(tls.ConnectionState{}) == nil {
-		t.Fatal("missing certificate accepted")
-	}
-	cs := tls.ConnectionState{PeerCertificates: []*x509.Certificate{{Raw: []byte("first")}}}
-	if n.verify(cs) != nil || n.verify(cs) != nil {
-		t.Fatal("stable certificate rejected")
-	}
-	cs.PeerCertificates[0].Raw[0] = 'X'
-	if n.verify(cs) == nil {
-		t.Fatal("changed certificate accepted")
-	}
+func temporaryKey() ([]byte, string, error) {
+	k, err := wgtypes.GeneratePrivateKey()
+	return []byte(k.String()), k.PublicKey().String(), err
 }

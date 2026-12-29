@@ -149,10 +149,7 @@ those routed through a relay. The library never falls back to a host
 route. Opening the network or a UDP connection does not prove reachability.
 
 Callers close their own connections. Run cancellation or cleanup releases
-the devices. A temporary GRUB handoff uses its own disposable key pair
-and device. For an indirect management route, [RelayMember](../packages/network/route.go)
-resolves the next hop from the published /32 and peer key. The workstation borrows the management
-member's existing device for the outer route. A separate userspace
-WireGuard session carries authenticated maintenance traffic over that
-device. Its link-local addresses are private to the session. Closing the
-session leaves the member device available to other callers.
+the devices. GRUB maintenance and installed Talos use the same published
+routes and member identities. [RelayMember](../packages/network/route.go)
+resolves the selected next hop by matching the destination /32 and peer
+public key within the same publication.
