@@ -1,6 +1,6 @@
 # Repository and Package
 
-A cluster-scoped Repository names an OCI registry path. Each cluster-scoped Package selects one chart, an exact tag and optional Helm values. Use `main` to follow operator updates or copy `sha-<full Git commit>` from the workflow summary to select a specific build. Both tags point to the same chart at publication. The internal Helm version is not a registry tag.
+A cluster-scoped Repository names an OCI registry path. Each cluster-scoped Package selects one chart, an exact tag and optional Helm values. Use a published chart version from the operator workflow summary in place of the example tag.
 
 ```yaml
 apiVersion: packages.chomage.dev/v1
@@ -18,7 +18,7 @@ spec:
   repositoryRef:
     name: official
   chart: chomage-operator
-  version: "main"
+  version: "0.1.42"
   values:
     identity:
       credential: operator
