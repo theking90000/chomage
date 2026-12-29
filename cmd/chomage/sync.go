@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"net"
@@ -13,12 +12,10 @@ import (
 	"slices"
 	"strings"
 
-	"filippo.io/age"
 	"go.yaml.in/yaml/v4"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 
-	"github.com/theking90000/chomage/packages/cryptography"
 	"github.com/theking90000/chomage/packages/git/editor"
 )
 
@@ -50,33 +47,39 @@ func (w *wizard) operator(sync bool) error {
 		}
 	}
 	r, err := w.Get(pkg)
-	if errors.Is(err, editor.ErrNotFound) {
-		return w.addOperator(name, sync)
-	}
-	if err != nil {
+	exists := err == nil
+	if !exists && !errors.Is(err, editor.ErrNotFound) {
 		return err
 	}
-	if r.Spec()["chart"] != "chomage-operator" {
-		return errors.New("unexpected chart in Package/chomage-operator")
+	var fields spec
+	if exists {
+		fields = r.Spec()
+		if fields["chart"] != "chomage-operator" {
+			return errors.New("unexpected chart in Package/chomage-operator")
+		}
 	}
 	_, err = w.Get(id("git", "GitSync", name+"-sync"))
-	if err == nil {
-		return w.loadSync(name, r.Spec())
-	}
-	if !errors.Is(err, editor.ErrNotFound) {
+	hasSync := err == nil
+	if !hasSync && !errors.Is(err, editor.ErrNotFound) {
 		return err
 	}
-	if !sync && !w.yes("Operator already configured. Add Git synchronization?", false) {
-		fmt.Fprintln(w.out, "✓ Operator already configured.")
+	if hasSync {
+		if err := w.loadSync(name, fields); err != nil {
+			return err
+		}
+		return w.shareExisting(name)
+	}
+	if err := w.prepareOperator(name, fields); err != nil {
+		return err
+	}
+	if !exists {
+		return w.addOperator(name, sync)
+	}
+	if !sync && !w.yes("Operator configured. Add Git synchronization?", false) {
 		return w.err
 	}
-	fields := r.Spec()
 	w.beside = &pkg
-	if err = w.newSync(name, fields); err != nil {
-		return err
-	}
-	w.created = append(w.created, pkg)
-	return w.Patch(pkg, spec{"values": fields["values"]})
+	return w.newSync(name)
 }
 
 func operatorIdentity(fields spec) string {
@@ -84,19 +87,6 @@ func operatorIdentity(fields spec) string {
 	identity, _ := values["identity"].(spec)
 	name, _ := identity["credential"].(string)
 	return name
-}
-
-func (w *wizard) decrypt(name string, key age.Identity) ([]byte, error) {
-	r, err := w.Get(id("credentials", "Credential", name))
-	if err != nil {
-		return nil, fmt.Errorf("Credential/%s: %w", name, err)
-	}
-	encoded, _ := r.Spec()["encrypted"].(string)
-	data, err := base64.StdEncoding.DecodeString(encoded)
-	if err != nil {
-		return nil, errors.New("invalid encrypted credential")
-	}
-	return cryptography.Decrypt(data, key)
 }
 
 func (w *wizard) loadSync(name string, fields spec) error {
@@ -114,16 +104,10 @@ func (w *wizard) loadSync(name string, fields spec) error {
 	if err != nil || !strings.HasPrefix(remote, "ssh://") || !validBranch(branch) {
 		return errors.New("check GitSync SSH URL and branch")
 	}
-	raw, err := w.decrypt(name+"-operator", w.personal)
-	if err != nil {
+	if err := w.loadOperatorKey(name); err != nil {
 		return err
 	}
-	defer clear(raw)
-	op, err := age.ParseHybridIdentity(string(raw))
-	if err != nil {
-		return errors.New("invalid operator identity")
-	}
-	data, err := w.decrypt(name+"-deploy", op)
+	data, err := w.decrypt(name+"-deploy", w.op)
 	if err != nil {
 		return err
 	}
@@ -147,17 +131,7 @@ func (w *wizard) plan(remote, branch, name string, key []byte, create bool) erro
 	return nil
 }
 
-func (w *wizard) newSync(name string, fields spec) error {
-	values, _ := fields["values"].(spec)
-	if values == nil {
-		values = spec{}
-	}
-	if _, exists := values["identity"]; exists {
-		return errors.New("operator identity already configured, review before adding GitSync")
-	}
-	if _, err := w.Get(id("git", "GitSync", name+"-sync")); err == nil {
-		return errors.New("GitSync already exists, review it before adding an operator")
-	}
+func (w *wizard) newSync(name string) error {
 	remote, create, err := w.repository(name)
 	if err != nil {
 		return err
@@ -182,24 +156,12 @@ func (w *wizard) newSync(name string, fields spec) error {
 	if err != nil {
 		return err
 	}
-	op, err := age.GenerateHybridIdentity()
-	if err != nil {
-		return err
-	}
-	if err = w.credential(name+"-operator", []byte(op.String())); err != nil {
-		return err
-	}
-	values["identity"] = spec{"credential": name + "-operator"}
-	fields["values"] = values
 	data, err := yaml.Dump(spec{"identity": string(key), "known_hosts": string(hosts)})
 	if err != nil {
 		return err
 	}
 	defer clear(data)
-	personal := w.recipient
-	w.recipient = op.Recipient()
-	defer func() { w.recipient = personal }()
-	if err = w.credential(name+"-deploy", data); err != nil {
+	if err = w.credential(name+"-deploy", data, w.op.Recipient()); err != nil {
 		return err
 	}
 	return w.add(id("git", "GitSync", name+"-sync"), spec{"url": remote, "branch": branch, "interval": "5m", "credentials": name + "-deploy"})

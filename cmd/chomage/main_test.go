@@ -1,11 +1,13 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/pem"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -22,6 +24,7 @@ import (
 	"github.com/theking90000/chomage/packages/chart"
 	"github.com/theking90000/chomage/packages/compose"
 	"github.com/theking90000/chomage/packages/credentials"
+	"github.com/theking90000/chomage/packages/cryptography"
 	"github.com/theking90000/chomage/packages/etcd"
 	source "github.com/theking90000/chomage/packages/git"
 	"github.com/theking90000/chomage/packages/git/editor"
@@ -174,7 +177,24 @@ func TestSetup(t *testing.T) {
 	if !bytes.Equal(deploy, key) {
 		t.Fatal("imported deploy key changed")
 	}
-	invoke(t, "credential add", "5", pass, "backup", path, "y")
+	s = invoke(t, "credential add", "5", pass, "backup", path, "", "y")
+	w := unlocked(t, s, pass)
+	for _, name := range []string{"prod-secret", "prod-trust", "workstation-wireguard", "node01-wireguard", "node02-wireguard", "node01-ssh", "node02-ssh", "backup"} {
+		admin, err := w.decrypt(name, w.personal)
+		check(t, err)
+		shared, err := w.decrypt(name, w.op)
+		check(t, err)
+		if !bytes.Equal(admin, shared) {
+			t.Fatalf("different plaintext for %s", name)
+		}
+	}
+	for _, name := range []string{"prod-talos", "prod-etcd", "prod-kubernetes", "prod-operator"} {
+		_, err := w.decrypt(name, w.personal)
+		check(t, err)
+		if _, err = w.decrypt(name, w.op); !errors.Is(err, cryptography.ErrNoMatchingIdentity) {
+			t.Fatalf("expected personal access only for %s", name)
+		}
+	}
 	invoke(t, "identity create", "6", "other", pass, pass, "y")
 	groups := map[string][]string{
 		"identities.yaml": {"Identity/personal", "Identity/other", "Credential/backup"},
@@ -322,5 +342,82 @@ func TestGeneratedSSHKeys(t *testing.T) {
 		if bytes.Contains(data, []byte("PRIVATE KEY")) {
 			t.Fatal("plaintext private key in", entry.Name())
 		}
+	}
+}
+
+func unlocked(t *testing.T, s *editor.Session, pass string) *wizard {
+	t.Helper()
+	w := &wizard{Session: s, in: bufio.NewReader(strings.NewReader(pass + "\n")), out: io.Discard}
+	check(t, w.unlock())
+	check(t, w.loadOperatorKey("prod"))
+	return w
+}
+
+func TestOperatorMigration(t *testing.T) {
+	repo(t)
+	const pass = "test-password"
+	s := invoke(t, "init", "2", "", "", pass, pass, "", "y", "", "192.0.2.10", "", "y", "", "", "y", "", "", "main", "n", "y")
+	w := unlocked(t, s, pass)
+	pkg := id("packages", "Package", "chomage-operator")
+	r, err := s.Get(pkg)
+	check(t, err)
+	if operatorIdentity(r.Spec()) != "prod-operator" {
+		t.Fatal("missing identity without GitSync")
+	}
+	// Recreate a pre-delegation repository with one independently shared value.
+	check(t, s.Delete(id("credentials", "Credential", "prod-operator")))
+	check(t, s.Patch(pkg, spec{"values": spec{"identity": nil, "extra": "preserved"}}))
+	other, err := age.GenerateHybridIdentity()
+	check(t, err)
+	original := map[string][]byte{}
+	for _, name := range []string{"prod-secret", "prod-trust", "workstation-wireguard", "node01-wireguard", "node01-ssh"} {
+		raw, err := w.decrypt(name, w.personal)
+		check(t, err)
+		original[name] = raw
+		recipients := []age.Recipient{w.personal.Recipient()}
+		if name == "prod-trust" {
+			recipients = append(recipients, other.Recipient())
+		}
+		fields, err := encrypted(raw, recipients...)
+		check(t, err)
+		check(t, s.Patch(id("credentials", "Credential", name), fields))
+	}
+	patch, err := s.ToDiff()
+	check(t, err)
+	_, err = git(patch, "apply", "--index", "-")
+	check(t, err)
+	_, err = git(nil, "commit", "-m", "legacy setup")
+	check(t, err)
+	invoke(t, "operator add", "3", pass, "y", "n", "n")
+	s = invoke(t, "operator add", "4", pass, "y", "n", "y")
+	w = unlocked(t, s, pass)
+	r, err = s.Get(pkg)
+	check(t, err)
+	if operatorIdentity(r.Spec()) != "prod-operator" || r.Spec()["values"].(spec)["extra"] != "preserved" {
+		t.Fatal("incorrect package migration")
+	}
+	for name, want := range original {
+		reader := w.op
+		if name == "prod-trust" {
+			reader = other
+			if _, err = w.decrypt(name, w.op); !errors.Is(err, cryptography.ErrNoMatchingIdentity) {
+				t.Fatal("changed custom recipients")
+			}
+		}
+		for _, key := range []*age.HybridIdentity{w.personal, reader} {
+			got, err := w.decrypt(name, key)
+			check(t, err)
+			if !bytes.Equal(got, want) {
+				t.Fatalf("changed value of %s", name)
+			}
+		}
+	}
+	invoke(t, "operator add", "4", pass, "n")
+	if err := w.prepareOperator("prod", spec{"values": spec{"identity": spec{"credential": "custom"}}}); err == nil {
+		t.Fatal("accepted custom identity")
+	}
+	check(t, s.Delete(id("credentials", "Credential", "prod-operator")))
+	if err := w.prepareOperator("prod", r.Spec()); err == nil {
+		t.Fatal("replaced a missing referenced identity")
 	}
 }
