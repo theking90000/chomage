@@ -1,48 +1,43 @@
 # Agents and packages
 
-An agent is responsible for a result. A package provides a capability, such as managing private connections or reading encrypted credentials. A [distribution](distributions.md) combines those capabilities.
+A package gives Chomage a particular capability. For example, the Network package lets you describe a private network. Its agent works out the connections each member needs.
 
-## Sharing information
+## Private connections
 
-Agents can cooperate through a shared collection of resources. Each agent reads the information it needs and makes its own decisions.
-
-```text
-             Shared resources
-      +---------------------------+
-      | Network      Machine      |
-      | Members      Enrollment   |
-      | Connections  Roles        |
-      +---------------------------+
-          ^   |             |
-          |   v             v
-       Network agent   Enrollment agent
-                            |
-                            v
-                          Server
-```
-
-The Network agent can work out the connections for every member without signing in to a server. The Enrollment agent needs both that information and permission to manage the machine. Knowing the server's address alone grants no access.
-
-## Combining agents
-
-A group of agents can itself act as one agent. For example, you can think of managing a cluster as one responsibility, then look inside it to see the individual jobs.
+You choose a private address for each machine. Chomage uses those addresses and the keys you supply to configure encrypted WireGuard connections.
 
 ```text
-       Manage the installation
-                  |
-        +---------+---------+
-        |                   |
-   Private network     Cluster setup
-                            |
-                    +-------+-------+
-                    |               |
-                Machines       Cluster tools
+       Private network "home"
+
+     desk         10.70.0.1
+     cedar        10.70.0.2
+     pine         10.70.0.3
 ```
 
-This diagram groups responsibilities. The agents can share information across branches. A machine can depend on its network even though the two belong to different branches.
+If two machines can only make outgoing connections, you can designate a third machine to relay traffic between them. See [NetworkMember](resources/networking.chomage.dev/network-member.md) for the connection settings.
 
-## Access
+## Machines and roles
 
-Each agent needs permission for its own work. An agent that can read a network description may have no access to the private keys. An agent that can inspect a server may still need your approval to install an operating system.
+You can give several machines the same job. In a Kubernetes cluster, the **control plane** manages the cluster and **workers** provide capacity for workloads.
 
-See [Credential](resources/credentials.chomage.dev/credential.md) and [Identity](resources/credentials.chomage.dev/identity.md) for how access to protected values is supplied.
+```text
+       Cluster "grove"
+              |
+       +------+------+
+       |             |
+  Control plane    Workers
+       |             |
+     cedar       +---+---+
+                 |       |
+               pine     ash
+```
+
+Here, `pine` and `ash` share a worker configuration. Each has its own network address and login details. Chomage uses the shared role and the individual machine settings to configure Talos Linux on each server.
+
+An [enrollment](resources/talos.chomage.dev/talos-enrollment.md) assigns a role to a machine. **Installing Talos erases the system disk and requires your approval.**
+
+## Access and recovery
+
+You can refer to an encrypted key by name wherever it is needed. A [Credential](resources/credentials.chomage.dev/credential.md) holds the encrypted value. An [Identity](resources/credentials.chomage.dev/identity.md) can unlock it.
+
+Keep a copy of your setup, the keys needed to recover access and backups of your data somewhere you can reach independently of the cluster.

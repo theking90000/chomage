@@ -1,68 +1,39 @@
 # Chomage
 
-Chomage is a multi-agent system that continuously reconciles your infrastructure with the state you describe.
+Chomage lets you manage your infrastructure as a whole. You describe the machines you have, how they should connect and the role of each machine. Chomage checks the actual setup against that description and brings the two into agreement.
 
-You can treat machines in different places as a single installation. For example, a server at home and a rented server can share a private network and belong to the same cluster.
+## One installation across several locations
 
-```text
-              Cluster "grove"
-       +---------------------------+
-       |                           |
-       |    cedar          pine    |
-       |   at home        rented   |
-       |      |              |     |
-       +------|--------------|-----+
-              |              |
-       -------+--------------+------
-           Private network "home"
-```
-
-The cluster tells you which machines work together. The network tells you how they reach one another. Each has its own description, so a connection to the network can also belong to a machine outside the cluster.
-
-## One description, several agents
-
-A **resource** describes one part of your infrastructure. An **agent** looks after a particular condition. Several agents can use the same resource for different purposes.
-
-For example, you give a server a private address once. The agent responsible for the network uses it to work out how other machines can reach the server. The agent responsible for the server uses that information to configure its connections.
+You can start with one server at home. If you also rent a server, the two can work together as a **cluster** over a private network.
 
 ```text
-       Your description
-              |
-              v
-       Network members
-              |
-              v
-        Network agent
-              |
-              v
-    Connections for each member
-              |
-              v
-       Enrollment agent <---- Machine and role
-              |
-              v
-        Actual server
+             Cluster "grove"
+      +---------------------------+
+      |                           |
+      |    cedar          pine    |
+      |   at home        rented   |
+      |      |              |     |
+      +------|--------------|-----+
+             |              |
+      -------+--------------+------
+          Private network "home"
+             |
+           desk
+      Management access
 ```
 
-## Reconciliation
+Here, `cedar` and `pine` belong to the same cluster. Your computer uses a third connection, `desk`, to manage both servers without joining the cluster.
 
-Each agent compares what you want with what it can observe. It corrects differences within its authority and checks the result. This is called **reconciliation**.
+## Describe shared settings once
 
-```text
-    Desired state
-          |
-          v
-        Compare <----- Observe
-          |               ^
-          +-- differs --> Act
-          |
-          +-- matches --> Done
-```
+Each part of your setup has a name. For example, you can describe the network `home` once and use its name wherever a machine needs to join it. Each machine keeps its own address and key.
 
-A server that stops responding may still be configured correctly. If an agent cannot verify its state, it reports what remains uncertain. Other agents can continue work that does not depend on that server.
+Chomage calls these descriptions **resources**. The [resource reference](resources/README.md) shows the choices available for each one.
 
-## Putting the system together
+## Keeping the installation in sync
 
-See [Agents and packages](packages.md) for how responsibilities fit together. [Distributions](distributions.md) select which agents work together and which resources they can see.
+Chomage is a multi-agent system. Each **agent** looks after one part of your setup. Together they check what is in place, correct differences and verify the result. This ongoing process is called **reconciliation**.
 
-The [resource API](resources/README.md) describes each part of the system, the choices you can make and how to connect them by name.
+For example, when a new machine joins a private network, existing machines may also need to accept connections from it. Chomage works out which connections need updating from the same network description.
+
+[Agents and packages](packages.md) covers the work you can entrust to Chomage. [Distributions](distributions.md) explains which work you initiate and which runs continuously.

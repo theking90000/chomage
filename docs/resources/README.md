@@ -1,60 +1,46 @@
 # Resource API
 
-A resource describes one part of your setup. The API is the set of names and fields Chomage understands. You can read the examples here without knowing a programming language.
+Each resource describes one part of your installation. Use the same name to refer to it wherever you need it.
 
-## How resources fit together
+## One server
 
-An arrow points to a resource named by the one on its left. Start with an enrollment to see how a server gets its role and address.
+In the examples, `cedar` is a server at home. Its [enrollment](talos.chomage.dev/talos-enrollment.md) brings together three choices.
 
 ```text
-TalosEnrollment
-  |
-  +--> Machine
-  |      +--> Credential
-  |
-  +--> NetworkMember
-  |      +--> Network
-  |      +--> Credential
-  |
-  +--> TalosConfiguration
-         +--> Cluster
-         +--> EtcdConfiguration
-         +--> KubernetesConfiguration
+           cedar-control
+                 |
+     +-----------+-----------+
+     |           |           |
+  Machine     Network       Role
+              member
+     |           |           |
+   cedar       cedar      control
 ```
 
-Several machines can use the same configuration. Each has its own enrollment and network member.
+- [Machine](chomage.dev/machine.md) identifies the server and supplies its SSH connection details.
+- [NetworkMember](networking.chomage.dev/network-member.md) gives it a private address on the network `home`.
+- [TalosConfiguration](talos.chomage.dev/talos-configuration.md) assigns it a control-plane role in the cluster `grove`.
 
-## Reading an example
+The machine and network member both use the name `cedar`. The enrollment links them explicitly, so you can also give them different names.
 
-```yaml
-apiVersion: chomage.dev/v1
-kind: Machine
-metadata:
-  name: cedar
-spec:
-  provisioning:
-    ssh:
-      address: 192.0.2.10
-      user: root
-      key: cedar-ssh
+## Shared settings
+
+A second server, `pine`, joins the same network and cluster as a worker. It needs its own address and key. Both servers use the Kubernetes settings named `grove-services`.
+
+```text
+   cedar                       pine
+     |                           |
+  control                      worker
+     |                           |
+     +---- grove-services -------+
+           Kubernetes settings
 ```
 
-This example names a server `cedar` and tells Chomage how to reach it for installation. The format is called YAML. Indentation shows which settings belong together.
+Changing the Kubernetes version in `grove-services` affects both servers. Changing the SSH address on `cedar` affects only that machine.
 
-| Field | Meaning |
-| --- | --- |
-| `apiVersion` | Which set of definitions to use. Copy it from the example for that kind. |
-| `kind` | What you are describing. |
-| `metadata.name` | The name other resources use to refer to it. |
-| `spec` | Settings for this resource. Here they describe the SSH connection. |
+## API groups
 
-Every kind listed here applies across the whole inventory, the collection of resources for one setup. Leave out `metadata.namespace`. Names must be unique within a kind. A Machine and a NetworkMember can both be called `cedar`.
-
-## Resources by API group
-
-The part before `/v1` in `apiVersion` tells you which group a resource belongs to. For example, both Network and NetworkMember use `networking.chomage.dev/v1`.
-
-The examples describe one setup. Replace the sample addresses, keys, cluster identifiers and images with your own values.
+Choose a resource below for its fields, examples and constraints. The group name is the part of `apiVersion` before `/v1`.
 
 ### chomage.dev
 
