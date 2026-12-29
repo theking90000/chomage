@@ -31,6 +31,9 @@ import (
 // Exercise the boundary between two native Talos configurations. Only the
 // permanent one may contain cluster material or an installation directive.
 func TestEnrollmentConfiguration(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test")
+	}
 	check := func(err error) {
 		t.Helper()
 		if err != nil {

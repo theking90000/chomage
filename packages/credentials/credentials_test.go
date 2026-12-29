@@ -29,6 +29,9 @@ func (f consumer) Reconcile(ctx context.Context) (base.Result, error) {
 }
 
 func TestCredential(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test")
+	}
 	key, err := age.GenerateHybridIdentity()
 	if err != nil {
 		t.Fatal(err)

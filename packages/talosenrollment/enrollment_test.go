@@ -24,6 +24,9 @@ func (o *observer) Reconcile(ctx context.Context) (base.Result, error) {
 }
 
 func TestEnrollmentDefinition(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test")
+	}
 	var host server.Reconciler
 	defer host.Destroy()
 	var reader observer

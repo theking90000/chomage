@@ -24,6 +24,9 @@ type round func(context.Context) (base.Result, error)
 func (f round) Reconcile(ctx context.Context) (base.Result, error) { return f(ctx) }
 
 func TestBootstrapAndHandoff(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test")
+	}
 	// The ephemeral source must never supply a UID or status for the cluster.
 	var intent publish.Declarations
 	if err := intent.Decode(`apiVersion: packages.chomage.dev/v1

@@ -36,6 +36,9 @@ func (i *inventory) Reconcile(ctx context.Context) (base.Result, error) {
 }
 
 func TestCurrent(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test")
+	}
 	check := func(err error) {
 		t.Helper()
 		if err != nil {

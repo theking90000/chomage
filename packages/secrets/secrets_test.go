@@ -29,6 +29,9 @@ func (f testPass) Reconcile(ctx context.Context) (base.Result, error) {
 }
 
 func TestRotateAndRepair(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test")
+	}
 	var host server.Reconciler
 	defer host.Destroy()
 	ctx := server.WithChild(t.Context(), compose.Sequential{credentials.New(), testPass(func(ctx context.Context) {
