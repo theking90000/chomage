@@ -1,4 +1,4 @@
-package main
+package firewall
 
 import (
 	"context"
@@ -9,6 +9,7 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 
 	"github.com/theking90000/chomage/base"
+	"github.com/theking90000/chomage/runner"
 )
 
 type pass func(context.Context)
@@ -29,11 +30,10 @@ func TestFirewallRollout(t *testing.T) {
 		drained := make(chan struct{})
 		cleanup := make(chan struct{})
 		start := func(ctx context.Context, work pass) {
-			go func() {
-				if err := runOperator(ctx, leases, pass(func(context.Context) {}), work); err != nil && ctx.Err() == nil {
-					t.Error(err)
-				}
-			}()
+			t.Helper()
+			if err := Start(ctx, leases, work); err != nil {
+				t.Fatal(err)
+			}
 		}
 		start(old, func(ctx context.Context) {
 			close(writing)
@@ -76,8 +76,11 @@ func TestFirewallCannotStarveOperator(t *testing.T) {
 				expired++
 			}
 		})
+		if err := Start(t.Context(), leases, stalled); err != nil {
+			t.Fatal(err)
+		}
 		go func() {
-			if err := runOperator(t.Context(), leases, root, stalled); err != nil && t.Context().Err() == nil {
+			if err := runner.RunContinuously(t.Context(), root, 30*time.Second, 5*time.Minute); err != nil && t.Context().Err() == nil {
 				t.Error(err)
 			}
 		}()
