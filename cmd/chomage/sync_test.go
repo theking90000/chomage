@@ -60,7 +60,12 @@ func TestAddSyncLater(t *testing.T) {
 	identity := id("credentials", "Credential", "prod-operator")
 	before, err := initial.Get(identity)
 	check(t, err)
-	invoke(t, "operator add", "3", pass, "", "", "0.1.42", "n", "y")
+	configured := invoke(t, "operator add", "3", pass, "", "", "0.1.42", "n", "y")
+	pkg, err := configured.Get(id("packages", "Package", "chomage-operator"))
+	check(t, err)
+	if operatorIdentity(pkg.Spec()) != "prod-operator" {
+		t.Fatal("missing operator identity without GitSync")
+	}
 	_, err = git(nil, "branch", "-m", "infra")
 	check(t, err)
 	_, err = git(nil, "remote", "add", "origin", "https://github.com/team/prod")

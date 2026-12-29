@@ -46,36 +46,28 @@ func (w *wizard) operator(sync bool) error {
 			return fmt.Errorf("custom %s/%s already configured, review it manually", k.Kind, k.Name)
 		}
 	}
+	if err := w.loadOperatorKey(name); err != nil {
+		return err
+	}
 	r, err := w.Get(pkg)
-	exists := err == nil
-	if !exists && !errors.Is(err, editor.ErrNotFound) {
-		return err
-	}
-	var fields spec
-	if exists {
-		fields = r.Spec()
-		if fields["chart"] != "chomage-operator" {
-			return errors.New("unexpected chart in Package/chomage-operator")
-		}
-	}
-	_, err = w.Get(id("git", "GitSync", name+"-sync"))
-	hasSync := err == nil
-	if !hasSync && !errors.Is(err, editor.ErrNotFound) {
-		return err
-	}
-	if hasSync {
-		if err := w.loadSync(name, fields); err != nil {
-			return err
-		}
-		return w.shareExisting(name)
-	}
-	if err := w.prepareOperator(name, fields); err != nil {
-		return err
-	}
-	if !exists {
+	if errors.Is(err, editor.ErrNotFound) {
 		return w.addOperator(name, sync)
 	}
-	if !sync && !w.yes("Operator configured. Add Git synchronization?", false) {
+	if err != nil {
+		return err
+	}
+	if r.Spec()["chart"] != "chomage-operator" || operatorIdentity(r.Spec()) != name+"-operator" {
+		return errors.New("unexpected chart or identity in Package/chomage-operator")
+	}
+	_, err = w.Get(id("git", "GitSync", name+"-sync"))
+	if err == nil {
+		return w.loadSync(name, r.Spec())
+	}
+	if !errors.Is(err, editor.ErrNotFound) {
+		return err
+	}
+	if !sync && !w.yes("Operator already configured. Add Git synchronization?", false) {
+		fmt.Fprintln(w.out, "✓ Operator already configured.")
 		return w.err
 	}
 	w.beside = &pkg
@@ -132,6 +124,9 @@ func (w *wizard) plan(remote, branch, name string, key []byte, create bool) erro
 }
 
 func (w *wizard) newSync(name string) error {
+	if _, err := w.Get(id("git", "GitSync", name+"-sync")); !errors.Is(err, editor.ErrNotFound) {
+		return errors.New("cannot add GitSync, check existing declarations")
+	}
 	remote, create, err := w.repository(name)
 	if err != nil {
 		return err

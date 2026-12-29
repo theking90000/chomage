@@ -238,19 +238,42 @@ func (w *wizard) unlock() error {
 }
 
 func (w *wizard) credential(name string, data []byte, recipients ...age.Recipient) error {
-	fields, err := encrypted(data, recipients...)
+	sealed, err := cryptography.Encrypt(data, recipients...)
 	if err != nil {
 		return err
 	}
-	return w.add(id("credentials", "Credential", name), fields)
+	return w.add(id("credentials", "Credential", name), spec{"encrypted": base64.StdEncoding.EncodeToString(sealed)})
 }
 
-func encrypted(data []byte, recipients ...age.Recipient) (spec, error) {
-	sealed, err := cryptography.Encrypt(data, recipients...)
+func (w *wizard) createOperatorKey(name string) error {
+	op, err := age.GenerateHybridIdentity()
 	if err != nil {
-		return nil, err
+		return err
 	}
-	return spec{"encrypted": base64.StdEncoding.EncodeToString(sealed)}, nil
+	raw := []byte(op.String())
+	defer clear(raw)
+	if err := w.credential(name+"-operator", raw, w.personal.Recipient()); err != nil {
+		return err
+	}
+	w.op = op
+	return nil
+}
+
+func (w *wizard) loadOperatorKey(name string) error {
+	if w.op != nil {
+		return nil
+	}
+	raw, err := w.decrypt(name+"-operator", w.personal)
+	if err != nil {
+		return fmt.Errorf("unlock Credential/%s-operator: %w", name, err)
+	}
+	defer clear(raw)
+	op, err := age.ParseHybridIdentity(string(raw))
+	if err != nil || op.Recipient().String() == w.personal.Recipient().String() {
+		return errors.New("invalid or non-independent operator identity")
+	}
+	w.op = op
+	return nil
 }
 
 func (w *wizard) shared() []age.Recipient {
