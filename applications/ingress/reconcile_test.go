@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	cache "github.com/envoyproxy/go-control-plane/pkg/cache/v3"
 	xds "github.com/envoyproxy/go-control-plane/pkg/resource/v3"
+	"github.com/theking90000/chomage/base"
 	"github.com/theking90000/chomage/packages/controller"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -29,10 +31,14 @@ func check(t *testing.T, err error) {
 	}
 }
 
+func gatewayClass() *u.Unstructured {
+	return &u.Unstructured{Object: object{"apiVersion": group + "/v1", "kind": "GatewayClass", "metadata": object{"name": "chomage", "uid": "class-uid"}, "spec": object{"controllerName": controllerName}}}
+}
+
 func client() *fake.FakeDynamicClient {
 	return fake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
 		edges: "EdgeList", classes: "GatewayClassList", gateways: "GatewayList", routes: "HTTPRouteList", services: "ServiceList", endpoints: "EndpointSliceList", grants: "ReferenceGrantList", certificates: "CertificateList", bindings: "DNSBindingList", secrets: "SecretList",
-	})
+	}, gatewayClass())
 }
 
 func TestLateAPIsAndOverlappingEdges(t *testing.T) {
@@ -47,14 +53,13 @@ func TestLateAPIsAndOverlappingEdges(t *testing.T) {
 	})
 	r := reconciler{client: c, cache: cache.NewSnapshotCache(false, cache.IDHash{}, nil)}
 	run := func() { t.Helper(); _, err := r.Reconcile(ctx); check(t, err) }
-	if _, err := r.Reconcile(ctx); err == nil || r.ready.Load() {
-		t.Fatal("ready without Edge API")
+	run() // Record GatewayClass acceptance.
+	if result, err := r.Reconcile(ctx); err != nil || result.State != base.Blocked {
+		t.Fatal("missing Edge API blocked installation", err)
 	}
 	delete(missing, "edges")
 	run()
-	if !r.ready.Load() {
-		t.Fatal("empty Edge inventory should be ready")
-	}
+
 	add := func(g schema.GroupVersionResource, kind, namespace, name string, fields object) {
 		t.Helper()
 		item := &u.Unstructured{Object: fields}
@@ -84,7 +89,7 @@ func TestLateAPIsAndOverlappingEdges(t *testing.T) {
 	run()
 	g, err := c.Resource(gateways).Namespace(ns).List(ctx, meta.ListOptions{})
 	check(t, err)
-	if len(g.Items) != 2 || !r.ready.Load() {
+	if len(g.Items) != 2 {
 		t.Fatal("optional APIs blocked Gateway reconciliation")
 	}
 	verify := func(node string, listeners, clusters, keys int) {
@@ -123,6 +128,18 @@ func TestLateAPIsAndOverlappingEdges(t *testing.T) {
 	run()
 	verify("storage", 2, 2, 2)
 	verify("vps", 2, 1, 1)
+	for _, g := range []schema.GroupVersionResource{gateways, bindings, certificates} {
+		items, err := (&pass{reconciler: &r}).api(g).List(ctx, meta.ListOptions{})
+		check(t, err)
+		if len(items.Items) != 2 {
+			t.Fatal(g, len(items.Items))
+		}
+		for i := range items.Items {
+			if !meta.IsControlledBy(&items.Items[i], gatewayClass()) {
+				t.Fatal("missing GatewayClass owner", g)
+			}
+		}
+	}
 	c.ClearActions()
 	run()
 	for _, action := range c.Actions() {
@@ -130,10 +147,37 @@ func TestLateAPIsAndOverlappingEdges(t *testing.T) {
 			t.Fatalf("wrote at convergence: %v", action)
 		}
 	}
+	missing["edges"] = true
+	run()
+	verify("vps", 2, 1, 1)
+	delete(missing, "edges")
 	check(t, c.Resource(edges).Delete(ctx, "internet", meta.DeleteOptions{}))
 	run()
 	verify("vps", 0, 0, 0)
 	verify("storage", 2, 1, 1)
+
+	// The Gateway status limit must not constrain the xDS inventory.
+	edge, err := c.Resource(edges).Get(ctx, "fast", meta.GetOptions{})
+	check(t, err)
+	var members, observations []any
+	for i := 1; i <= 17; i++ {
+		name := fmt.Sprintf("node-%d", i)
+		members = append(members, object{"machine": name})
+		observations = append(observations, observation(name, fmt.Sprintf("192.0.2.%d", i)))
+	}
+	edge.Object["spec"] = object{"members": members}
+	edge.Object["status"] = object{"members": observations}
+	_, err = c.Resource(edges).Update(ctx, edge, meta.UpdateOptions{})
+	check(t, err)
+	run()
+	verify("node-17", 2, 1, 1)
+	gateway, err := c.Resource(gateways).Namespace(ns).Get(ctx, "fast", meta.GetOptions{})
+	check(t, err)
+	addresses, _, _ := u.NestedSlice(gateway.Object, "status", "addresses")
+	conditions, _, _ := u.NestedSlice(gateway.Object, "status", "conditions")
+	if len(addresses) != 16 || len(conditions) != 3 || conditions[2].(object)["type"] != "AddressesTruncated" {
+		t.Fatal(gateway.Object["status"])
+	}
 }
 
 func observation(node, ip string) object {
@@ -167,8 +211,13 @@ func TestRecoveryWithoutWatchEvents(t *testing.T) {
 	c := client()
 	var installed atomic.Bool
 	first := make(chan struct{}, 1)
+	recovered := make(chan struct{}, 1)
 	c.PrependReactor("list", "edges", func(a kt.Action) (bool, runtime.Object, error) {
 		if installed.Load() {
+			select {
+			case recovered <- struct{}{}:
+			default:
+			}
 			return false, nil, nil
 		}
 		select {
@@ -190,12 +239,10 @@ func TestRecoveryWithoutWatchEvents(t *testing.T) {
 		t.Fatal("no initial discovery")
 	}
 	installed.Store(true)
-	for !r.ready.Load() {
-		select {
-		case <-time.After(5 * time.Millisecond):
-		case <-ctx.Done():
-			t.Fatal("never became ready")
-		}
+	select {
+	case <-recovered:
+	case <-ctx.Done():
+		t.Fatal("did not retry Edge discovery")
 	}
 	cancel()
 	if err := <-done; err != nil && !errors.Is(err, context.Canceled) {
@@ -233,6 +280,22 @@ func TestLocalServiceAndPathOrder(t *testing.T) {
 	b := rules[0].backends[0]
 	if len(b.targets) != 0 || len(b.local["storage"]) != 1 || len(b.local["vps"]) != 0 {
 		t.Fatal(b)
+	}
+	mixed := route.Spec.Rules[0].DeepCopy()
+	mixed.Matches = []gw.HTTPRouteMatch{{}}
+	missing := mixed.BackendRefs[0]
+	missing.Name = "missing"
+	good, bad := int32(80), int32(20)
+	mixed.BackendRefs[0].Weight = &good
+	missing.Weight = &bad
+	mixed.BackendRefs = append(mixed.BackendRefs, missing)
+	route.Spec.Rules = []gw.HTTPRouteRule{*mixed, route.Spec.Rules[0]}
+	rules, err = r.rules(ctx, &route)
+	if err == nil || len(rules) != 4 || rules[0].backends[0].name != b.name {
+		t.Fatal("lost healthy paths", rules, err)
+	}
+	if m := rules[2]; len(m.backends) != 2 || m.backends[0].name != b.name || m.backends[1].name != invalidBackend || m.weights[0] != 80 || m.weights[1] != 20 {
+		t.Fatal(m)
 	}
 	route.Spec.Rules[0].Matches[0].Headers = []gw.HTTPHeaderMatch{{Name: "X-Test", Value: "yes"}}
 	if supported(&route) {

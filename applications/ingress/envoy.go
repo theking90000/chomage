@@ -23,6 +23,10 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
+// Real cluster names always include a namespace, service and port.
+// This name deliberately has no CDS entry so Envoy returns 500 for its share.
+const invalidBackend = "invalid-backend"
+
 type backend struct {
 	name    string
 	targets []object
@@ -64,7 +68,7 @@ func (r rule) route() object {
 	for i, b := range r.backends {
 		weighted = append(weighted, object{"name": b.name, "weight": r.weights[i]})
 	}
-	return object{"match": match, "route": object{"weighted_clusters": object{"clusters": weighted}, "timeout": "0s"}}
+	return object{"match": match, "route": object{"cluster_not_found_response_code": "INTERNAL_SERVER_ERROR", "weighted_clusters": object{"clusters": weighted}, "timeout": "0s"}}
 }
 
 func virtualHost(s site, redirect bool) object {
@@ -85,7 +89,7 @@ func chain(hosts []object) object {
 	hcm := object{
 		"@type":       typePrefix + "filters.network.http_connection_manager.v3.HttpConnectionManager",
 		"stat_prefix": "ingress", "use_remote_address": true, "normalize_path": true,
-		"route_config": object{"name": "http", "ignore_port_in_host_matching": true, "virtual_hosts": hosts},
+		"route_config": object{"name": "http", "ignore_port_in_host_matching": true, "validate_clusters": false, "virtual_hosts": hosts},
 		"http_filters": []object{{"name": "envoy.filters.http.router", "typed_config": object{"@type": typePrefix + "filters.http.router.v3.Router"}}},
 	}
 	return object{"filters": []object{{"name": "envoy.filters.network.http_connection_manager", "typed_config": hcm}}}
@@ -140,7 +144,9 @@ func (m machine) snapshot(node string) (*cache.Snapshot, error) {
 			}
 			for _, r := range s.rules {
 				for _, b := range r.backends {
-					clusters[b.name] = b
+					if b.name != invalidBackend {
+						clusters[b.name] = b
+					}
 				}
 			}
 		}

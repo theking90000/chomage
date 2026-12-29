@@ -140,6 +140,7 @@ func supported(route *gw.HTTPRoute) bool {
 
 func (r *reconciler) rules(ctx context.Context, route *gw.HTTPRoute) ([]rule, error) {
 	var rules []rule
+	var issue error
 	for _, spec := range route.Spec.Rules {
 		var entry rule
 		for _, ref := range spec.BackendRefs {
@@ -149,7 +150,9 @@ func (r *reconciler) rules(ctx context.Context, route *gw.HTTPRoute) ([]rule, er
 			}
 			b, err := r.backend(ctx, route.Namespace, ref)
 			if err != nil {
-				return nil, err
+				// Preserve this backend's weight without forwarding it to a healthy peer.
+				issue = err
+				b = backend{name: invalidBackend}
 			}
 			entry.backends = append(entry.backends, b)
 			entry.weights = append(entry.weights, weight)
@@ -180,5 +183,5 @@ func (r *reconciler) rules(ctx context.Context, route *gw.HTTPRoute) ([]rule, er
 		}
 		return len(b.path) - len(a.path)
 	})
-	return rules, nil
+	return rules, issue
 }

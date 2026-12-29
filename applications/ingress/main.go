@@ -5,10 +5,8 @@ import (
 	"context"
 	"log"
 	"net"
-	"net/http"
 	"os"
 	"os/signal"
-	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -57,7 +55,6 @@ type object = map[string]any
 type reconciler struct {
 	client   dynamic.Interface
 	cache    cache.SnapshotCache
-	ready    atomic.Bool
 	previous []string
 	acks     acknowledgements
 }
@@ -145,12 +142,6 @@ func main() {
 			log.Fatal(err)
 		}
 	}()
-	probe := &http.Server{Addr: ":8080", ReadHeaderTimeout: 5 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		if !r.ready.Load() {
-			w.WriteHeader(http.StatusServiceUnavailable)
-		}
-	})}
-	go func() { log.Fatal(probe.ListenAndServe()) }()
 	cfg := controller.Config{Interval: 10 * time.Second, Timeout: 2 * time.Minute, Watches: []controller.Watch{
 		{Resource: edges}, {Resource: routes, GenerationOnly: true}, {Resource: services}, {Resource: endpoints},
 		{Resource: bindings}, {Resource: certificates}, {Resource: grants}, {Resource: gateways, Namespace: ns, GenerationOnly: true},

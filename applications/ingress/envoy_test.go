@@ -62,6 +62,11 @@ func TestEnvoy(t *testing.T) {
 	go server.Serve(listener)
 	b := backend{name: "test", targets: []object{{"endpoint": object{"address": socket("127.0.0.1", int32(port))}}}}
 	m := machine{"127.0.0.1": {{host: host, secret: "shared/wildcard", tls: true, cert: crt, key: key, rules: []rule{{path: "/", backends: []backend{b}, weights: []int32{1}}}}}}
+	first := &m["127.0.0.1"][0]
+	first.rules = append([]rule{
+		{path: "/missing", backends: []backend{{name: invalidBackend}}, weights: []int32{1}},
+		{path: "/mixed", backends: []backend{b, {name: invalidBackend}}, weights: []int32{1, 1}},
+	}, first.rules...)
 	second := m["127.0.0.1"][0]
 	second.host = "another.example.com"
 	m["127.0.0.1"] = append(m["127.0.0.1"], second)
@@ -111,6 +116,27 @@ func TestEnvoy(t *testing.T) {
 			if string(data) == "routed" {
 				if !r.programmed("test") {
 					continue
+				}
+				statusFor := func(path string) int {
+					req, err := http.NewRequest("GET", "https://127.0.0.1"+path, nil)
+					check(t, err)
+					req.Host = host
+					res, err := httpClient.Do(req)
+					check(t, err)
+					defer res.Body.Close()
+					_, err = io.Copy(io.Discard, res.Body)
+					check(t, err)
+					return res.StatusCode
+				}
+				if got := statusFor("/missing"); got != 500 {
+					t.Fatalf("missing backend: %d", got)
+				}
+				counts := map[int]int{}
+				for range 64 {
+					counts[statusFor("/mixed")]++
+				}
+				if counts[200] == 0 || counts[500] == 0 || counts[200]+counts[500] != 64 {
+					t.Fatal(counts)
 				}
 				other := &http.Client{Timeout: time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{ServerName: second.host, RootCAs: pool}}}
 				defer other.CloseIdleConnections()

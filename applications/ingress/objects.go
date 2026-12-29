@@ -19,6 +19,7 @@ const owner = "ingress.chomage.dev/managed"
 type pass struct {
 	*reconciler
 	context.Context
+	class    *u.Unstructured
 	tlsIndex *certificateIndex
 	changed  bool
 	wanted   map[schema.GroupVersionResource]map[string]bool
@@ -36,11 +37,14 @@ func (p *pass) ensure(g schema.GroupVersionResource, kind, name string, spec obj
 		p.wanted[g] = map[string]bool{}
 	}
 	p.wanted[g][name] = true
+	ref := meta.NewControllerRef(p.class, classes.GroupVersion().WithKind("GatewayClass"))
+	ref.BlockOwnerDeletion = nil
 	api := p.api(g)
 	current, err := api.Get(p, name, meta.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		desired := &u.Unstructured{Object: object{"apiVersion": g.GroupVersion().String(), "kind": kind, "spec": spec}}
 		desired.SetName(name)
+		desired.SetOwnerReferences([]meta.OwnerReference{*ref})
 		desired.SetLabels(map[string]string{owner: "true"})
 		if g == certificates || g == gateways {
 			desired.SetNamespace(ns)
@@ -57,7 +61,12 @@ func (p *pass) ensure(g schema.GroupVersionResource, kind, name string, spec obj
 	if current.GetLabels()[owner] != "true" || current.GetDeletionTimestamp() != nil {
 		return nil, fmt.Errorf("%s/%s is unavailable or owned by another writer", kind, name)
 	}
-	if reflect.DeepEqual(current.Object["spec"], spec) {
+	if len(current.GetOwnerReferences()) == 0 {
+		// Upgrade previously label-only resources without replacing their UIDs.
+		current.SetOwnerReferences([]meta.OwnerReference{*ref})
+	} else if !meta.IsControlledBy(current, p.class) {
+		return nil, fmt.Errorf("%s/%s belongs to another owner", kind, name)
+	} else if reflect.DeepEqual(current.Object["spec"], spec) {
 		return current, nil
 	}
 	current.Object["spec"] = spec
@@ -75,7 +84,7 @@ func (p *pass) prune(g schema.GroupVersionResource) error {
 		return err
 	}
 	for _, item := range list.Items {
-		if item.GetLabels()[owner] != "true" || p.wanted[g][item.GetName()] || item.GetDeletionTimestamp() != nil {
+		if !meta.IsControlledBy(&item, p.class) || item.GetLabels()[owner] != "true" || p.wanted[g][item.GetName()] || item.GetDeletionTimestamp() != nil {
 			continue
 		}
 		uid, version := item.GetUID(), item.GetResourceVersion()

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/theking90000/chomage/base"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	u "k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -171,10 +172,8 @@ func (r *reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 	p := &pass{reconciler: r, Context: ctx, wanted: map[schema.GroupVersionResource]map[string]bool{}}
 	result, err := p.run()
 	if err != nil {
-		r.ready.Store(false)
 		return base.Result{}, err
 	}
-	r.ready.Store(true)
 	if p.changed {
 		return base.Result{State: base.Pending}, nil
 	}
@@ -183,16 +182,25 @@ func (r *reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 
 func (p *pass) run() (base.Result, error) {
 	blocked := base.Result{State: base.Blocked, Message: "check Gateway and HTTPRoute conditions"}
-	list, err := p.api(edges).List(p, meta.ListOptions{})
-	if err != nil {
-		return blocked, fmt.Errorf("list edges.edge.chomage.dev/v1: %w", err)
-	}
-	class, err := p.ensure(classes, "GatewayClass", "chomage", object{"controllerName": controllerName})
+	class, err := p.api(classes).Get(p, "chomage", meta.GetOptions{})
 	if err != nil {
 		return blocked, err
 	}
+	name, _, _ := u.NestedString(class.Object, "spec", "controllerName")
+	if name != controllerName || class.GetDeletionTimestamp() != nil {
+		return blocked, fmt.Errorf("GatewayClass/chomage is terminating or belongs to another controller")
+	}
+	p.class = class
 	if err = p.status(classes, class, accepted(class)); err != nil {
 		return blocked, err
+	}
+	list, err := p.api(edges).List(p, meta.ListOptions{})
+	if apierrors.IsNotFound(err) {
+		// Missing discovery is not an empty inventory. Retry without withdrawing routes.
+		return base.Result{State: base.Blocked, Message: "waiting for the Edge API"}, nil
+	}
+	if err != nil {
+		return blocked, fmt.Errorf("list edges.edge.chomage.dev/v1: %w", err)
 	}
 	topology := map[string][]address{}
 	for i := range list.Items {
@@ -228,12 +236,19 @@ func (p *pass) run() (base.Result, error) {
 	}
 	nodes := map[string]machine{}
 	waiting := false
+	gatewaysComplete := true
 	managed := map[string]*u.Unstructured{}
 	for _, edge := range slices.Sorted(maps.Keys(topology)) {
 		slices.Sort(hosts[edge])
 		gateway, err := p.ensure(gateways, "Gateway", edge, gatewaySpec(hosts[edge], p.tlsIndex.selected))
 		if err != nil {
+			// A concurrent write makes this pass stale. Keep the last snapshot
+			// and retry from fresh observations before pruning anything.
+			if apierrors.IsConflict(err) {
+				return blocked, err
+			}
 			log.Print(err)
+			gatewaysComplete = false
 			waiting = true
 			for _, a := range attachments {
 				if a.edge == edge {
@@ -262,8 +277,12 @@ func (p *pass) run() (base.Result, error) {
 		if len(topology[edge]) == 0 {
 			reason = "AddressNotAssigned"
 		}
-		for _, addr := range topology[edge] {
-			status["addresses"] = appendAddress(status, addr.ip)
+		// Gateway v1 bounds status.addresses only. Program and check every node.
+		const maxAddresses = 16
+		for i, addr := range topology[edge] {
+			if i < maxAddresses {
+				status["addresses"] = appendAddress(status, addr.ip)
+			}
 			if !p.programmed(addr.node) {
 				reason = "Pending"
 			}
@@ -281,6 +300,9 @@ func (p *pass) run() (base.Result, error) {
 		}
 		waiting = waiting || reason != "Programmed"
 		status["conditions"] = append(status["conditions"].([]any), conditions(gateway, old, "Programmed", reason, reason == "Programmed"))
+		if len(topology[edge]) > maxAddresses {
+			status["conditions"] = append(status["conditions"].([]any), conditions(gateway, old, "AddressesTruncated", "GatewayAddressLimit", true))
+		}
 		if err := p.status(gateways, gateway, status); err != nil {
 			return blocked, err
 		}
@@ -294,7 +316,7 @@ func (p *pass) run() (base.Result, error) {
 		}
 	}
 	for _, g := range []schema.GroupVersionResource{gateways, bindings, certificates} {
-		if g == certificates && p.tlsIndex.err != nil {
+		if g == certificates && (!gatewaysComplete || p.tlsIndex.err != nil) {
 			continue
 		}
 		if err := p.prune(g); err != nil {

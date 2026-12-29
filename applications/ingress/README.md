@@ -7,8 +7,9 @@ a controller and one Envoy per Linux node. Helm keeps existing CRDs.
 Check compatibility before installing alongside another Gateway implementation.
 
 Edge, DNS and Certs are independent packages. The controller retries failed
-watches and reads the inventory again every ten seconds. It stays unready
-until it can list Edges. An empty list is fine. Each Edge gets a Gateway
+watches and reads the inventory again every ten seconds. Readiness checks
+the xDS port. A missing Edge API blocks reconciliation without preventing
+installation or withdrawing the last snapshot. Each Edge gets a Gateway
 of the same name in `chomage-ingress`, using GatewayClass `chomage`.
 
 ## Expose a Service
@@ -44,20 +45,23 @@ same-namespace TCP Service references with numeric Service ports. Put all
 paths for one host in one route. The oldest claim wins, with namespace/name
 breaking ties. Each Gateway reserves one HTTP listener and supports up to
 63 HTTPS hostnames. Unsupported matches or filters prevent backend routing.
+If a backend cannot be resolved, its share of traffic receives HTTP 500.
+Other backends keep their weights and unrelated paths continue routing.
 Use Service `internalTrafficPolicy: Local` to restrict forwarding to ready
 endpoints on the receiving node. Schedule the workload independently.
 
 ## Share a certificate
 
-Declare a single Certificate for `app1.example.com` and `app2.example.com`
-without changing either HTTPRoute.
+Keep independent Certificates in an application or security namespace.
+The example below shares a single Certificate for `app1.example.com` and
+`app2.example.com`. Apply the permissions below before creating routes.
 
 ```yaml
 apiVersion: certs.chomage.dev/v1
 kind: Certificate
 metadata:
   name: apps
-  namespace: chomage-ingress
+  namespace: security
 spec:
   secretName: apps-tls
   dnsNames: ["*.example.com"]
@@ -76,10 +80,9 @@ configuration. Removing the shared declaration restores automatic requests
 and can interrupt HTTPS during issuance. Each participating node receives
 the shared private key, including nodes on different Edges.
 
-### Share from another namespace
+### Authorize the Gateway
 
-To keep the Certificate in `security`, create both permissions below in
-that namespace. The ReferenceGrant permits the Gateway reference. The Role
+Create both permissions in `security`. The ReferenceGrant permits the Gateway reference. The Role
 and binding allow the controller to read just the named Secret. Install the
 permissions and Certificate before the routes to avoid initial issuance.
 
@@ -135,12 +138,23 @@ kubectl -n apps get httproute web -o yaml
 kubectl -n chomage-ingress logs deployment/ingress
 ```
 
+Gateway status shows at most 16 addresses. The `AddressesTruncated` condition
+indicates that additional addresses are available on the Edge. Ingress
+programs and checks every resolved member.
+
 Gateway Programmed tracks configuration acknowledgements from connected
 proxies on resolved members. Check HTTPRoute Accepted, ResolvedRefs,
 DNSReady and TLSReady separately. Missing optional APIs affect the
 corresponding route conditions. Removing a route withdraws its managed
 requests. DNS retains provider records on binding deletion. Check them
 and any retained TLS Secrets before reusing an address or removing Ingress.
+
+## Removal
+
+Helm removes the `chomage` GatewayClass on uninstall. Kubernetes garbage
+collects its Gateways, DNSBindings and automatic Certificates. Helm retains
+the `chomage-ingress` namespace to protect independent resources. Review
+retained Secrets and the privileged namespace before deleting it.
 
 ## Verification
 

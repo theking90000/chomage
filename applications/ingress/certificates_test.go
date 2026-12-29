@@ -10,7 +10,9 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	u "k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	kt "k8s.io/client-go/testing"
 	"k8s.io/client-go/util/cert"
 )
 
@@ -73,6 +75,23 @@ func TestSharedCertificateLifecycle(t *testing.T) {
 		t.Fatal("dropped working automatic key while wildcard pending")
 	}
 	ready(ns, "wildcard", wildcard)
+	conflict := true
+	c.PrependReactor("update", "gateways", func(a kt.Action) (bool, runtime.Object, error) {
+		if conflict && a.GetSubresource() == "" {
+			return true, nil, apierrors.NewConflict(gateways.GroupResource(), "public", errors.New("concurrent update"))
+		}
+		return false, nil, nil
+	})
+	if _, err := r.Reconcile(ctx); !apierrors.IsConflict(err) {
+		t.Fatal(err)
+	}
+	auto(first, true)
+	snapshot, err = r.cache.GetSnapshot("node")
+	check(t, err)
+	if snapshot.GetResources(xds.SecretType)[ns+"/"+hostnameID(first)] == nil {
+		t.Fatal("withdrew the old key on conflict")
+	}
+	conflict = false
 	run()
 	snapshot, err = r.cache.GetSnapshot("node")
 	check(t, err)
@@ -112,7 +131,7 @@ func TestCertificateAuthorizationAndPrecedence(t *testing.T) {
 		check(t, err)
 	}
 	choose := func(host string) (secretRef, error) {
-		p := pass{reconciler: &reconciler{client: c}, Context: ctx, wanted: map[schema.GroupVersionResource]map[string]bool{}}
+		p := pass{class: gatewayClass(), reconciler: &reconciler{client: c}, Context: ctx, wanted: map[schema.GroupVersionResource]map[string]bool{}}
 		p.tlsIndex = p.discoverCertificates(&u.UnstructuredList{})
 		err := p.certificate(&site{host: host})
 		return p.tlsIndex.selected[host], err
