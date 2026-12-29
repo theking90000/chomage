@@ -22,6 +22,7 @@ type pass struct {
 	class    *u.Unstructured
 	tlsIndex *certificateIndex
 	changed  bool
+	retry    error // Non-routing API errors reported after publishing the snapshot.
 	wanted   map[schema.GroupVersionResource]map[string]bool
 }
 

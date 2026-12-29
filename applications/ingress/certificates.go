@@ -179,22 +179,33 @@ func (p *pass) certificate(s *site) error {
 		chosen := matches[0]
 		idx.selected[host] = chosen.secretRef
 		issue = p.loadTLS(s, chosen)
-		if issue == nil {
-			return nil
+		if issue == nil || transientAPIError(issue) {
+			return issue
 		}
 	}
 	p.keepAutomatic(host)
-	// Never create a fallback while an independent declaration covers the host.
+	// Try the previous authorized key, then an existing automatic key.
+	// A failed API read is not evidence that the fallback is unusable.
+	var fallbacks []candidate
 	for _, set := range [][]candidate{exact, wildcard} {
 		for _, c := range set {
-			if c.secretRef == idx.previous[host] && c.secretRef != idx.selected[host] && p.loadTLS(s, c) == nil {
-				idx.selected[host] = c.secretRef
-				return issue
+			if c.secretRef == idx.previous[host] && c.secretRef != idx.selected[host] {
+				fallbacks = append(fallbacks, c)
 			}
 		}
 	}
-	if c, ok := idx.automatic[host]; ok && p.loadTLS(s, c) == nil {
+	if c, ok := idx.automatic[host]; ok {
+		fallbacks = append(fallbacks, c)
+	}
+	for _, c := range fallbacks {
+		if err := p.loadTLS(s, c); err != nil {
+			if transientAPIError(err) {
+				return err
+			}
+			continue
+		}
 		idx.selected[host] = c.secretRef
+		break
 	}
 	return issue
 }

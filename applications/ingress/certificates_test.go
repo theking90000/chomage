@@ -74,29 +74,20 @@ func TestSharedCertificateLifecycle(t *testing.T) {
 	if snapshot.GetResources(xds.SecretType)[ns+"/"+hostnameID(first)] == nil {
 		t.Fatal("dropped working automatic key while wildcard pending")
 	}
-	ready(ns, "wildcard", wildcard)
-	// The replacement is ready, but an incomplete pass must not withdraw
-	// the old listeners, clusters, key or automatic Certificate.
-	for _, tc := range []struct {
-		name, verb, resource string
-		err                  error
-	}{
-		{"GatewayConflict", "update", "gateways", apierrors.NewConflict(gateways.GroupResource(), "public", errors.New("concurrent update"))},
-		{"GatewayUnavailable", "update", "gateways", apierrors.NewServiceUnavailable("Gateway update failed")},
-		{"CertificateListUnavailable", "list", "certificates", apierrors.NewServiceUnavailable("Certificate list failed")},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
+	// A failed observation must leave the entire working snapshot intact.
+	outage := func(name, verb, resource string, failure error) {
+		t.Run(name, func(t *testing.T) {
 			fail := true
-			c.PrependReactor(tc.verb, tc.resource, func(a kt.Action) (bool, runtime.Object, error) {
+			c.PrependReactor(verb, resource, func(a kt.Action) (bool, runtime.Object, error) {
 				if fail && a.GetSubresource() == "" {
 					fail = false
-					return true, nil, tc.err
+					return true, nil, failure
 				}
 				return false, nil, nil
 			})
 			_, err := r.Reconcile(ctx)
-			if !errors.Is(err, tc.err) {
-				t.Errorf("expected %v, got %v", tc.err, err)
+			if !errors.Is(err, failure) {
+				t.Errorf("expected %v, got %v", failure, err)
 			}
 			after, err := r.cache.GetSnapshot("node")
 			check(t, err)
@@ -106,6 +97,18 @@ func TestSharedCertificateLifecycle(t *testing.T) {
 			auto(first, true)
 		})
 	}
+	unavailable := apierrors.NewServiceUnavailable("temporary outage")
+	// The pending wildcard still depends on the automatic fallback key.
+	outage("FallbackSecretUnavailable", "get", "secrets", unavailable)
+	outage("ServiceUnavailable", "get", "services", unavailable)
+	outage("EndpointSliceUnavailable", "list", "endpointslices", unavailable)
+	outage("DNSBindingUnavailable", "get", "dnsbindings", unavailable)
+	outage("DNSBindingPruneUnavailable", "list", "dnsbindings", unavailable)
+	outage("CertificateListUnavailable", "list", "certificates", unavailable)
+	outage("ReferenceGrantUnavailable", "list", "referencegrants", unavailable)
+	ready(ns, "wildcard", wildcard)
+	outage("GatewayConflict", "update", "gateways", apierrors.NewConflict(gateways.GroupResource(), "public", errors.New("concurrent update")))
+	outage("GatewayUnavailable", "update", "gateways", unavailable)
 	run()
 	snapshot, err = r.cache.GetSnapshot("node")
 	check(t, err)

@@ -150,6 +150,9 @@ func (r *reconciler) rules(ctx context.Context, route *gw.HTTPRoute) ([]rule, er
 			}
 			b, err := r.backend(ctx, route.Namespace, ref)
 			if err != nil {
+				if transientAPIError(err) {
+					return nil, err
+				}
 				// Preserve this backend's weight without forwarding it to a healthy peer.
 				issue = err
 				b = backend{name: invalidBackend}

@@ -145,6 +145,9 @@ func transientAPIError(err error) bool {
 func (p *pass) resolve(a *attachment, hosts map[string][]string) ([]site, error) {
 	rules, err := p.rules(p, &a.route)
 	if err != nil {
+		if transientAPIError(err) {
+			return nil, err
+		}
 		log.Printf("HTTPRoute %s/%s: %v", a.route.Namespace, a.route.Name, err)
 		a.backendIssue = "BackendUnavailable"
 	}
@@ -155,6 +158,9 @@ func (p *pass) resolve(a *attachment, hosts map[string][]string) ([]site, error)
 		if a.route.Annotations["ingress.chomage.dev/dns"] != "false" {
 			binding, err := p.ensure(bindings, "DNSBinding", hostnameID(host), object{"name": host, "edge": a.edge})
 			if err != nil {
+				if transientAPIError(err) {
+					p.retry = errors.Join(p.retry, err)
+				}
 				log.Printf("DNSBinding for %s: %v", host, err)
 				a.dnsIssue = "DNSUnavailable"
 			} else if !current(binding, "Published") {
@@ -184,8 +190,8 @@ func (p *pass) resolve(a *attachment, hosts map[string][]string) ([]site, error)
 func (r *reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 	p := &pass{reconciler: r, Context: ctx, wanted: map[schema.GroupVersionResource]map[string]bool{}}
 	result, err := p.run()
-	if err != nil {
-		return base.Result{}, err
+	if err != nil || p.retry != nil {
+		return base.Result{}, errors.Join(err, p.retry)
 	}
 	if p.changed {
 		return base.Result{State: base.Pending}, nil
@@ -332,11 +338,17 @@ func (p *pass) run() (base.Result, error) {
 	}
 	for _, g := range []schema.GroupVersionResource{gateways, bindings, certificates} {
 		if g == certificates && (!gatewaysComplete || p.tlsIndex.err != nil) {
+			if transientAPIError(p.tlsIndex.err) {
+				p.retry = errors.Join(p.retry, p.tlsIndex.err)
+			}
 			continue
 		}
 		if err := p.prune(g); err != nil {
 			if g == gateways {
 				return blocked, err
+			}
+			if transientAPIError(err) {
+				p.retry = errors.Join(p.retry, err)
 			}
 			log.Printf("list or withdraw %s: %v", g.Resource, err)
 		}
