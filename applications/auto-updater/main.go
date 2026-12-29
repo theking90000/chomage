@@ -15,7 +15,6 @@ import (
 	"github.com/theking90000/chomage/applications/auto-updater/policy"
 	"github.com/theking90000/chomage/base"
 	"github.com/theking90000/chomage/packages/compose"
-	"github.com/theking90000/chomage/runner"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	u "k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -45,6 +44,11 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	// Long-lived watches must outlive the timeout for individual API requests.
+	watches, err := dynamic.NewForConfig(cfg)
+	if err != nil {
+		log.Fatal(err)
+	}
 	cfg.Timeout = 30 * time.Second
 	client, err := dynamic.NewForConfig(cfg)
 	if err != nil {
@@ -60,9 +64,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	if err := runner.RunContinuously(ctx, a, time.Minute, 10*time.Minute); err != nil && ctx.Err() == nil {
-		log.Fatal(err)
-	}
+	run(ctx, a, a.watchChanges(ctx, watches))
 }
 
 func field(obj *u.Unstructured, path ...string) string {
