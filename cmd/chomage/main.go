@@ -18,6 +18,9 @@ import (
 
 const usage = `chomage · Manage one cluster in a local Git repository
 
+  chomage export wireguard  Export one member (defaults to Cluster.accessFrom)
+  chomage export kubeconfig  Issue a Kubernetes admin certificate (default 7d)
+
   chomage init              Start a repository and configure the cluster
   chomage identity create   Generate a separate passphrase-protected identity
   chomage credential add    Encrypt a file for an identity
@@ -31,10 +34,17 @@ Interactive setup can use gh and offer to push after review.
 With piped input, register keys and push separately.`
 
 func main() {
-	if err := run(strings.Join(os.Args[1:], " "), os.Stdin, os.Stdout); err != nil {
+	if err := runCLI(os.Args[1:], os.Stdin, os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, "chomage:", err)
 		os.Exit(1)
 	}
+}
+
+func runCLI(args []string, in io.Reader, out io.Writer) error {
+	if len(args) > 0 && args[0] == "export" {
+		return exportConfig(args[1:], out)
+	}
+	return run(strings.Join(args, " "), in, out)
 }
 
 func git(input []byte, args ...string) (string, error) {
