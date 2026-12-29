@@ -30,7 +30,7 @@ The [Operator](resources/operator.chomage.dev/operator.md) resource lets you cho
     +------------------------+
 ```
 
-You decide separately whether Flux should follow a Git repository and which files it should apply.
+A [GitSync](resources/git.chomage.dev/git-sync.md) tells Flux to follow a branch and apply the repository root.
 
 ## Using both
 

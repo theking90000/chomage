@@ -56,6 +56,10 @@ Choose a resource below for its fields, examples and constraints. The group name
 
 - [EtcdConfiguration](etcd.chomage.dev/etcd-configuration.md) selects the credential that etcd uses to sign certificates.
 
+### git.chomage.dev
+
+- [GitSync](git.chomage.dev/git-sync.md) tells Flux which Git branch to fetch and apply.
+
 ### kubernetes.chomage.dev
 
 - [KubernetesConfiguration](kubernetes.chomage.dev/kubernetes-configuration.md) sets the Kubernetes version, address ranges and credentials.

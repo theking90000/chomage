@@ -33,6 +33,6 @@ Supplying `spec.identity` copies the decrypted key into a Kubernetes Secret. Rem
 
 ## Flux
 
-The in-cluster distribution maintains Flux independently of the Operator fields. Repository synchronization requires separate Flux configuration.
+The in-cluster distribution maintains Flux independently of the Operator fields. Create a [GitSync](../git.chomage.dev/git-sync.md) to fetch and apply a branch over SSH.
 
 [API definition](../../../packages/operator/crds/operators.yaml)
