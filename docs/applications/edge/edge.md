@@ -1,4 +1,4 @@
-# Edge resource
+# Edge CRD
 
 [Install Edge](README.md) before declaring this cluster-scoped
 resource. Run `chomage add edge` with the Package present to create a group.
@@ -54,3 +54,5 @@ all earlier generations until the agents refresh.
 
 `NoMatch`, `Ambiguous` and `InvalidSelector` carry no usable address.
 A failed inventory read leaves the last observation to expire.
+
+[API definition](../../../applications/edge/chart/crds/edges.yaml)

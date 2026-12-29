@@ -131,8 +131,22 @@
     border-width: 0 2px 2px 0;
     transform: rotate(-45deg);
   }
-  & nav details[open] summary::after {
+  & nav details[open] > summary::after {
     transform: rotate(45deg);
+  }
+  & nav details details {
+    margin-left: 12px;
+  }
+  & nav details details summary {
+    margin: 0;
+    font-size: inherit;
+    letter-spacing: normal;
+    text-transform: none;
+  }
+  & nav details details a {
+    margin-left: 10px;
+    border-left: 2px solid var(--line);
+    padding-left: 12px;
   }
   & nav details strong {
     display: block;

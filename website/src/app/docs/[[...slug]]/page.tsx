@@ -5,7 +5,7 @@ import { toJsx } from "fumadocs-core/utils/hast-to-jsx";
 import { Brand } from "@/sections/overview/Brand";
 import { Icon } from "@/components/Icon";
 import { repository } from "@/lib/links";
-import { sections, pages, readPage, highlight } from "@/lib/docs";
+import { sections, pages, readPage, highlight, type Page } from "@/lib/docs";
 import { CodeBlock, Search } from "../Controls";
 import "../docs.css";
 
@@ -34,26 +34,52 @@ export default async function Documentation(props: Props) {
     next = pages[index + 1];
   const { tree, data } = readPage(page);
   const toc = data.toc?.filter((item) => item.depth === 2);
-  const navigation = sections.map(({ group, pages }) => (
+  function navLink(p: Page, label = p.title) {
+    return (
+      <a
+        key={p.url}
+        href={p.url}
+        aria-current={page === p ? "page" : undefined}
+      >
+        {label}
+      </a>
+    );
+  }
+  const navigation = sections.map(({ group, items }) => (
     <details
       key={group}
       open={group !== "Resource API" || page.group === group}
     >
       <summary>{group}</summary>
-      {pages.map((p, i) => (
-        <Fragment key={p.url}>
-          {p.domain && p.domain !== pages[i - 1]?.domain && (
-            <strong>{p.domain}</strong>
-          )}
-          <a href={p.url} aria-current={page === p ? "page" : undefined}>
-            {p.url === "/docs"
-              ? "Introduction"
-              : p.url === "/docs/resources" || p.url === "/docs/applications"
-                ? "Overview"
-                : p.title}
-          </a>
-        </Fragment>
-      ))}
+      {items.map((item, i) => {
+        if (Array.isArray(item)) {
+          const [guide, ...resources] = item;
+          return (
+            <details key={guide.url} open={item.includes(page)}>
+              <summary>{guide.title}</summary>
+              {navLink(guide, "Overview")}
+              {resources.map((resource) => navLink(resource))}
+            </details>
+          );
+        }
+        const previous = items[i - 1];
+        return (
+          <Fragment key={item.url}>
+            {item.domain &&
+              (Array.isArray(previous) || item.domain !== previous?.domain) && (
+                <strong>{item.domain}</strong>
+              )}
+            {navLink(
+              item,
+              item.url === "/docs"
+                ? "Introduction"
+                : item.file.endsWith("/README.md")
+                  ? "Overview"
+                  : item.title,
+            )}
+          </Fragment>
+        );
+      })}
     </details>
   ));
   return (

@@ -15,6 +15,17 @@ import { visit } from "unist-util-visit";
 import { repository } from "./links";
 
 const root = path.resolve(process.cwd(), "..");
+function application(name: string) {
+  const dir = "docs/applications/" + name;
+  return [
+    dir + "/README.md",
+    ...readdirSync(path.join(root, dir))
+      .filter((file) => file.endsWith(".md") && file !== "README.md")
+      .sort()
+      .map((file) => dir + "/" + file),
+  ];
+}
+
 const groups = {
   "The system": [
     "docs/README.md",
@@ -28,8 +39,7 @@ const groups = {
     "docs/applications/README.md",
     "docs/applications/git-editor.md",
     "docs/applications/auto-updater.md",
-    "docs/applications/edge/README.md",
-    "docs/applications/edge/edge.md",
+    application("edge"),
   ],
   "Resource API": [
     "docs/resources/README.md",
@@ -49,19 +59,25 @@ const markdown = unified()
   .use(remarkHeading)
   .use(remarkStructure)
   .use(toHtml);
-export const sections = Object.entries(groups).map(([group, files]) => ({
+function loadPage(file: string, group: string) {
+  const url = "/" + file.replace(/\/README\.md$|\.md$/, "");
+  const source = readFileSync(path.join(root, file), "utf8");
+  const title = source.match(/^# (.+)/)?.[1];
+  if (!title) throw new Error("Missing title in " + file);
+  const domain = file.match(/^docs\/resources\/([^/]+)\//)?.[1];
+  return { file, title, group, domain, url, source };
+}
+
+export type Page = ReturnType<typeof loadPage>;
+export const sections = Object.entries(groups).map(([group, entries]) => ({
   group,
-  pages: files.map((file) => {
-    const url = "/" + file.replace(/\/README\.md$|\.md$/, "");
-    const source = readFileSync(path.join(root, file), "utf8");
-    const title = source.match(/^# (.+)/)?.[1];
-    if (!title) throw new Error("Missing title in " + file);
-    const domain = file.match(/^docs\/resources\/([^/]+)\//)?.[1];
-    return { file, title, group, domain, url, source };
-  }),
+  items: entries.map((entry) =>
+    Array.isArray(entry)
+      ? entry.map((file) => loadPage(file, group))
+      : loadPage(entry, group),
+  ),
 }));
-export const pages = sections.flatMap((section) => section.pages);
-export type Page = (typeof pages)[number];
+export const pages = sections.flatMap((section) => section.items.flat());
 
 function resolveLink(page: Page, href: string) {
   if (!href || href.startsWith("#") || /^[a-z]+:/i.test(href)) return href;

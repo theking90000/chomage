@@ -63,6 +63,8 @@ test("browse the API on a phone without JavaScript", async ({
   await page.goto("/docs");
   await page.getByText("Browse docs").click();
   const nav = page.getByRole("navigation");
+  await nav.getByText("Edge", { exact: true }).click();
+  await expect(nav.getByRole("link", { name: "Edge CRD" })).toBeVisible();
   await nav.getByText("Resource API", { exact: true }).click();
   await nav.getByRole("link", { name: "KubernetesConfiguration" }).click();
   await expect(page.locator("article pre").first()).toContainText(
@@ -85,13 +87,12 @@ test("find the Edge resource beside its installation guide", async ({
   const article = page.locator("article");
   await article.getByRole("link", { name: "Edge", exact: true }).click();
   await expect(page).toHaveURL(/\/docs\/applications\/edge\/edge$/);
-  const applications = page
+  const edge = page
     .getByRole("navigation", { name: "Documentation" })
     .locator("details")
-    .filter({ hasText: "Applications" });
-  await expect(applications.locator('[aria-current="page"]')).toHaveText(
-    "Edge resource",
-  );
+    .filter({ has: page.locator("> summary", { hasText: /^Edge$/ }) });
+  await expect(edge.locator('[aria-current="page"]')).toHaveText("Edge CRD");
+  await expect(edge.getByRole("link", { name: "Overview" })).toBeVisible();
   await article.getByRole("link", { name: "Install Edge" }).click();
   await expect(page).toHaveURL(/\/docs\/applications\/edge$/);
   await expect(
