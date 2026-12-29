@@ -45,7 +45,7 @@ func RunContinuously(ctx context.Context, root base.Reconciler, interval, timeou
 			slog.ErrorContext(ctx, "Reconciliation failed", "error", err, "message", result.Message)
 		case result.State == base.Blocked:
 			slog.WarnContext(ctx, "Reconciliation blocked", "message", result.Message)
-		case result.State == base.Unknown:
+		case result.State == base.Unknown || result.State == base.Waiting:
 			slog.WarnContext(ctx, "Reconciliation state unknown", "message", result.Message)
 		default:
 			slog.DebugContext(ctx, "Reconciliation converged", "message", result.Message)
@@ -54,6 +54,27 @@ func RunContinuously(ctx context.Context, root base.Reconciler, interval, timeou
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-time.After(interval):
+		}
+	}
+}
+
+// RunUntilSettled lets external controllers advance between rounds. The
+// caller supplies the overall deadline. Permanent blockers return immediately
+// once all independently progressing children have settled.
+func RunUntilSettled(ctx context.Context, root base.Reconciler, delay time.Duration) (base.Result, error) {
+	if delay <= 0 {
+		return base.Result{}, errors.New("retry delay must be positive")
+	}
+	for {
+		r, err := Run(ctx, root)
+		if err != nil || r.State != base.Waiting {
+			return r, err
+		}
+		slog.DebugContext(ctx, "Waiting for reconciliation", "message", r.Message)
+		select {
+		case <-ctx.Done():
+			return r, ctx.Err()
+		case <-time.After(delay):
 		}
 	}
 }

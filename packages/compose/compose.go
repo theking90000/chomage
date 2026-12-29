@@ -57,7 +57,7 @@ func (s Sequential) Reconcile(ctx context.Context) (base.Result, error) {
 // Merge retains child messages in order. An empty group has converged.
 func Merge(results ...base.Result) base.Result {
 	priority := map[base.State]int{
-		base.Converged: 0, base.Unknown: 1, base.Blocked: 2, base.Pending: 3,
+		base.Converged: 0, base.Unknown: 1, base.Blocked: 2, base.Waiting: 3, base.Pending: 4,
 	}
 	state := base.Converged
 	var messages []string

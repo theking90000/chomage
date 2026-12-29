@@ -18,7 +18,7 @@ This distribution reads a saved version of your setup from a local Git repositor
 
 ## Inside Kubernetes
 
-The [Operator](resources/operator.chomage.dev/operator.md) resource lets you choose which build of **chomage-operator** to install. It runs continuously and maintains its own installation, the resource types Chomage uses in Kubernetes and [Flux](resources/operator.chomage.dev/operator.md#flux).
+The [Package](resources/packages.chomage.dev/package.md) resource lets you choose which build of **chomage-operator** to install. It runs continuously and maintains its own installation, the resource types Chomage uses in Kubernetes and [Flux](resources/packages.chomage.dev/package.md#flux).
 
 ```text
        Kubernetes cluster

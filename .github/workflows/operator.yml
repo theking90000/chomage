@@ -53,3 +53,17 @@ jobs:
             ghcr.io/${{ github.repository }}/operator:main
             ghcr.io/${{ github.repository }}/operator:sha-${{ github.sha }}
       - run: echo 'ghcr.io/${{ github.repository }}/operator@${{ steps.image.outputs.digest }}' >> "$GITHUB_STEP_SUMMARY"
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.19.0
+      - name: Publish chart pinned to this image
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGE: ghcr.io/${{ github.repository }}/operator@${{ steps.image.outputs.digest }}
+        run: |
+          echo "$GH_TOKEN" | helm registry login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          version="0.1.$GITHUB_RUN_NUMBER"
+          sed -i "s|^image: .*|image: $IMAGE|" distribution/chomage-operator/chart/values.yaml
+          helm package distribution/chomage-operator/chart --version "$version"
+          helm push "chomage-operator-$version.tgz" "oci://ghcr.io/$GITHUB_REPOSITORY"
+          echo "chomage-operator chart $version" >> "$GITHUB_STEP_SUMMARY"

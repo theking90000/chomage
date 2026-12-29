@@ -1,0 +1,72 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ .Release.Name }}
+  namespace: {{ .Release.Namespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ .Release.Name }}-admin
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-admin
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Release.Name }}
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+  namespace: {{ .Release.Namespace }}
+spec:
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ .Release.Name }}
+    spec:
+      serviceAccountName: {{ .Release.Name }}
+      tolerations:
+        - key: node-role.kubernetes.io/control-plane
+          operator: Exists
+          effect: NoSchedule
+      containers:
+        - name: {{ .Release.Name }}
+          image: {{ .Values.image | quote }}
+{{- if .Values.identity.credential }}
+          env:
+            - name: CHOMAGE_IDENTITY_FILE
+              value: /var/run/chomage/identity
+          volumeMounts:
+            - name: identity
+              mountPath: /var/run/chomage
+              readOnly: true
+      volumes:
+        - name: identity
+          secret:
+            secretName: {{ .Release.Name }}-identity
+            items:
+              - key: identity
+                path: identity
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ .Release.Name }}-identity
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    credentials.chomage.dev/identity: {{ .Values.identity.credential | quote }}
+type: Opaque
+{{- end }}

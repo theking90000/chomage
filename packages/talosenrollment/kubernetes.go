@@ -22,6 +22,9 @@ type KubernetesAPI struct {
 	Addresses              []netip.Addr
 }
 
+// ErrNoKubernetes indicates an inventory without a cluster target.
+var ErrNoKubernetes = errors.New("no enrollment selects a KubernetesConfiguration")
+
 // KubernetesEndpoints derives the API servers without requiring the Talos
 // signing key, live machines or a previously successful enrollment pass.
 func KubernetesEndpoints(ctx context.Context) (KubernetesAPI, error) {
@@ -49,7 +52,7 @@ func KubernetesEndpoints(ctx context.Context) (KubernetesAPI, error) {
 		selected = c
 	}
 	if selected.Kubernetes == "" {
-		return KubernetesAPI{}, errors.New("no enrollment selects a KubernetesConfiguration")
+		return KubernetesAPI{}, ErrNoKubernetes
 	}
 	route := KubernetesAPI{Cluster: selected.Cluster, Configuration: selected.Kubernetes}
 	route.AccessFrom, route.Source, err = all.management(ctx, selected.Cluster)

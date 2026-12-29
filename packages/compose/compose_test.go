@@ -12,7 +12,7 @@ func TestMerge(t *testing.T) {
 	if got := Merge(); got.State != base.Converged {
 		t.Fatalf("empty group: %+v", got)
 	}
-	states := []base.State{base.Converged, base.Unknown, base.Blocked, base.Pending}
+	states := []base.State{base.Converged, base.Unknown, base.Blocked, base.Waiting, base.Pending}
 	for i, higher := range states {
 		for _, lower := range states[:i+1] {
 			a, b := base.Result{State: higher}, base.Result{State: lower}

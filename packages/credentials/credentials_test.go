@@ -113,7 +113,7 @@ func testResolve(t *testing.T, ctx context.Context, recipient age.Recipient) {
 	}
 	second := []byte("rotated")
 	rotate(second, wrong.Recipient())
-	check(ref, nil, errInvalid)
+	check(ref, nil, ErrNoMatchingIdentity)
 	rotate(second, recipient)
 	check(ref, second, nil)
 	if err := client.Delete(ctx, ref.Name, metav1.DeleteOptions{}); err != nil {

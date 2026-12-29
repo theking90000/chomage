@@ -11,7 +11,7 @@
 /docs/cli/recovery-check /docs/resources/credentials.chomage.dev/identity 301
 /docs/cli/* /docs/packages 301
 /docs/components /docs/distributions 301
-/docs/components/operator /docs/resources/operator.chomage.dev/operator 301
+/docs/components/operator /docs/resources/packages.chomage.dev/package 301
 /docs/components/wireguard /docs/resources/networking.chomage.dev/network 301
 /docs/components/talos-linux /docs/resources/talos.chomage.dev/talos-enrollment 301
 /docs/components/* /docs/resources/chomage.dev/cluster 301
@@ -50,9 +50,10 @@
 /docs/resources/kubernetes-configuration /docs/resources/kubernetes.chomage.dev/kubernetes-configuration 301
 /docs/resources/talos-configuration /docs/resources/talos.chomage.dev/talos-configuration 301
 /docs/resources/talos-enrollment /docs/resources/talos.chomage.dev/talos-enrollment 301
-/docs/resources/operator /docs/resources/operator.chomage.dev/operator 301
+/docs/resources/operator /docs/resources/packages.chomage.dev/package 301
 /docs/guides/machines /docs/resources/talos.chomage.dev/talos-enrollment 301
 /docs/guides/network /docs/resources/networking.chomage.dev/network 301
 /docs/guides/cluster /docs/resources/chomage.dev/cluster 301
 /docs/guides/access /docs/resources/credentials.chomage.dev/identity 301
 /docs/changes /docs/packages 301
+/docs/resources/operator.chomage.dev/operator /docs/resources/packages.chomage.dev/package 301

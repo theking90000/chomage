@@ -27,6 +27,9 @@ func Encrypt(data []byte, recipients ...age.Recipient) ([]byte, error) {
 	return read(r, maxCiphertext)
 }
 
+// ErrNoMatchingIdentity means none of the supplied keys matches a recipient.
+var ErrNoMatchingIdentity = errors.New("no matching age identity")
+
 // Decrypt returns plaintext only after reading the entire age file.
 func Decrypt(data []byte, identities ...age.Identity) ([]byte, error) {
 	if len(data) > maxCiphertext || slices.Contains(identities, nil) {
@@ -34,6 +37,10 @@ func Decrypt(data []byte, identities ...age.Identity) ([]byte, error) {
 	}
 	r, err := age.Decrypt(bytes.NewReader(data), identities...)
 	if err != nil {
+		var unmatched *age.NoIdentityMatchError
+		if errors.As(err, &unmatched) {
+			return nil, ErrNoMatchingIdentity
+		}
 		return nil, errors.New("cannot decrypt with the supplied age identities")
 	}
 	return read(r, maxPlaintext)

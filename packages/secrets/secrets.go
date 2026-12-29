@@ -1,0 +1,120 @@
+// Package secrets fills individual keys requested by Kubernetes Secret annotations.
+package secrets
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/validation"
+	"k8s.io/client-go/dynamic"
+
+	"github.com/theking90000/chomage/base"
+	"github.com/theking90000/chomage/packages/compose"
+	"github.com/theking90000/chomage/packages/credentials"
+	"github.com/theking90000/chomage/packages/kubernetes"
+)
+
+const prefix = "credentials.chomage.dev/"
+
+var secrets = schema.GroupVersionResource{Version: "v1", Resource: "secrets"}
+
+type reconciler struct{}
+
+func New() base.Reconciler { return reconciler{} }
+
+func (reconciler) Reconcile(ctx context.Context) (base.Result, error) {
+	client, err := kubernetes.ClientFromContext(ctx)
+	if err != nil {
+		return base.Result{}, err
+	}
+	defer client.Close()
+	return reconcile(ctx, client)
+}
+
+func reconcile(ctx context.Context, client dynamic.Interface) (base.Result, error) {
+	api := client.Resource(secrets)
+	opts := metav1.ListOptions{Limit: 100}
+	var results []base.Result
+	for {
+		list, err := api.List(ctx, opts)
+		if err != nil {
+			return base.Result{}, fmt.Errorf("list Secrets: %s", apierrors.ReasonForError(err))
+		}
+		for i := range list.Items {
+			obj := &list.Items[i]
+			if obj.GetDeletionTimestamp() != nil {
+				continue
+			}
+			for annotation, name := range obj.GetAnnotations() {
+				key, ok := strings.CutPrefix(annotation, prefix)
+				if !ok {
+					continue
+				}
+				result, err := fill(ctx, api.Namespace(obj.GetNamespace()), obj, key, name)
+				if err != nil {
+					return base.Result{}, err
+				}
+				results = append(results, result)
+				// A patch changes the resource version. Reobserve before another write.
+				if result.State == base.Pending {
+					break
+				}
+			}
+		}
+		opts.Continue = list.GetContinue()
+		if opts.Continue == "" {
+			return compose.Merge(results...), nil
+		}
+	}
+}
+
+func fill(ctx context.Context, api dynamic.ResourceInterface, obj *unstructured.Unstructured, key, name string) (base.Result, error) {
+	target := "Secret " + obj.GetNamespace() + "/" + obj.GetName() + " key " + key
+	if len(validation.IsConfigMapKey(key)) != 0 || len(validation.IsDNS1123Subdomain(name)) != 0 {
+		return base.Result{State: base.Blocked, Message: target + " has an invalid credential reference"}, nil
+	}
+	live, found, err := unstructured.NestedString(obj.Object, "data", key)
+	if err != nil {
+		return base.Result{}, errors.New(target + " has invalid data")
+	}
+	value, err := credentials.Resolve(ctx, credentials.Ref{Name: name})
+	if errors.Is(err, credentials.ErrNoMatchingIdentity) {
+		if !found {
+			return base.Result{State: base.Unknown, Message: target + " needs another identity"}, nil
+		}
+		return base.Result{State: base.Converged}, nil
+	}
+	if err != nil {
+		return base.Result{State: base.Blocked, Message: target + ": " + err.Error()}, nil
+	}
+	defer clear(value)
+	encoded := base64.StdEncoding.EncodeToString(value)
+	if found && live == encoded {
+		return base.Result{State: base.Converged}, nil
+	}
+	patch, err := json.Marshal(map[string]any{
+		"metadata": map[string]string{"resourceVersion": obj.GetResourceVersion()},
+		"data":     map[string]string{key: encoded},
+	})
+	if err != nil {
+		return base.Result{}, err
+	}
+	defer clear(patch)
+	_, err = api.Patch(ctx, obj.GetName(), types.MergePatchType, patch, metav1.PatchOptions{FieldManager: "chomage-secrets"})
+	if apierrors.IsConflict(err) || apierrors.IsNotFound(err) {
+		return base.Result{State: base.Unknown, Message: target + " changed"}, nil
+	}
+	if err != nil {
+		return base.Result{}, fmt.Errorf("patch %s: %s", target, apierrors.ReasonForError(err))
+	}
+	return base.Result{State: base.Pending}, nil
+}
