@@ -28,20 +28,9 @@ var (
 	releases     = schema.GroupVersionResource{Group: "helm.toolkit.fluxcd.io", Version: "v2", Resource: "helmreleases"}
 )
 
-type reconciler struct{}
+func New() base.Reconciler { return kubernetes.Reconciler(reconcile) }
 
-func New() base.Reconciler { return reconciler{} }
-
-func (reconciler) Reconcile(ctx context.Context) (base.Result, error) {
-	client, err := kubernetes.ClientFromContext(ctx)
-	if err != nil {
-		return base.Result{}, err
-	}
-	defer client.Close()
-	return reconcile(ctx, client)
-}
-
-func waiting(msg string) base.Result { return base.Result{State: base.Waiting, Message: msg} }
+func waiting(msg string) base.Result { return base.Result{State: base.Unknown, Message: msg} }
 
 func reconcile(ctx context.Context, client dynamic.Interface) (base.Result, error) {
 	api := client.Resource(packages)
@@ -52,7 +41,14 @@ func reconcile(ctx context.Context, client dynamic.Interface) (base.Result, erro
 	if err != nil {
 		return base.Result{}, err
 	}
-	if len(list.Items) == 0 {
+	repos, err := client.Resource(repositories).List(ctx, metav1.ListOptions{})
+	if apierrors.IsNotFound(err) {
+		return waiting("Repository API is starting"), nil
+	}
+	if err != nil {
+		return base.Result{}, err
+	}
+	if len(list.Items) == 0 && len(repos.Items) == 0 {
 		return base.Result{State: base.Converged}, nil
 	}
 	namespaces := client.Resource(schema.GroupVersionResource{Version: "v1", Resource: "namespaces"})
@@ -68,6 +64,17 @@ func reconcile(ctx context.Context, client dynamic.Interface) (base.Result, erro
 	}
 
 	var results []base.Result
+	for i := range repos.Items {
+		repo := &repos.Items[i]
+		if repo.GetDeletionTimestamp() != nil {
+			continue
+		}
+		r, err := registryAuth(ctx, client, repo)
+		if err != nil {
+			return base.Result{}, err
+		}
+		results = append(results, r)
+	}
 	for i := range list.Items {
 		pkg := &list.Items[i]
 		if pkg.GetDeletionTimestamp() != nil {
@@ -107,12 +114,16 @@ func install(ctx context.Context, client dynamic.Interface, pkg *unstructured.Un
 		return base.Result{}, err
 	}
 	url := strings.TrimSuffix(field(repo, "spec", "url"), "/") + "/" + field(pkg, "spec", "chart")
-	source, result, err := ensure(ctx, client, pkg, sources, "OCIRepository", map[string]any{
+	sourceSpec := map[string]any{
 		"interval":      "10m",
 		"url":           url,
 		"ref":           map[string]any{"tag": field(pkg, "spec", "version")},
 		"layerSelector": map[string]any{"mediaType": "application/vnd.cncf.helm.chart.content.v1.tar+gzip", "operation": "copy"},
-	})
+	}
+	if secret := pullSecret(repo); secret != "" {
+		sourceSpec["secretRef"] = map[string]any{"name": secret}
+	}
+	source, result, err := ensure(ctx, client, pkg, sources, "OCIRepository", sourceSpec)
 	if err != nil || result.State != base.Converged {
 		return result, err
 	}
@@ -185,6 +196,10 @@ func ensure(ctx context.Context, client dynamic.Interface, pkg *unstructured.Uns
 			live = map[string]any{}
 		}
 		changed := false
+		if gvr == sources && spec["secretRef"] == nil && live["secretRef"] != nil {
+			delete(live, "secretRef")
+			changed = true
+		}
 		for key, value := range spec {
 			if !reflect.DeepEqual(live[key], value) {
 				live[key] = value

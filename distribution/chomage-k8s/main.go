@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -39,15 +38,6 @@ func run() int {
 		slog.SetLogLoggerLevel(slog.LevelDebug)
 	}
 
-	workloads := compose.Group{
-		flux.New(),
-		compose.Sequential{chart.Publish(), chart.New()},
-		secrets.New(),
-	}
-	infrastructure := compose.Sequential{
-		compose.Group{network.New(), talosenrollment.New()},
-		cluster{workloads},
-	}
 	children := compose.Group{
 		chart.Resources(),
 		machine.New(),
@@ -56,7 +46,14 @@ func run() int {
 		kubernetes.New(),
 		talos.New(),
 		// A failed or partial publication cannot establish the voter set.
-		compose.Sequential{source, identity.New(infrastructure)},
+		compose.Sequential{source, identity.New(compose.Group{
+			network.New(),
+			talosenrollment.New(),
+			flux.New(),
+			chart.Publish(),
+			chart.New(),
+			secrets.New(),
+		})},
 	}
 	var root server.Reconciler
 	defer root.Destroy()
@@ -75,18 +72,4 @@ func run() int {
 	}
 	fmt.Println("Converged")
 	return 0
-}
-
-// A machines-only inventory has no Kubernetes API to manage.
-type cluster struct{ base.Reconciler }
-
-func (c cluster) Reconcile(ctx context.Context) (base.Result, error) {
-	_, err := talosenrollment.KubernetesEndpoints(ctx)
-	if errors.Is(err, talosenrollment.ErrNoKubernetes) {
-		return base.Result{State: base.Converged}, nil
-	}
-	if err != nil {
-		return base.Result{}, err
-	}
-	return c.Reconciler.Reconcile(ctx)
 }

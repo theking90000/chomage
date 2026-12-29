@@ -14,7 +14,7 @@ import (
 
 func TestPackageLifecycle(t *testing.T) {
 	ctx := t.Context()
-	client := fake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{packages: "PackageList"})
+	client := fake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{packages: "PackageList", repositories: "RepositoryList"})
 	const name = "chomage-operator"
 	create := func(gvr schema.GroupVersionResource, kind string, spec map[string]any) {
 		obj := &unstructured.Unstructured{Object: map[string]any{"spec": spec}}
@@ -61,8 +61,8 @@ func TestPackageLifecycle(t *testing.T) {
 	}
 	create(packages, "Package", map[string]any{"repositoryRef": map[string]any{"name": name}, "chart": name, "version": "1.0.0", "values": map[string]any{"identity": map[string]any{"credential": "key"}}})
 	check(base.Blocked)
-	create(repositories, "Repository", map[string]any{"url": "oci://example.org/charts/"})
-	check(base.Waiting)
+	create(repositories, "Repository", map[string]any{"url": "oci://example.org/charts/", "secretRef": map[string]any{"name": "existing"}})
+	check(base.Unknown)
 	ready := func(gvr schema.GroupVersionResource, digest string) {
 		obj := get(gvr)
 		if !metav1.IsControlledBy(obj, get(packages)) {
@@ -76,8 +76,11 @@ func TestPackageLifecycle(t *testing.T) {
 		}
 		update(gvr, obj)
 	}
+	if field(get(sources), "spec", "secretRef", "name") != "existing" {
+		t.Fatal("missing external registry reference")
+	}
 	ready(sources, "sha256:one")
-	check(base.Waiting)
+	check(base.Unknown)
 	release := get(releases)
 	if field(release, "spec", "values", "identity", "credential") != "key" || field(release, "spec", "chartRef", "name") != name {
 		t.Fatal(release)
@@ -93,6 +96,8 @@ func TestPackageLifecycle(t *testing.T) {
 	}
 	repo := get(repositories)
 	unstructured.SetNestedField(repo.Object, "oci://mirror.example.org", "spec", "url")
+	unstructured.RemoveNestedField(repo.Object, "spec", "secretRef")
+	unstructured.SetNestedField(repo.Object, "encrypted", "spec", "credentialRef", "name")
 	update(repositories, repo)
 	pkg := get(packages)
 	unstructured.SetNestedField(pkg.Object, "2.0.0", "spec", "version")
@@ -101,18 +106,32 @@ func TestPackageLifecycle(t *testing.T) {
 	src := get(sources)
 	src.SetGeneration(2)
 	update(sources, src)
-	check(base.Waiting)
+	check(base.Unknown)
 	src = get(sources)
 	if field(src, "spec", "url") != "oci://mirror.example.org/"+name || field(src, "spec", "ref", "tag") != "2.0.0" {
 		t.Fatal(src)
 	}
+	auth := client.Resource(schema.GroupVersionResource{Version: "v1", Resource: "secrets"}).Namespace(namespace)
+	secret, err := auth.Get(ctx, field(src, "spec", "secretRef", "name"), metav1.GetOptions{})
+	if err != nil || secret.GetAnnotations()[registryAnnotation] != "encrypted" || !metav1.IsControlledBy(secret, repo) {
+		t.Fatal("missing registry credential request", err)
+	}
 	ready(sources, "sha256:two")
-	check(base.Waiting)
+	check(base.Unknown)
 	if field(get(releases), "spec", "values", "identity", "credential") != "" {
 		t.Fatal("stale values")
 	}
 	ready(releases, "sha256:two")
 	check(base.Converged)
+	unstructured.RemoveNestedField(repo.Object, "spec", "credentialRef")
+	update(repositories, repo)
+	check(base.Converged)
+	if field(get(sources), "spec", "secretRef", "name") != "" {
+		t.Fatal("stale registry reference")
+	}
+	if _, err := auth.Get(ctx, secret.GetName(), metav1.GetOptions{}); err == nil {
+		t.Fatal("stale registry Secret")
+	}
 	release = get(releases)
 	release.SetOwnerReferences(nil)
 	update(releases, release)

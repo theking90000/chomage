@@ -95,6 +95,31 @@ func TestRotateAndRepair(t *testing.T) {
 		}
 		verify(base.Pending, "second")
 		verify(base.Converged, "second")
+
+		// A Docker pull Secret must already have valid JSON at creation.
+		pull := &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": "v1", "kind": "Secret", "type": "kubernetes.io/dockerconfigjson",
+			"data": map[string]any{".dockerconfigjson": encode("{}")},
+		}}
+		pull.SetName("registry")
+		pull.SetNamespace("default")
+		pull.SetAnnotations(map[string]string{prefix + "dockerconfigjson": "registry"})
+		if _, err := target.Create(ctx, pull, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		for _, value := range []string{`{"auths":{"registry.example":{"auth":"YTpz"}}}`, `{"auths":{"registry.example":{"auth":"Yjpy"}}}`} {
+			write("registry", value, key)
+			verify(base.Pending, "second")
+			verify(base.Converged, "second")
+			live, err := target.Get(ctx, "registry", metav1.GetOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, _, _ := unstructured.NestedStringMap(live.Object, "data")
+			if len(data) != 1 || data[".dockerconfigjson"] != encode(value) {
+				t.Fatal("wrong pull Secret data")
+			}
+		}
 	})})
 	if result, err := runner.Run(ctx, &host); err != nil || result.State != base.Converged {
 		t.Fatalf("%+v %v", result, err)

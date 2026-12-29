@@ -26,6 +26,26 @@ spec:
 
 Omit `values` to run the operator without an age key. The operator chart grants its ServiceAccount cluster-admin. Use only trusted charts, repositories and declarations. The chart release workflow pins the image digest. Set `values.image` to override it.
 
+## Private registries
+
+Use one of these optional Repository fields for OCI chart pulls. Omit both for public charts.
+
+- `spec.secretRef.name` selects an existing Kubernetes pull Secret in `chomage-system`.
+- `spec.credentialRef.name` selects a Chomage Credential whose decrypted bytes contain a Docker config JSON document with an `auths` entry for the registry. Chomage requests a shared, repository-owned pull Secret. The Secret reconciler populates and rotates its `.dockerconfigjson` key.
+
+```yaml
+apiVersion: packages.chomage.dev/v1
+kind: Repository
+metadata:
+  name: internal
+spec:
+  url: oci://registry.example.org/charts
+  credentialRef:
+    name: registry-login
+```
+
+Flux reads the referenced Secret to fetch charts. Configure workload image pull credentials separately. Changing or removing the Credential reference withdraws the generated Secret. Externally supplied Secrets stay under their original owner's control.
+
 ## Flux
 
 Commit the declarations alongside your cluster configuration. Run `chomage-k8s` against that commit. It provisions Flux, publishes the declarations to Kubernetes and checks progress while Flux installs the charts. Neither distribution configures Git sync. Packages reconcile independently, with no dependency ordering.

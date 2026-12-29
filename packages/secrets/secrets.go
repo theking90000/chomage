@@ -27,18 +27,7 @@ const prefix = "credentials.chomage.dev/"
 
 var secrets = schema.GroupVersionResource{Version: "v1", Resource: "secrets"}
 
-type reconciler struct{}
-
-func New() base.Reconciler { return reconciler{} }
-
-func (reconciler) Reconcile(ctx context.Context) (base.Result, error) {
-	client, err := kubernetes.ClientFromContext(ctx)
-	if err != nil {
-		return base.Result{}, err
-	}
-	defer client.Close()
-	return reconcile(ctx, client)
-}
+func New() base.Reconciler { return kubernetes.Reconciler(reconcile) }
 
 func reconcile(ctx context.Context, client dynamic.Interface) (base.Result, error) {
 	api := client.Resource(secrets)
@@ -58,6 +47,11 @@ func reconcile(ctx context.Context, client dynamic.Interface) (base.Result, erro
 				key, ok := strings.CutPrefix(annotation, prefix)
 				if !ok {
 					continue
+				}
+				// Annotation names cannot start with a dot. Docker pull Secrets
+				// require the leading dot in the data key.
+				if key == "dockerconfigjson" && obj.Object["type"] == "kubernetes.io/dockerconfigjson" {
+					key = ".dockerconfigjson"
 				}
 				result, err := fill(ctx, api.Namespace(obj.GetNamespace()), obj, key, name)
 				if err != nil {
@@ -88,7 +82,7 @@ func fill(ctx context.Context, api dynamic.ResourceInterface, obj *unstructured.
 	}
 	value, err := credentials.Resolve(ctx, credentials.Ref{Name: name})
 	if errors.Is(err, credentials.ErrNoMatchingIdentity) {
-		if !found {
+		if !found || key == ".dockerconfigjson" && live == "e30=" {
 			return base.Result{State: base.Unknown, Message: target + " needs another identity"}, nil
 		}
 		return base.Result{State: base.Converged}, nil

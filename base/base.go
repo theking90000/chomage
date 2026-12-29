@@ -43,6 +43,4 @@ const (
 	Blocked
 	// Converged means fresh observations verified all desired effects.
 	Converged
-	// Waiting means a controller is still working. Retry after a delay.
-	Waiting
 )

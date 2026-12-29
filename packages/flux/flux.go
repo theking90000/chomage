@@ -37,19 +37,8 @@ var chart string
 //go:embed release.yaml
 var release string
 
-type reconciler struct{}
-
 // New maintains Flux in flux-system without configuring repository sync.
-func New() base.Reconciler { return reconciler{} }
-
-func (reconciler) Reconcile(ctx context.Context) (base.Result, error) {
-	client, err := kubernetes.ClientFromContext(ctx)
-	if err != nil {
-		return base.Result{}, err
-	}
-	defer client.Close()
-	return reconcile(ctx, client)
-}
+func New() base.Reconciler { return kubernetes.Reconciler(reconcile) }
 
 func reconcile(ctx context.Context, client dynamic.Interface) (base.Result, error) {
 	deployments := schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "deployments"}
@@ -70,7 +59,7 @@ func reconcile(ctx context.Context, client dynamic.Interface) (base.Result, erro
 		available, _, _ := unstructured.NestedInt64(live.Object, "status", "availableReplicas")
 		observed, _, _ := unstructured.NestedInt64(live.Object, "status", "observedGeneration")
 		if available == 0 || observed != live.GetGeneration() {
-			results = append(results, base.Result{State: base.Waiting, Message: "Flux Operator Deployment is not available"})
+			results = append(results, base.Result{State: base.Unknown, Message: "Flux Operator Deployment is not available"})
 		}
 	}
 	var objects publish.Declarations
@@ -105,7 +94,7 @@ func ensure(ctx context.Context, client dynamic.Interface, want *unstructured.Un
 	live, err := resource.Get(ctx, want.GetName(), metav1.GetOptions{})
 	switch {
 	case apierrors.IsNotFound(err) && apierrors.IsUnexpectedServerError(err):
-		return base.Result{State: base.Waiting, Message: want.GetKind() + " API is unavailable"}, nil
+		return base.Result{State: base.Unknown, Message: want.GetKind() + " API is unavailable"}, nil
 	case apierrors.IsNotFound(err):
 		if manager == "Helm" {
 			// Supply Helm's release identity so it can adopt these objects
@@ -136,7 +125,7 @@ func ensure(ctx context.Context, client dynamic.Interface, want *unstructured.Un
 		_, err = resource.Update(ctx, live, metav1.UpdateOptions{})
 	}
 	if apierrors.IsNotFound(err) {
-		return base.Result{State: base.Waiting, Message: target + " API or namespace is unavailable"}, nil
+		return base.Result{State: base.Unknown, Message: target + " API or namespace is unavailable"}, nil
 	}
 	if err != nil {
 		return base.Result{}, fmt.Errorf("write %s: %w", target, err)

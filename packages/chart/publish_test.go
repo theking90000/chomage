@@ -5,7 +5,9 @@ import (
 	"testing"
 	"time"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic/fake"
@@ -27,7 +29,7 @@ func TestBootstrapAndHandoff(t *testing.T) {
 	if err := intent.Decode(`apiVersion: packages.chomage.dev/v1
 kind: Repository
 metadata: {name: official}
-spec: {url: "oci://example.org/charts"}
+spec: {url: "oci://example.org/charts", credentialRef: {name: registry}}
 ---
 apiVersion: packages.chomage.dev/v1
 kind: Package
@@ -68,6 +70,14 @@ status: {ready: true}
 	api, err := resources.ClientFromContext(target)
 	if err != nil {
 		t.Fatal(err)
+	}
+	repo, err := api.Resource(repositories).Get(ctx, "official", metav1.GetOptions{})
+	if err != nil || field(repo, "spec", "credentialRef", "name") != "registry" {
+		t.Fatal("credential reference lost", err)
+	}
+	unstructured.SetNestedField(repo.Object, "pull", "spec", "secretRef", "name")
+	if _, err := api.Resource(repositories).Update(ctx, repo, metav1.UpdateOptions{}); !apierrors.IsInvalid(err) {
+		t.Fatal("expected conflicting references to be rejected", err)
 	}
 	obj, err := api.Resource(packages).Get(ctx, "demo", metav1.GetOptions{})
 	if err != nil {

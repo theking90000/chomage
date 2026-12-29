@@ -24,22 +24,15 @@ func Resources() base.Reconciler { return resources.Definitions(definitions) }
 
 // Publish copies explicit workstation declarations to the durable API.
 // Absence from a local checkout never authorizes deleting a cluster package.
-func Publish() base.Reconciler { return publisher{} }
-
-type publisher struct{}
+func Publish() base.Reconciler { return kubernetes.Reconciler(publishInventory) }
 
 const managed = "packages.chomage.dev/published"
 
-func (publisher) Reconcile(ctx context.Context) (base.Result, error) {
+func publishInventory(ctx context.Context, target dynamic.Interface) (base.Result, error) {
 	source, err := resources.ClientFromContext(ctx)
 	if err != nil {
 		return base.Result{}, err
 	}
-	target, err := kubernetes.ClientFromContext(ctx)
-	if err != nil {
-		return base.Result{}, err
-	}
-	defer target.Close()
 	return publishTo(ctx, source, target)
 }
 

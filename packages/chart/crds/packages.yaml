@@ -18,7 +18,21 @@ spec:
             spec:
               type: object
               required: [url]
+              not:
+                required: [secretRef, credentialRef]
               properties:
+                secretRef:
+                  type: object
+                  description: Docker pull Secret in chomage-system.
+                  required: [name]
+                  properties:
+                    name: {type: string, minLength: 1}
+                credentialRef:
+                  type: object
+                  description: Credential containing a Docker config JSON document.
+                  required: [name]
+                  properties:
+                    name: {type: string, minLength: 1}
                 url:
                   type: string
                   pattern: '^oci://[a-z0-9.-]+(:[0-9]+)?(/[a-z0-9._-]+)*/?$'

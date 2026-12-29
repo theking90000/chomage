@@ -114,7 +114,7 @@ func TestPendingUntilCanceled(t *testing.T) {
 func TestRunUntilSettled(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		start := time.Now()
-		states := []base.State{base.Pending, base.Waiting, base.Pending, base.Converged}
+		states := []base.State{base.Pending, base.Unknown, base.Pending, base.Converged}
 		result, err := RunUntilSettled(t.Context(), pass(func(context.Context) (base.Result, error) {
 			state := states[0]
 			states = states[1:]
