@@ -40,23 +40,23 @@ func run() int {
 	}
 
 	children := compose.Group{
-		chart.Resources(),
-		gitsync.Resources(),
-		machine.New(),
-		credentials.New(),
-		etcd.New(),
-		kubernetes.New(),
-		talos.New(),
+		timed{"chart.resources", chart.Resources()},
+		timed{"git-sync.resources", gitsync.Resources()},
+		timed{"machine", machine.New()},
+		timed{"credentials", credentials.New()},
+		timed{"etcd", etcd.New()},
+		timed{"kubernetes", kubernetes.New()},
+		timed{"talos", talos.New()},
 		// A failed or partial publication cannot establish the voter set.
-		compose.Sequential{source, identity.New(compose.Group{
-			network.New(),
-			talosenrollment.New(),
-			flux.New(),
-			chart.Publish(),
-			gitsync.Publish(),
-			chart.New(),
-			secrets.New(),
-		})},
+		compose.Sequential{timed{"git", source}, timed{"identity", identity.New(compose.Group{
+			timed{"network", network.New()},
+			timed{"talos-enrollment", talosenrollment.New()},
+			timed{"flux", flux.New()},
+			timed{"chart.publish", chart.Publish()},
+			timed{"git-sync.publish", gitsync.Publish()},
+			timed{"chart", chart.New()},
+			timed{"secrets", secrets.New()},
+		})}},
 	}
 	var root server.Reconciler
 	defer root.Destroy()
@@ -64,7 +64,7 @@ func run() int {
 	defer cancel()
 	ctx, closeClients := network.WithClients(ctx)
 	defer closeClients()
-	result, err := runner.RunUntilSettled(server.WithChild(ctx, children), &root, 5*time.Second)
+	result, err := runner.RunUntilSettled(server.WithChild(ctx, children), timed{"round", &root}, 5*time.Second)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err, result.Message)
 		return 1
@@ -75,4 +75,24 @@ func run() int {
 	}
 	fmt.Println("Converged")
 	return 0
+}
+
+type timed struct {
+	name  string
+	child base.Reconciler
+}
+
+func (t timed) Reconcile(ctx context.Context) (base.Result, error) {
+	slog.DebugContext(ctx, "Reconciliation started", "component", t.name)
+	start := time.Now()
+	result, err := t.child.Reconcile(ctx)
+	state := map[base.State]string{
+		base.Unknown: "Unknown", base.Pending: "Pending",
+		base.Blocked: "Blocked", base.Converged: "Converged",
+	}[result.State]
+	if err != nil {
+		state = "Error"
+	}
+	slog.DebugContext(ctx, "Reconciliation finished", "component", t.name, "duration", time.Since(start), "state", state)
+	return result, err
 }
