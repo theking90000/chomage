@@ -81,7 +81,7 @@ func (v verifyCluster) Reconcile(ctx context.Context) (base.Result, error) {
 			return base.Result{}, err
 		}
 	}
-	key, err := credentials.Resolve(ctx, credentials.Ref{Name: "cedar-ssh"})
+	key, err := credentials.Resolve(ctx, credentials.Ref{Name: "node01-ssh"})
 	if err != nil {
 		return base.Result{}, err
 	}
@@ -101,10 +101,10 @@ func TestSetup(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "key")
 	check(t, os.WriteFile(path, key, 0600))
 	const pass = "test-password"
-	invoke(t, "init", "2", "grove", "personal", pass, pass, "", "y", "cedar", "192.0.2.10", "", path, "", "n", "y")
+	invoke(t, "init", "2", "", "personal", pass, pass, "", "y", "", "192.0.2.10", "", path, "", "n", "y")
 	files, err := git(nil, "ls-files")
 	check(t, err)
-	if files != "cedar.yaml\ncluster.yaml\nidentities.yaml\nnetwork.yaml" {
+	if files != "cluster.yaml\nidentities.yaml\nnetwork.yaml\nnode01.yaml" {
 		t.Fatalf("unexpected setup files: %s", files)
 	}
 	tree, err := git(nil, "ls-tree", "HEAD^")
@@ -115,22 +115,22 @@ func TestSetup(t *testing.T) {
 	if err := run("init", strings.NewReader(""), io.Discard); err == nil || !strings.Contains(err.Error(), "cluster already exists") {
 		t.Fatal("allowed second cluster")
 	}
-	s := invoke(t, "machine add", "3", pass, "pine", "n", "192.0.2.11", "", path, "", "y")
-	kube, err := s.Get(id("kubernetes", "KubernetesConfiguration", "grove-services"))
+	s := invoke(t, "machine add", "3", pass, "", "n", "192.0.2.11", "", path, "", "y")
+	kube, err := s.Get(id("kubernetes", "KubernetesConfiguration", "prod-services"))
 	check(t, err)
 	for field, cidr := range map[string]string{"podSubnets": "10.244.0.0/16", "serviceSubnets": "10.96.0.0/12"} {
 		if !reflect.DeepEqual(kube.Spec()[field], []any{cidr}) {
 			t.Fatalf("unexpected %s: %v", field, kube.Spec()[field])
 		}
 	}
-	for name, addr := range map[string]string{"desk": "10.68.0.1", "cedar": "10.68.0.2", "pine": "10.68.0.3"} {
+	for name, addr := range map[string]string{"workstation": "10.68.0.1", "node01": "10.68.0.2", "node02": "10.68.0.3"} {
 		r, err := s.Get(id("networking", "NetworkMember", name))
 		check(t, err)
 		if r.Spec()["address"] != addr {
 			t.Fatal("wrong address for", name)
 		}
 	}
-	r, err := s.Get(id("talos", "TalosEnrollment", "pine"))
+	r, err := s.Get(id("talos", "TalosEnrollment", "node02"))
 	check(t, err)
 	if r.Spec()["configuration"] != "worker" {
 		t.Fatal("expected worker")
@@ -153,9 +153,9 @@ func TestSetup(t *testing.T) {
 	known := "example.org " + string(ssh.MarshalAuthorizedKey(pub))
 	check(t, os.WriteFile(hosts, []byte(known), 0600))
 	s = invoke(t, "operator add", "4", pass, "", "y", "ssh://git@example.org/owner/repo.git", "", path, hosts, "y")
-	sync, err := s.Get(id("git", "GitSync", "grove-sync"))
+	sync, err := s.Get(id("git", "GitSync", "prod-sync"))
 	check(t, err)
-	if sync.Spec()["credentials"] != "grove-deploy" || sync.Spec()["branch"] != "main" {
+	if sync.Spec()["credentials"] != "prod-deploy" || sync.Spec()["branch"] != "main" {
 		t.Fatal("missing sync configuration")
 	}
 	verifyDeploy(t, key, known)
@@ -164,14 +164,14 @@ func TestSetup(t *testing.T) {
 	groups := map[string][]string{
 		"identities.yaml": {"Identity/personal", "Identity/other", "Credential/backup"},
 		"cluster.yaml": {
-			"Cluster/grove", "KubernetesConfiguration/grove-services", "EtcdConfiguration/grove-store",
-			"TalosConfiguration/control", "TalosConfiguration/worker", "Operator/grove", "GitSync/grove-sync",
-			"Credential/grove-talos", "Credential/grove-secret", "Credential/grove-trust", "Credential/grove-etcd",
-			"Credential/grove-kubernetes", "Credential/grove-operator", "Credential/grove-deploy",
+			"Cluster/prod", "KubernetesConfiguration/prod-services", "EtcdConfiguration/prod-store",
+			"TalosConfiguration/control", "TalosConfiguration/worker", "Operator/prod", "GitSync/prod-sync",
+			"Credential/prod-talos", "Credential/prod-secret", "Credential/prod-trust", "Credential/prod-etcd",
+			"Credential/prod-kubernetes", "Credential/prod-operator", "Credential/prod-deploy",
 		},
-		"network.yaml": {"Network/grove-net", "NetworkMember/desk", "Credential/desk-wireguard"},
+		"network.yaml": {"Network/prod-net", "NetworkMember/workstation", "Credential/workstation-wireguard"},
 	}
-	for _, name := range []string{"cedar", "pine"} {
+	for _, name := range []string{"node01", "node02"} {
 		groups[name+".yaml"] = []string{"NetworkMember/" + name, "Machine/" + name, "TalosEnrollment/" + name, "Credential/" + name + "-ssh", "Credential/" + name + "-wireguard"}
 	}
 	assertGroups(t, groups)
@@ -236,14 +236,14 @@ func verifyDeploy(t *testing.T, key []byte, known string) {
 	if result.State != base.Converged {
 		t.Fatal(result)
 	}
-	data, err := credentials.Resolve(observed.ctx, credentials.Ref{Name: "grove-operator"})
+	data, err := credentials.Resolve(observed.ctx, credentials.Ref{Name: "prod-operator"})
 	check(t, err)
 	op, err := age.ParseHybridIdentity(string(data))
 	check(t, err)
-	if _, err = credentials.Resolve(observed.ctx, credentials.Ref{Name: "grove-deploy"}); err == nil {
+	if _, err = credentials.Resolve(observed.ctx, credentials.Ref{Name: "prod-deploy"}); err == nil {
 		t.Fatal("deploy key encrypted directly to personal identity")
 	}
-	payload, err := credentials.Resolve(credentials.WithIdentities(observed.ctx, op), credentials.Ref{Name: "grove-deploy"})
+	payload, err := credentials.Resolve(credentials.WithIdentities(observed.ctx, op), credentials.Ref{Name: "prod-deploy"})
 	check(t, err)
 	var fields map[string]string
 	check(t, yaml.Load(payload, &fields))

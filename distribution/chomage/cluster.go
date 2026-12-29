@@ -46,7 +46,7 @@ func (w *wizard) setup() error {
 	if existing != "" {
 		return errors.New("cluster already exists, use chomage machine add")
 	}
-	name := w.ask("Cluster name", "grove")
+	name := w.ask("Cluster name", "prod")
 	if len(validation.IsDNS1123Label(name)) != 0 {
 		return errors.New("use a lowercase DNS label for the cluster")
 	}
@@ -63,7 +63,7 @@ func (w *wizard) setup() error {
 	if err = w.add(id("networking", "Network", name+"-net"), spec{"subnet": subnet.String()}); err != nil {
 		return err
 	}
-	if err = w.member("desk", name+"-net", subnet.Addr().Next(), ""); err != nil {
+	if err = w.member("workstation", name+"-net", subnet.Addr().Next(), ""); err != nil {
 		return err
 	}
 	if err = w.configure(name); err != nil {
@@ -105,7 +105,7 @@ func (w *wizard) configure(name string) error {
 		key    editor.ID
 		fields spec
 	}{
-		{id("", "Cluster", name), spec{"id": b.Cluster.ID, "secret": name + "-secret", "trustdToken": name + "-trust", "talosCA": name + "-talos", "accessFrom": "desk"}},
+		{id("", "Cluster", name), spec{"id": b.Cluster.ID, "secret": name + "-secret", "trustdToken": name + "-trust", "talosCA": name + "-talos", "accessFrom": "workstation"}},
 		{id("etcd", "EtcdConfiguration", name+"-store"), spec{"ca": name + "-etcd"}},
 		{id("kubernetes", "KubernetesConfiguration", name+"-services"), spec{
 			"version":    constants.DefaultKubernetesVersion,
@@ -138,6 +138,22 @@ func (w *wizard) member(name, network string, ip netip.Addr, endpoint string) er
 	return w.add(id("networking", "NetworkMember", name), fields)
 }
 
+// Skip names already used by a host or any declaration it would create.
+func nextHostname(items []editor.Resource) string {
+	used := make(map[editor.ID]bool, len(items))
+	for _, r := range items {
+		used[r.ID()] = true
+	}
+	for i := 1; ; i++ {
+		name := fmt.Sprintf("node%02d", i)
+		if !used[id("", "Machine", name)] && !used[id("networking", "NetworkMember", name)] &&
+			!used[id("talos", "TalosEnrollment", name)] && !used[id("credentials", "Credential", name+"-ssh")] &&
+			!used[id("credentials", "Credential", name+"-wireguard")] {
+			return name
+		}
+	}
+}
+
 func (w *wizard) machine(first bool) error {
 	cluster, err := w.cluster()
 	if err != nil {
@@ -147,7 +163,11 @@ func (w *wizard) machine(first bool) error {
 		return errors.New("run chomage init first")
 	}
 	w.section("Machine  /  " + cluster)
-	name := w.ask("Hostname", "")
+	items, err := w.List()
+	if err != nil {
+		return err
+	}
+	name := w.ask("Hostname", nextHostname(items))
 	if len(validation.IsDNS1123Label(name)) != 0 {
 		return errors.New("use a lowercase DNS label for the hostname")
 	}
@@ -186,11 +206,11 @@ func (w *wizard) allocate(cluster, name, endpoint string) error {
 		return err
 	}
 	access, _ := c.Spec()["accessFrom"].(string)
-	desk, err := w.Get(id("networking", "NetworkMember", access))
+	workstation, err := w.Get(id("networking", "NetworkMember", access))
 	if err != nil {
 		return err
 	}
-	network, _ := desk.Spec()["network"].(string)
+	network, _ := workstation.Spec()["network"].(string)
 	n, err := w.Get(id("networking", "Network", network))
 	if err != nil {
 		return err
