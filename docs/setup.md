@@ -2,6 +2,8 @@
 
 Use `chomage` to prepare **one cluster per Git repository**. It writes local commits. It never logs in to your servers, installs Talos, contacts a cluster or pushes a branch.
 
+[Follow a complete interactive session](init-example.md) from an empty directory through the two commits and all 23 generated files.
+
 ## Start a repository
 
 Install Git and configure your Git author name and email. With Go 1.27, run the following in the Chomage source checkout and put the resulting binary on your PATH.

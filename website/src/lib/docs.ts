@@ -21,6 +21,7 @@ const groups = {
     "docs/packages.md",
     "docs/distributions.md",
     "docs/setup.md",
+    "docs/init-example.md",
   ],
   "Resource API": [
     "docs/resources/README.md",
