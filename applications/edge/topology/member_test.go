@@ -14,6 +14,8 @@ func TestSelection(t *testing.T) {
 		reason, addr string
 	}{
 		{Member{Interface: "uplink0", Family: "IPv6"}, "Resolved", "2001:db8::1"},
+		{Member{Address: "2001:db8::1"}, "Resolved", "2001:db8::1"},
+		{Member{Subnet: "2001:db8::/64"}, "Resolved", "2001:db8::1"},
 		{Member{Subnet: "10.0.0.0/8"}, "Resolved", "10.0.0.2"},
 		{Member{Address: "10.0.0.2"}, "Resolved", "10.0.0.2"},
 		{Member{Subnet: "0.0.0.0/0"}, "Ambiguous", ""},
