@@ -6,7 +6,7 @@ The website publishes [the user guide](../docs/README.md) and the illustrated pa
 
 Edit the Markdown in [docs](../docs/). Start each page with one level-one heading. Use relative links to Markdown files and headings so they work on GitHub and on the site.
 
-[The navigation](src/lib/docs.ts) sets the reading order for the system, setup and application guides. When an application defines its own resources, put its guide in `docs/applications/<app>/README.md` and write one Markdown page per CRD beside it. Register the directory with `application("<app>")`, as for [Edge](../docs/applications/edge/README.md). The guide title names the category. Its Overview link opens the guide, followed by a link for each CRD.
+[The navigation](src/lib/docs.ts) sets the reading order for the system, setup and application guides. When an application defines its own resources, put its guide in `docs/applications/<app>/README.md` and write one Markdown page per CRD beside it. Register the directory with `application("<app>")`, as for [Edge](../docs/applications/edge/README.md). Each application name opens its guide directly. The sidebar lists its CRD pages underneath.
 
 Place each core resource page in [docs/resources](../docs/resources/) under its exact API group, such as `networking.chomage.dev`. The directory name groups pages in the sidebar and appears in their URLs and search results. Link every resource page, including application resources, from the [API overview](../docs/resources/README.md). Links to other repository files open the current source on GitHub.
 

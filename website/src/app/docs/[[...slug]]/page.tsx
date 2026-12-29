@@ -55,11 +55,12 @@ export default async function Documentation(props: Props) {
         if (Array.isArray(item)) {
           const [guide, ...resources] = item;
           return (
-            <details key={guide.url} open={item.includes(page)}>
-              <summary>{guide.title}</summary>
-              {navLink(guide, "Overview")}
-              {resources.map((resource) => navLink(resource))}
-            </details>
+            <div key={guide.url} role="group" aria-label={guide.title}>
+              {navLink(guide)}
+              <div className="app-resources">
+                {resources.map((resource) => navLink(resource))}
+              </div>
+            </div>
           );
         }
         const previous = items[i - 1];
