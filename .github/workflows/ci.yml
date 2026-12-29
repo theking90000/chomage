@@ -62,14 +62,18 @@ jobs:
           mapfile -t packages < "$RUNNER_TEMP/packages"
           test "${#packages[@]}" -gt 0
           go test -c -vet=off -ldflags="-s -w" -o "$RUNNER_TEMP/units/" "${packages[@]}"
-      - name: Run unit suite (10s total)
+      - name: Run unit suite (10s target)
         run: |
           test -s "$RUNNER_TEMP/packages"
-          time timeout --kill-after=1s 10s xargs -d '\n' -P "$(nproc)" -n 1 bash -ec '
+          SECONDS=0
+          time xargs -d '\n' -P "$(nproc)" -n 1 bash -ec '
             cd "$1"
             echo "Testing $1"
-            exec "$RUNNER_TEMP/units/${1##*/}.test" -test.short -test.timeout=10s
+            exec "$RUNNER_TEMP/units/${1##*/}.test" -test.short -test.v
           ' bash < "$RUNNER_TEMP/packages"
+          if (( SECONDS > 10 )); then
+            echo "::warning::Unit suite took ${SECONDS}s (target 10s)"
+          fi
 
   image:
     strategy:

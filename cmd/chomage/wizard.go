@@ -33,6 +33,8 @@ type wizard struct {
 	op       *age.HybridIdentity
 	syncPlan *syncPlan
 	created  []editor.ID
+
+	newRecipient func(string) (*age.ScryptRecipient, error)
 }
 
 func (w *wizard) section(title string) {
@@ -167,7 +169,11 @@ func (w *wizard) identity() error {
 	if err != nil {
 		return err
 	}
-	lock, err := age.NewScryptRecipient(password)
+	recipient := w.newRecipient
+	if recipient == nil {
+		recipient = age.NewScryptRecipient
+	}
+	lock, err := recipient(password)
 	if err != nil {
 		return err
 	}
