@@ -11,7 +11,7 @@
   <a name="start"></a>
   <a href="docs/README.md">Documentation</a> ·
   <a href="docs/resources/talos.chomage.dev/talos-enrollment.md">Installation guide</a> ·
-  <a href="https://github.com/theking90000/chomage/blob/300a158e2b1867d0486b99550f97833b9a6e7cd7/docs/cli/README.md">CLI</a> ·
+  <a href="docs/setup.md">CLI</a> ·
   <a href="docs/resources/README.md">YAML reference</a> ·
   <a href="docs/packages.md">Components</a> ·
   <a href="https://github.com/theking90000/chomage/blob/300a158e2b1867d0486b99550f97833b9a6e7cd7/LICENSE">Apache 2.0</a> ·
@@ -29,7 +29,7 @@ Chomage is a multi-agent system that continuously reconciles your infrastructure
 - **[Talos Linux](docs/resources/talos.chomage.dev/talos-enrollment.md)** as the Kubernetes OS.
 - **[WireGuard](docs/resources/networking.chomage.dev/network.md)** to securely connect machines across sites.
 - **[Chomage controllers](https://github.com/theking90000/chomage/blob/300a158e2b1867d0486b99550f97833b9a6e7cd7/docs/applications/README.md)** to continuously reconcile Applications, Permissions and Networks.
-- **[Chomage CLI](https://github.com/theking90000/chomage/blob/300a158e2b1867d0486b99550f97833b9a6e7cd7/docs/cli/README.md)** to apply privileged changes on demand.
+- **[Chomage CLI](docs/setup.md)** to prepare a cluster repository interactively.
 - **[Age encryption](docs/resources/credentials.chomage.dev/credential.md)** to protect credentials in Git.
 - **[Flux](docs/resources/operator.chomage.dev/operator.md#flux)** to apply declarations from Git and manage releases with Helm.
 

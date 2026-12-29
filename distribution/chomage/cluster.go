@@ -1,0 +1,307 @@
+package main
+
+import (
+	"crypto/ecdh"
+	"crypto/rand"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"net/netip"
+	"net/url"
+	"strings"
+
+	"filippo.io/age"
+	"github.com/siderolabs/talos/pkg/machinery/config"
+	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
+	"github.com/siderolabs/talos/pkg/machinery/constants"
+	"go.yaml.in/yaml/v4"
+	"golang.org/x/crypto/ssh"
+	"k8s.io/apimachinery/pkg/util/validation"
+
+	"github.com/theking90000/chomage/packages/git/editor"
+)
+
+func (w *wizard) cluster() (string, error) {
+	items, err := w.List()
+	if err != nil {
+		return "", err
+	}
+	name := ""
+	for _, r := range items {
+		if r.ID() == id("", "Cluster", r.ID().Name) {
+			if name != "" {
+				return "", errors.New("expected only one Cluster in this repository")
+			}
+			name = r.ID().Name
+		}
+	}
+	return name, nil
+}
+
+func (w *wizard) setup() error {
+	existing, err := w.cluster()
+	if err != nil {
+		return err
+	}
+	if existing != "" {
+		return errors.New("cluster already exists, use chomage machine add")
+	}
+	name := w.ask("Cluster name", "grove")
+	if len(validation.IsDNS1123Label(name)) != 0 {
+		return errors.New("use a lowercase DNS label for the cluster")
+	}
+	if err = w.identity(); err != nil {
+		return err
+	}
+	w.section("Private network  /  workstation")
+	subnet, err := netip.ParsePrefix(w.ask("WireGuard subnet", "10.70.0.0/24"))
+	if err != nil || !subnet.Addr().Is4() || !subnet.Addr().IsPrivate() || subnet != subnet.Masked() || subnet.Bits() < 16 || subnet.Bits() > 30 ||
+		subnet.Overlaps(netip.MustParsePrefix("10.32.0.0/16")) || subnet.Overlaps(netip.MustParsePrefix("10.64.0.0/16")) {
+		return errors.New("choose a private IPv4 /16 to /30 outside 10.32.0.0/16 and 10.64.0.0/16")
+	}
+	if err = w.add(id("networking", "Network", name+"-net"), spec{"subnet": subnet.String()}); err != nil {
+		return err
+	}
+	if err = w.member("desk", name+"-net", subnet.Addr().Next(), ""); err != nil {
+		return err
+	}
+	if err = w.configure(name); err != nil {
+		return err
+	}
+	if w.yes("Add the first control plane now?", true) {
+		if err = w.machine(true); err != nil {
+			return err
+		}
+	}
+	if w.yes("Declare the in-cluster operator?", false) {
+		return w.operator()
+	}
+	return w.err
+}
+
+func (w *wizard) configure(name string) error {
+	b, err := secrets.NewBundle(secrets.NewClock(), config.TalosVersion1_15, secrets.WithECDSAServiceAccountKey())
+	if err != nil {
+		return err
+	}
+	kube := spec{"certs": spec{"k8s": b.Certs.K8s, "k8saggregator": b.Certs.K8sAggregator, "k8sserviceaccount": b.Certs.K8sServiceAccount}, "secrets": b.Secrets}
+	for _, item := range []struct {
+		name  string
+		value any
+	}{
+		{"talos", b.Certs.OS}, {"secret", b.Cluster.Secret}, {"trust", b.TrustdInfo.Token}, {"etcd", b.Certs.Etcd}, {"kubernetes", kube},
+	} {
+		data, err := yaml.Dump(item.value)
+		if err != nil {
+			return err
+		}
+		if err = w.credential(name+"-"+item.name, data); err != nil {
+			return err
+		}
+	}
+	for _, r := range []struct {
+		key    editor.ID
+		fields spec
+	}{
+		{id("", "Cluster", name), spec{"id": b.Cluster.ID, "secret": name + "-secret", "trustdToken": name + "-trust", "talosCA": name + "-talos", "accessFrom": "desk"}},
+		{id("etcd", "EtcdConfiguration", name+"-store"), spec{"ca": name + "-etcd"}},
+		{id("kubernetes", "KubernetesConfiguration", name+"-services"), spec{
+			"version":    constants.DefaultKubernetesVersion,
+			"podSubnets": []string{"10.32.0.0/16"}, "serviceSubnets": []string{"10.64.0.0/16"},
+			"credentials": name + "-kubernetes", "allowSchedulingOnControlPlanes": true,
+		}},
+		{id("talos", "TalosConfiguration", "control"), spec{"cluster": name, "type": "controlplane", "kubernetes": name + "-services", "etcd": name + "-store"}},
+		{id("talos", "TalosConfiguration", "worker"), spec{"cluster": name, "type": "worker", "kubernetes": name + "-services"}},
+	} {
+		if err = w.add(r.key, r.fields); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (w *wizard) member(name, network string, ip netip.Addr, endpoint string) error {
+	key, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		return err
+	}
+	ref := name + "-wireguard"
+	if err = w.credential(ref, base64.StdEncoding.AppendEncode(nil, key.Bytes())); err != nil {
+		return err
+	}
+	fields := spec{"network": network, "address": ip.String(), "key": ref}
+	if endpoint != "" {
+		fields["endpoint"] = endpoint
+	}
+	return w.add(id("networking", "NetworkMember", name), fields)
+}
+
+func (w *wizard) machine(first bool) error {
+	cluster, err := w.cluster()
+	if err != nil {
+		return err
+	}
+	if cluster == "" {
+		return errors.New("run chomage init first")
+	}
+	w.section("Machine  /  " + cluster)
+	name := w.ask("Hostname", "")
+	if len(validation.IsDNS1123Label(name)) != 0 {
+		return errors.New("use a lowercase DNS label for the hostname")
+	}
+	role := "control"
+	if !first && !w.yes("Control plane? Choose no for a worker", false) {
+		role = "worker"
+	}
+	cfg, err := w.Get(id("talos", "TalosConfiguration", role))
+	if err != nil || cfg.Spec()["cluster"] != cluster {
+		return fmt.Errorf("expected TalosConfiguration/%s for %s", role, cluster)
+	}
+	host := w.ask("SSH address", "")
+	user := w.ask("SSH user", "root")
+	key, err := w.sshKey("SSH private key file")
+	if err != nil {
+		return err
+	}
+	endpoint := w.ask("WireGuard IPv4 endpoint", host+":51820")
+	if err = w.allocate(cluster, name, endpoint); err != nil {
+		return err
+	}
+	if err = w.credential(name+"-ssh", key); err != nil {
+		return err
+	}
+	provision := spec{"address": host, "user": user, "key": name + "-ssh"}
+	if err = w.add(id("", "Machine", name), spec{"provisioning": spec{"ssh": provision}}); err != nil {
+		return err
+	}
+	return w.add(id("talos", "TalosEnrollment", name), spec{"machine": name, "configuration": role, "network": spec{"member": name}})
+}
+
+func (w *wizard) allocate(cluster, name, endpoint string) error {
+	c, err := w.Get(id("", "Cluster", cluster))
+	if err != nil {
+		return err
+	}
+	access, _ := c.Spec()["accessFrom"].(string)
+	desk, err := w.Get(id("networking", "NetworkMember", access))
+	if err != nil {
+		return err
+	}
+	network, _ := desk.Spec()["network"].(string)
+	n, err := w.Get(id("networking", "Network", network))
+	if err != nil {
+		return err
+	}
+	subnet, _ := n.Spec()["subnet"].(string)
+	pool, err := netip.ParsePrefix(subnet)
+	if err != nil || !pool.Addr().Is4() {
+		return errors.New("invalid network subnet")
+	}
+	ep, err := netip.ParseAddrPort(endpoint)
+	if err != nil || !ep.Addr().Is4() || !ep.Addr().IsGlobalUnicast() || ep.Port() == 0 || pool.Contains(ep.Addr()) || ep.String() != endpoint {
+		return errors.New("expected an IPv4:port endpoint outside the WireGuard subnet")
+	}
+	items, err := w.List()
+	if err != nil {
+		return err
+	}
+	used := map[string]bool{}
+	for _, r := range items {
+		if r.ID() != id("networking", "NetworkMember", r.ID().Name) || r.Spec()["network"] != network {
+			continue
+		}
+		if r.Spec()["endpoint"] == endpoint {
+			return errors.New("WireGuard endpoint already in use")
+		}
+		addr, _ := r.Spec()["address"].(string)
+		used[addr] = true
+	}
+	for ip := pool.Addr().Next(); pool.Contains(ip.Next()); ip = ip.Next() {
+		if !used[ip.String()] {
+			fmt.Fprintf(w.out, "  │  Assigned %s on %s\n", ip, network)
+			return w.member(name, network, ip, endpoint)
+		}
+	}
+	return errors.New("no usable WireGuard addresses left")
+}
+
+func (w *wizard) sshKey(label string) ([]byte, error) {
+	key, err := w.file(label)
+	if err != nil {
+		return nil, err
+	}
+	if _, err = ssh.ParsePrivateKey(key); err != nil {
+		return nil, errors.New("expected an SSH private key without a passphrase")
+	}
+	return key, nil
+}
+
+func (w *wizard) operator() error {
+	name, err := w.cluster()
+	if err != nil {
+		return err
+	}
+	if name == "" {
+		return errors.New("run chomage init first")
+	}
+	items, err := w.List()
+	if err != nil {
+		return err
+	}
+	for _, r := range items {
+		if r.ID() == id("operator", "Operator", r.ID().Name) {
+			return errors.New("an operator is already configured")
+		}
+	}
+	w.section("Operator  /  " + name)
+	image := w.ask("Operator image", "ghcr.io/theking90000/chomage/operator:main")
+	if strings.ContainsAny(image, " \t\n\r") {
+		return errors.New("invalid image reference")
+	}
+	fields := spec{"image": image}
+	if w.yes("Configure Flux to apply a Git branch over SSH?", false) {
+		remote := w.ask("Repository SSH URL", "")
+		u, err := url.Parse(remote)
+		if err != nil || u.Scheme != "ssh" || u.Hostname() == "" || len(u.Path) < 2 || strings.Contains(remote, " ") {
+			return errors.New("expected ssh://git@host/owner/repo.git")
+		}
+		if _, ok := u.User.Password(); ok || u.RawQuery != "" || u.Fragment != "" {
+			return errors.New("omit passwords from the repository URL")
+		}
+		branch := w.ask("Branch", "main")
+		if _, err = git(nil, "check-ref-format", "--branch", branch); err != nil {
+			return errors.New("invalid branch name")
+		}
+		key, err := w.sshKey("Read-only deploy key file")
+		if err != nil {
+			return err
+		}
+		hosts, err := w.file("Verified known_hosts file")
+		if err != nil {
+			return err
+		}
+		// Give the operator a separate identity with access only to the deploy key.
+		op, err := age.GenerateHybridIdentity()
+		if err != nil {
+			return err
+		}
+		if err = w.credential(name+"-operator", []byte(op.String())); err != nil {
+			return err
+		}
+		fields["identity"] = name + "-operator"
+		data, err := yaml.Dump(spec{"identity": string(key), "known_hosts": string(hosts)})
+		if err != nil {
+			return err
+		}
+		personal := w.recipient
+		w.recipient = op.Recipient()
+		defer func() { w.recipient = personal }()
+		if err = w.credential(name+"-deploy", data); err != nil {
+			return err
+		}
+		if err = w.add(id("git", "GitSync", name+"-sync"), spec{"url": remote, "branch": branch, "interval": "5m", "credentials": name + "-deploy"}); err != nil {
+			return err
+		}
+	}
+	return w.add(id("operator", "Operator", name), fields)
+}

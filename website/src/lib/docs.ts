@@ -16,7 +16,12 @@ import { repository } from "./links";
 
 const root = path.resolve(process.cwd(), "..");
 const groups = {
-  "The system": ["docs/README.md", "docs/packages.md", "docs/distributions.md"],
+  "The system": [
+    "docs/README.md",
+    "docs/packages.md",
+    "docs/distributions.md",
+    "docs/setup.md",
+  ],
   "Resource API": [
     "docs/resources/README.md",
     ...readdirSync(path.join(root, "docs/resources"), {
