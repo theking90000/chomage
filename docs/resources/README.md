@@ -2,6 +2,8 @@
 
 Each resource describes one part of your installation. Use the same name to refer to it wherever you need it.
 
+[Edge](edge.chomage.dev/edge.md) groups selected node addresses for consumers such as DNS.
+
 ## One server
 
 In the examples, `node01` is a server at home. Its [enrollment](talos.chomage.dev/talos-enrollment.md) brings together three choices.

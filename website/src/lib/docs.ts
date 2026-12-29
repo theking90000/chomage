@@ -28,6 +28,7 @@ const groups = {
     "docs/applications/README.md",
     "docs/applications/git-editor.md",
     "docs/applications/auto-updater.md",
+    "docs/applications/edge.md",
   ],
   "Resource API": [
     "docs/resources/README.md",
