@@ -4,6 +4,7 @@ go 1.27.0
 
 require (
 	filippo.io/age v1.4.0
+	github.com/Masterminds/semver/v3 v3.4.0
 	github.com/cosi-project/runtime v1.17.1
 	github.com/go-git/go-billy/v6 v6.0.0-beta.1
 	github.com/go-git/go-git/v6 v6.0.0-beta.2

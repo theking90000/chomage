@@ -13,6 +13,7 @@ spec:
     - source-controller
     - kustomize-controller
     - helm-controller
+    - image-reflector-controller
   # Apply packages before validating resources whose CRDs their charts install.
   kustomize:
     patches:

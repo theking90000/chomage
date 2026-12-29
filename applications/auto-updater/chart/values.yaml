@@ -1,0 +1,4 @@
+# CI pins the image when packaging the chart.
+image: ""
+editorURL: http://git-editor
+policies: {}

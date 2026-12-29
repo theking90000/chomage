@@ -10,6 +10,9 @@ while the operator keeps running at its current version.
 [Git Editor](git-editor.md) lets other cluster components read YAML declarations,
 preview changes and publish reviewed edits to a Git branch over HTTP.
 
+[Auto Updater](auto-updater.md) tracks chart tags or SemVer ranges and
+commits selected digests through Git Editor.
+
 ## Install an application
 
 1. Choose a [Repository](../resources/packages.chomage.dev/package.md) for

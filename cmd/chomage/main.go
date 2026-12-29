@@ -151,8 +151,10 @@ func (w *wizard) run(action string, in io.Reader, out io.Writer) error {
 	case "identity create":
 		err = w.identity()
 	default:
-		if err = w.unlock(); err != nil {
-			return err
+		if !adding || app.NeedsIdentity {
+			if err = w.unlock(); err != nil {
+				return err
+			}
 		}
 		switch action {
 		case "machine add":
