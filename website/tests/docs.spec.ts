@@ -28,7 +28,9 @@ test("search a resource, check its schema and follow a reference", async ({
     .getByRole("dialog")
     .getByRole("link", { name: /^TalosEnrollment/ })
     .click();
-  await expect(page).toHaveURL(/\/docs\/resources\/talos-enrollment$/);
+  await expect(page).toHaveURL(
+    /\/docs\/resources\/talos\.chomage\.dev\/talos-enrollment$/,
+  );
   const article = page.locator("article");
   await expect(
     article.getByRole("link", { name: "API definition" }),
@@ -38,6 +40,12 @@ test("search a resource, check its schema and follow a reference", async ({
   );
   await article.getByRole("link", { name: "NetworkMember" }).click();
   const sidebar = page.getByRole("navigation", { name: "Documentation" });
+  await expect(
+    sidebar.getByText("networking.chomage.dev", { exact: true }),
+  ).toBeVisible();
+  await expect(page).toHaveURL(
+    /\/docs\/resources\/networking\.chomage\.dev\/network-member$/,
+  );
   await expect(sidebar.locator('[aria-current="page"]')).toHaveText(
     "NetworkMember",
   );

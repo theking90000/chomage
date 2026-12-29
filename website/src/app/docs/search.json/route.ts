@@ -9,7 +9,7 @@ export const GET = createSearchAPI("simple", {
       return {
         title: page.title,
         url: page.url,
-        breadcrumbs: [page.group],
+        breadcrumbs: [page.domain ?? page.group],
         content: [...headings, ...contents]
           .map((item) => item.content)
           .join("\n"),

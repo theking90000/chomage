@@ -21,4 +21,4 @@ Use a range inside `10.0.0.0/8`, `172.16.0.0/12` or `192.168.0.0/16`. The longes
 
 Add a [NetworkMember](network-member.md) for each connection. There is no list of members to maintain on the Network itself.
 
-[Private networking](../guides/network.md) · [API definition](../../packages/network/crds/networks.yaml)
+[Private networking](../../guides/network.md) · [API definition](../../../packages/network/crds/networks.yaml)

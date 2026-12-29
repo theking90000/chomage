@@ -14,7 +14,7 @@ The part that manages the cluster is called the **control plane**. You can add *
 
 You choose which machines belong together and what role each one plays. Chomage can configure the private connections, bring up the first control plane and check that the parts of Kubernetes it manages are ready.
 
-You can also ask Chomage to install the [operator](../resources/operator.md). It needs full administrative access to the cluster. Only use an operator image you trust.
+You can also ask Chomage to install the [operator](../resources/operator.chomage.dev/operator.md). It needs full administrative access to the cluster. Only use an operator image you trust.
 
 ## What Flux adds
 
@@ -26,4 +26,4 @@ For example, to host photos, you would supply the photo application's installati
 
 ## Where are these choices recorded?
 
-A [Cluster](../resources/cluster.md) identifies the group. A [TalosConfiguration](../resources/talos-configuration.md) describes a role. You can reuse the same worker configuration for several machines. Each machine gets its own [enrollment](../resources/talos-enrollment.md).
+A [Cluster](../resources/chomage.dev/cluster.md) identifies the group. A [TalosConfiguration](../resources/talos.chomage.dev/talos-configuration.md) describes a role. You can reuse the same worker configuration for several machines. Each machine gets its own [enrollment](../resources/talos.chomage.dev/talos-enrollment.md).

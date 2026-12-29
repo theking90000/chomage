@@ -67,6 +67,9 @@
   }
   & dialog a {
     display: flex;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+    overflow-wrap: anywhere;
     justify-content: space-between;
     align-items: center;
     padding: 10px;
@@ -130,6 +133,12 @@
   }
   & nav details[open] summary::after {
     transform: rotate(45deg);
+  }
+  & nav details strong {
+    display: block;
+    margin: 14px 0 3px 10px;
+    font-size: 13px;
+    color: var(--muted);
   }
   & nav details a {
     padding-left: 22px;

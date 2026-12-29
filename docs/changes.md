@@ -4,15 +4,15 @@ Suppose you want to add a second server. You can describe it now and decide late
 
 ## Give the server a name
 
-Add a [Machine](resources/machine.md) named `pine` to your setup. Chomage leaves the server untouched. You can add it to your list before you have access to it.
+Add a [Machine](resources/chomage.dev/machine.md) named `pine` to your setup. Chomage leaves the server untouched. You can add it to your list before you have access to it.
 
 ## Give it a place on the network
 
-Give `pine` its own address and key on your [private network](guides/network.md) with a [NetworkMember](resources/network-member.md). Chomage can now work out how other members should reach it. This change can also add a connection on servers you already manage.
+Give `pine` its own address and key on your [private network](guides/network.md) with a [NetworkMember](resources/networking.chomage.dev/network-member.md). Chomage can now work out how other members should reach it. This change can also add a connection on servers you already manage.
 
 ## Give it a job
 
-A [TalosEnrollment](resources/talos-enrollment.md) connects `pine` to its network address and a role in your cluster. Chomage can now contact it. If the machine needs a new operating system, [review the installation](guides/machines.md#what-you-approve) before allowing it to proceed.
+A [TalosEnrollment](resources/talos.chomage.dev/talos-enrollment.md) connects `pine` to its network address and a role in your cluster. Chomage can now contact it. If the machine needs a new operating system, [review the installation](guides/machines.md#what-you-approve) before allowing it to proceed.
 
 ## When does a change take effect?
 

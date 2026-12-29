@@ -13,12 +13,12 @@ spec:
 
 | Field | What to supply |
 | --- | --- |
-| `ca` | Name of a [Credential](credential.md) holding the `certs.etcd` part of the Talos secrets bundle. Keep the certificate (`crt`) and signing key (`key`) together. |
+| `ca` | Name of a [Credential](../credentials.chomage.dev/credential.md) holding the `certs.etcd` part of the Talos secrets bundle. Keep the certificate (`crt`) and signing key (`key`) together. |
 
 Use the same EtcdConfiguration for all etcd members of one cluster. Use a separate certificate authority for etcd, distinct from the ones used by Talos and Kubernetes.
 
-Select this resource in a control plane's [TalosConfiguration](talos-configuration.md). A worker cannot select it.
+Select this resource in a control plane's [TalosConfiguration](../talos.chomage.dev/talos-configuration.md). A worker cannot select it.
 
 Chomage checks the declared members before starting a new etcd cluster. An existing cluster that has lost contact with a member needs investigation. Deleting a declaration does not remove a voting member or restore its data.
 
-[Access and backups](../guides/access.md) · [API definition](../../packages/etcd/crds/etcdconfigurations.yaml)
+[Access and backups](../../guides/access.md) · [API definition](../../../packages/etcd/crds/etcdconfigurations.yaml)

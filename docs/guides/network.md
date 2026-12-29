@@ -23,4 +23,4 @@ Two members can connect directly when at least one has a reachable endpoint. If 
 
 Chomage uses this network to manage your servers. The distribution on your computer opens its connection when needed. It does not set up a permanent VPN for your browser or publish your services. Decide separately how people should reach [your services](cluster.md).
 
-See [Network](../resources/network.md) for the address range and [NetworkMember](../resources/network-member.md) for each participant.
+See [Network](../resources/networking.chomage.dev/network.md) for the address range and [NetworkMember](../resources/networking.chomage.dev/network-member.md) for each participant.

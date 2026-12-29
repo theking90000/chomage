@@ -37,11 +37,11 @@ spec:
 
 | Field | What to supply |
 | --- | --- |
-| `cluster` | Name of the [Cluster](cluster.md) supplying the Talos identity. |
+| `cluster` | Name of the [Cluster](../chomage.dev/cluster.md) supplying the Talos identity. |
 | `type` | `controlplane` or `worker`. |
-| `etcd` | Name of an [EtcdConfiguration](etcd-configuration.md). Only a control plane can use it. Required for a Kubernetes control plane. |
-| `kubernetes` | Name of a [KubernetesConfiguration](kubernetes-configuration.md). Omit it for a machine without Kubernetes. |
+| `etcd` | Name of an [EtcdConfiguration](../etcd.chomage.dev/etcd-configuration.md). Only a control plane can use it. Required for a Kubernetes control plane. |
+| `kubernetes` | Name of a [KubernetesConfiguration](../kubernetes.chomage.dev/kubernetes-configuration.md). Omit it for a machine without Kubernetes. |
 
 You can initially leave out both `etcd` and `kubernetes`. Removing these settings later does not uninstall an existing cluster.
 
-[Running services](../guides/cluster.md) · [API definition](../../packages/talos/crds/talosconfigurations.yaml)
+[Running services](../../guides/cluster.md) · [API definition](../../../packages/talos/crds/talosconfigurations.yaml)

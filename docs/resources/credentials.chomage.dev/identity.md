@@ -30,6 +30,6 @@ Enter the passphrase to unlock this identity for the current run. Press Enter to
 
 If `CHOMAGE_IDENTITY_personal` is set, Chomage uses its value instead of asking. The part after `CHOMAGE_IDENTITY_` must match the name exactly. An empty value skips the identity.
 
-The in-cluster distribution does not prompt for passphrases. See [Operator](operator.md) for its optional key.
+The in-cluster distribution does not prompt for passphrases. See [Operator](../operator.chomage.dev/operator.md) for its optional key.
 
-[Access and backups](../guides/access.md) · [API definition](../../packages/identity/crds/identities.yaml)
+[Access and backups](../../guides/access.md) · [API definition](../../../packages/identity/crds/identities.yaml)

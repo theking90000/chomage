@@ -16,7 +16,7 @@ Keep copies somewhere you can reach if the entire cluster is offline. Test that 
 
 ## How are keys protected?
 
-A [Credential](../resources/credential.md) holds an encrypted value, such as a private network key. An [Identity](../resources/identity.md) holds a key that can unlock credentials. You can protect that identity with a passphrase.
+A [Credential](../resources/credentials.chomage.dev/credential.md) holds an encrypted value, such as a private network key. An [Identity](../resources/credentials.chomage.dev/identity.md) holds a key that can unlock credentials. You can protect that identity with a passphrase.
 
 Anyone who can read an unprotected identity can use it. Keep the passphrase separate from the repository. Treat access to the cluster's signing keys as administrative access.
 

@@ -25,10 +25,13 @@ const groups = {
   ],
   "Resource API": [
     "docs/resources/README.md",
-    ...readdirSync(path.join(root, "docs/resources"))
+    ...readdirSync(path.join(root, "docs/resources"), {
+      recursive: true,
+      encoding: "utf8",
+    })
       .filter((name) => name.endsWith(".md") && name !== "README.md")
-      .sort()
-      .map((name) => "docs/resources/" + name),
+      .sort((a, b) => a.slice(0, -3).localeCompare(b.slice(0, -3), "en"))
+      .map((name) => "docs/resources/" + name.split(path.sep).join("/")),
   ],
 };
 
@@ -45,7 +48,8 @@ export const sections = Object.entries(groups).map(([group, files]) => ({
     const source = readFileSync(path.join(root, file), "utf8");
     const title = source.match(/^# (.+)/)?.[1];
     if (!title) throw new Error("Missing title in " + file);
-    return { file, title, group, url, source };
+    const domain = file.match(/^docs\/resources\/([^/]+)\//)?.[1];
+    return { file, title, group, domain, url, source };
   }),
 }));
 export const pages = sections.flatMap((section) => section.pages);

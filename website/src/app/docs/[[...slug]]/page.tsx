@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Fragment } from "react";
 import { notFound } from "next/navigation";
 import { toJsx } from "fumadocs-core/utils/hast-to-jsx";
 import { Brand } from "@/sections/overview/Brand";
@@ -39,18 +40,19 @@ export default async function Documentation(props: Props) {
       open={group !== "Resource API" || page.group === group}
     >
       <summary>{group}</summary>
-      {pages.map((p) => (
-        <a
-          key={p.url}
-          href={p.url}
-          aria-current={page === p ? "page" : undefined}
-        >
-          {p.url === "/docs"
-            ? "Introduction"
-            : p.url === "/docs/resources"
-              ? "Overview"
-              : p.title}
-        </a>
+      {pages.map((p, i) => (
+        <Fragment key={p.url}>
+          {p.domain && p.domain !== pages[i - 1]?.domain && (
+            <strong>{p.domain}</strong>
+          )}
+          <a href={p.url} aria-current={page === p ? "page" : undefined}>
+            {p.url === "/docs"
+              ? "Introduction"
+              : p.url === "/docs/resources"
+                ? "Overview"
+                : p.title}
+          </a>
+        </Fragment>
       ))}
     </details>
   ));
@@ -84,7 +86,7 @@ export default async function Documentation(props: Props) {
         </details>
         <main id="article">
           <div className="trail">
-            {page.group} <span>/</span> {page.title}
+            {page.domain ?? page.group} <span>/</span> {page.title}
           </div>
           <article>
             {toJsx(await highlight.run(tree), {

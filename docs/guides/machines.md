@@ -41,4 +41,4 @@ If a restart leaves the result uncertain, use the provider's console to check wh
 
 The current installer targets Talos Linux v1.15.0. It does not automatically upgrade an older installation.
 
-[Machine](../resources/machine.md) describes the server. [TalosEnrollment](../resources/talos-enrollment.md) asks Chomage to manage it.
+[Machine](../resources/chomage.dev/machine.md) describes the server. [TalosEnrollment](../resources/talos.chomage.dev/talos-enrollment.md) asks Chomage to manage it.
