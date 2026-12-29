@@ -22,6 +22,8 @@ type spec = map[string]any
 
 type wizard struct {
 	*editor.Session
+	stem      string
+	beside    *editor.ID
 	in        *bufio.Reader
 	out       io.Writer
 	tty       *os.File
@@ -119,14 +121,33 @@ func (w *wizard) add(key editor.ID, fields spec) error {
 	if w.err != nil {
 		return w.err
 	}
-	if err := w.Create(key, fields, nil); err != nil {
+	var err error
+	if w.beside == nil {
+		err = w.CreateFile(key, fields, w.stem)
+	} else {
+		err = w.Create(key, fields, w.beside)
+	}
+	if err != nil {
 		return fmt.Errorf("%s/%s: %w", key.Kind, key.Name, err)
 	}
+	w.beside = &key
 	w.created = append(w.created, key)
 	return nil
 }
 
 func (w *wizard) identity() error {
+	w.stem = "identities"
+	items, err := w.List()
+	if err != nil {
+		return err
+	}
+	for _, r := range items {
+		key := r.ID()
+		if key == id("credentials", "Identity", key.Name) {
+			w.beside = &key
+			break
+		}
+	}
 	name := w.ask("Identity name", "personal")
 	password := w.read("New passphrase", true)
 	if password == "" || password != w.read("Repeat passphrase", true) {
@@ -178,6 +199,8 @@ func (w *wizard) unlock() error {
 	if err != nil {
 		return err
 	}
+	keyID := r.ID()
+	w.beside = &keyID
 	data, _ := r.Spec()["identity"].(string)
 	if r.Spec()["encryptionMode"] != "passphrase" {
 		return errors.New("select a passphrase-protected identity")

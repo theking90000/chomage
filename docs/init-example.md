@@ -1,6 +1,6 @@
 # A complete chomage init example
 
-Start with an empty directory and follow one run of [the setup wizard](setup.md). The cluster is `grove`, the first control plane is `cedar`, and the workstation is `desk`. This example includes the optional operator and Flux sync. The result is a local Git repository with two commits and 23 YAML files.
+Start with an empty directory and follow one run of [the setup wizard](setup.md). The cluster is `grove`, the first control plane is `cedar`, and the workstation is `desk`. This example includes the optional operator and Flux sync. The result is a local Git repository with two commits and 23 declarations in four YAML files.
 
 ## Prepare the directory
 
@@ -47,7 +47,7 @@ $ chomage init
 
   ◆  Private network  /  workstation
 
-  │  WireGuard subnet [10.70.0.0/24] › Enter
+  │  WireGuard subnet [10.68.0.0/24] › Enter
   │  Add the first control plane now? [Y/n] › y
 
   ◆  Machine  /  grove
@@ -57,7 +57,7 @@ $ chomage init
   │  SSH user [root] › Enter
   │  SSH private key file › ../cedar
   │  WireGuard IPv4 endpoint [192.0.2.10:51820] › Enter
-  │  Assigned 10.70.0.2 on grove-net
+  │  Assigned 10.68.0.2 on grove-net
   │  Declare the in-cluster operator? [y/N] › y
 
   ◆  Operator  /  grove
@@ -111,43 +111,65 @@ $ git status --short --branch
 ## main
 
 $ git ls-files
-cedar-1.yaml
-cedar-2.yaml
-cedar-ssh.yaml
-cedar-wireguard.yaml
 cedar.yaml
-control.yaml
-desk-wireguard.yaml
-desk.yaml
-grove-1.yaml
-grove-deploy.yaml
-grove-etcd.yaml
-grove-kubernetes.yaml
-grove-net.yaml
-grove-operator.yaml
-grove-secret.yaml
-grove-services.yaml
-grove-store.yaml
-grove-sync.yaml
-grove-talos.yaml
-grove-trust.yaml
-grove.yaml
-personal.yaml
-worker.yaml
+cluster.yaml
+identities.yaml
+network.yaml
 ```
 
-The editor chooses filenames from resource names. When several kinds share a name, it appends a number to the next filename. References use the resource name, so all three declarations for `cedar` still use `metadata.name: cedar`.
+The editor groups related declarations in one file and separates them with `---`. Each additional machine gets one file named after its hostname. For example, adding `pine` creates `pine.yaml`.
+
+| File | Declarations | Contents |
+| --- | ---: | --- |
+| `cluster.yaml` | 14 | Cluster, etcd, Kubernetes, both Talos roles, operator, GitSync and their credentials |
+| `network.yaml` | 3 | Network, workstation member and its WireGuard credential |
+| `cedar.yaml` | 5 | Server network member, machine, enrollment and both server credentials |
+| `identities.yaml` | 1 | Passphrase-protected identity |
 
 ## Read the declarations
 
-The examples below group the generated files by purpose. Each comment names a separate file. Only the generated cluster ID has been replaced in these 12 declarations. The remaining files hold the protected identity and ten encrypted credentials.
+The four files below come from this run. Placeholders replace the generated cluster ID, the encrypted identity and all ten credential ciphertexts. Keep the actual generated values in your repository.
 
-### Cluster and roles
+### cluster.yaml
 
-`grove.yaml` selects the workstation for management. The control plane uses both etcd and Kubernetes. The worker role is ready for a future `chomage machine add` even though this run created only one host.
+The control plane uses both etcd and Kubernetes. The worker role is ready for later machines. The operator receives a separate age identity through `grove-operator`. Its deploy credential lets Flux read the repository. The GitSync URL does not set a local Git remote.
 
 ```yaml
-# grove.yaml
+apiVersion: credentials.chomage.dev/v1
+kind: Credential
+metadata:
+  name: grove-talos
+spec:
+  encrypted: "<base64-encoded age ciphertext>"
+---
+apiVersion: credentials.chomage.dev/v1
+kind: Credential
+metadata:
+  name: grove-secret
+spec:
+  encrypted: "<base64-encoded age ciphertext>"
+---
+apiVersion: credentials.chomage.dev/v1
+kind: Credential
+metadata:
+  name: grove-trust
+spec:
+  encrypted: "<base64-encoded age ciphertext>"
+---
+apiVersion: credentials.chomage.dev/v1
+kind: Credential
+metadata:
+  name: grove-etcd
+spec:
+  encrypted: "<base64-encoded age ciphertext>"
+---
+apiVersion: credentials.chomage.dev/v1
+kind: Credential
+metadata:
+  name: grove-kubernetes
+spec:
+  encrypted: "<base64-encoded age ciphertext>"
+---
 apiVersion: chomage.dev/v1
 kind: Cluster
 metadata:
@@ -159,7 +181,26 @@ spec:
   talosCA: grove-talos
   trustdToken: grove-trust
 ---
-# control.yaml
+apiVersion: etcd.chomage.dev/v1
+kind: EtcdConfiguration
+metadata:
+  name: grove-store
+spec:
+  ca: grove-etcd
+---
+apiVersion: kubernetes.chomage.dev/v1
+kind: KubernetesConfiguration
+metadata:
+  name: grove-services
+spec:
+  allowSchedulingOnControlPlanes: true
+  credentials: grove-kubernetes
+  podSubnets:
+  - 10.244.0.0/16
+  serviceSubnets:
+  - 10.96.0.0/12
+  version: 1.38.0
+---
 apiVersion: talos.chomage.dev/v1
 kind: TalosConfiguration
 metadata:
@@ -170,7 +211,6 @@ spec:
   kubernetes: grove-services
   type: controlplane
 ---
-# worker.yaml
 apiVersion: talos.chomage.dev/v1
 kind: TalosConfiguration
 metadata:
@@ -180,70 +220,97 @@ spec:
   kubernetes: grove-services
   type: worker
 ---
-# grove-store.yaml
-apiVersion: etcd.chomage.dev/v1
-kind: EtcdConfiguration
+apiVersion: credentials.chomage.dev/v1
+kind: Credential
 metadata:
-  name: grove-store
+  name: grove-operator
 spec:
-  ca: grove-etcd
+  encrypted: "<base64-encoded age ciphertext>"
 ---
-# grove-services.yaml
-apiVersion: kubernetes.chomage.dev/v1
-kind: KubernetesConfiguration
+apiVersion: credentials.chomage.dev/v1
+kind: Credential
 metadata:
-  name: grove-services
+  name: grove-deploy
 spec:
-  allowSchedulingOnControlPlanes: true
-  credentials: grove-kubernetes
-  podSubnets:
-  - 10.32.0.0/16
-  serviceSubnets:
-  - 10.64.0.0/16
-  version: 1.38.0
+  encrypted: "<base64-encoded age ciphertext>"
+---
+apiVersion: git.chomage.dev/v1
+kind: GitSync
+metadata:
+  name: grove-sync
+spec:
+  branch: main
+  credentials: grove-deploy
+  interval: 5m
+  url: ssh://git@example.org/team/grove.git
+---
+apiVersion: operator.chomage.dev/v1
+kind: Operator
+metadata:
+  name: grove
+spec:
+  identity: grove-operator
+  image: ghcr.io/theking90000/chomage/operator:main
 ```
 
-### Private network
+### network.yaml
 
-The wizard assigns the first usable address to the workstation and the next to the server. The server also has a reachable UDP endpoint outside the private subnet.
+The workstation gets the first usable address. Its member name `desk` matches the cluster’s `accessFrom` field.
 
 ```yaml
-# grove-net.yaml
 apiVersion: networking.chomage.dev/v1
 kind: Network
 metadata:
   name: grove-net
 spec:
-  subnet: 10.70.0.0/24
+  subnet: 10.68.0.0/24
 ---
-# desk.yaml
+apiVersion: credentials.chomage.dev/v1
+kind: Credential
+metadata:
+  name: desk-wireguard
+spec:
+  encrypted: "<base64-encoded age ciphertext>"
+---
 apiVersion: networking.chomage.dev/v1
 kind: NetworkMember
 metadata:
   name: desk
 spec:
-  address: 10.70.0.1
+  address: 10.68.0.1
   key: desk-wireguard
   network: grove-net
+```
+
+### cedar.yaml
+
+The server gets the next address. The enrollment links the machine, network member and control-plane role. No SSH connection occurs during setup.
+
+```yaml
+apiVersion: credentials.chomage.dev/v1
+kind: Credential
+metadata:
+  name: cedar-wireguard
+spec:
+  encrypted: "<base64-encoded age ciphertext>"
 ---
-# cedar.yaml
 apiVersion: networking.chomage.dev/v1
 kind: NetworkMember
 metadata:
   name: cedar
 spec:
-  address: 10.70.0.2
+  address: 10.68.0.2
   endpoint: 192.0.2.10:51820
   key: cedar-wireguard
   network: grove-net
-```
-
-### Machine and enrollment
-
-The machine references an encrypted SSH key. The enrollment links the machine, network member and control-plane role. No SSH connection occurs during setup.
-
-```yaml
-# cedar-1.yaml
+---
+apiVersion: credentials.chomage.dev/v1
+kind: Credential
+metadata:
+  name: cedar-ssh
+spec:
+  encrypted: "<base64-encoded age ciphertext>"
+---
 apiVersion: chomage.dev/v1
 kind: Machine
 metadata:
@@ -255,7 +322,6 @@ spec:
       key: cedar-ssh
       user: root
 ---
-# cedar-2.yaml
 apiVersion: talos.chomage.dev/v1
 kind: TalosEnrollment
 metadata:
@@ -267,44 +333,18 @@ spec:
     member: cedar
 ```
 
-### Operator and Flux
+### identities.yaml
 
-The operator receives a separate age identity through `grove-operator`. That identity can open the deploy credential used by GitSync. The URL in GitSync configures Flux. It does not configure a local Git remote.
-
-```yaml
-# grove-1.yaml
-apiVersion: operator.chomage.dev/v1
-kind: Operator
-metadata:
-  name: grove
-spec:
-  identity: grove-operator
-  image: ghcr.io/theking90000/chomage/operator:main
----
-# grove-sync.yaml
-apiVersion: git.chomage.dev/v1
-kind: GitSync
-metadata:
-  name: grove-sync
-spec:
-  branch: main
-  credentials: grove-deploy
-  interval: 5m
-  url: ssh://git@example.org/team/grove.git
-```
-
-### Protected files
-
-`personal.yaml` holds the passphrase-protected age identity. The ten Credential files store base64-encoded age ciphertext. Here is the shape of the SSH credential with the ciphertext omitted.
+Run `chomage identity create` to append another identity. With `chomage credential add`, a standalone credential goes beside the identity that protects it. Keep passphrases and original private keys outside Git.
 
 ```yaml
-# cedar-ssh.yaml
 apiVersion: credentials.chomage.dev/v1
-kind: Credential
+kind: Identity
 metadata:
-  name: cedar-ssh
+  name: personal
 spec:
-  encrypted: "<base64-encoded age ciphertext>"
+  encryptionMode: passphrase
+  identity: "<armored age file>"
 ```
 
-Keep the passphrase and original private keys out of Git. Review the commit with `git show --stat`. To proceed, see [the first sync](setup.md#optional-git-synchronization) and [applying the commit](setup.md#apply-separately). The wizard has neither pushed a branch nor installed a machine.
+Review the commit with `git show --stat`. See [the first sync](setup.md#optional-git-synchronization) and [applying the commit](setup.md#apply-separately) for next steps. The wizard leaves deployment and pushing to you.

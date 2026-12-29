@@ -9,6 +9,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -100,6 +102,11 @@ func TestSetup(t *testing.T) {
 	check(t, os.WriteFile(path, key, 0600))
 	const pass = "test-password"
 	invoke(t, "init", "2", "grove", "personal", pass, pass, "", "y", "cedar", "192.0.2.10", "", path, "", "n", "y")
+	files, err := git(nil, "ls-files")
+	check(t, err)
+	if files != "cedar.yaml\ncluster.yaml\nidentities.yaml\nnetwork.yaml" {
+		t.Fatalf("unexpected setup files: %s", files)
+	}
 	tree, err := git(nil, "ls-tree", "HEAD^")
 	check(t, err)
 	if tree != "" {
@@ -109,7 +116,14 @@ func TestSetup(t *testing.T) {
 		t.Fatal("allowed second cluster")
 	}
 	s := invoke(t, "machine add", "3", pass, "pine", "n", "192.0.2.11", "", path, "", "y")
-	for name, addr := range map[string]string{"desk": "10.70.0.1", "cedar": "10.70.0.2", "pine": "10.70.0.3"} {
+	kube, err := s.Get(id("kubernetes", "KubernetesConfiguration", "grove-services"))
+	check(t, err)
+	for field, cidr := range map[string]string{"podSubnets": "10.244.0.0/16", "serviceSubnets": "10.96.0.0/12"} {
+		if !reflect.DeepEqual(kube.Spec()[field], []any{cidr}) {
+			t.Fatalf("unexpected %s: %v", field, kube.Spec()[field])
+		}
+	}
+	for name, addr := range map[string]string{"desk": "10.68.0.1", "cedar": "10.68.0.2", "pine": "10.68.0.3"} {
 		r, err := s.Get(id("networking", "NetworkMember", name))
 		check(t, err)
 		if r.Spec()["address"] != addr {
@@ -147,12 +161,49 @@ func TestSetup(t *testing.T) {
 	verifyDeploy(t, key, known)
 	invoke(t, "credential add", "5", pass, "backup", path, "y")
 	invoke(t, "identity create", "6", "other", pass, pass, "y")
+	groups := map[string][]string{
+		"identities.yaml": {"Identity/personal", "Identity/other", "Credential/backup"},
+		"cluster.yaml": {
+			"Cluster/grove", "KubernetesConfiguration/grove-services", "EtcdConfiguration/grove-store",
+			"TalosConfiguration/control", "TalosConfiguration/worker", "Operator/grove", "GitSync/grove-sync",
+			"Credential/grove-talos", "Credential/grove-secret", "Credential/grove-trust", "Credential/grove-etcd",
+			"Credential/grove-kubernetes", "Credential/grove-operator", "Credential/grove-deploy",
+		},
+		"network.yaml": {"Network/grove-net", "NetworkMember/desk", "Credential/desk-wireguard"},
+	}
+	for _, name := range []string{"cedar", "pine"} {
+		groups[name+".yaml"] = []string{"NetworkMember/" + name, "Machine/" + name, "TalosEnrollment/" + name, "Credential/" + name + "-ssh", "Credential/" + name + "-wireguard"}
+	}
+	assertGroups(t, groups)
+}
+
+func assertGroups(t *testing.T, groups map[string][]string) {
 	files, err := filepath.Glob("*.yaml")
 	check(t, err)
+	if len(files) != len(groups) {
+		t.Fatal(files)
+	}
 	for _, file := range files {
 		data, err := os.ReadFile(file)
 		check(t, err)
-		if bytes.Contains(data, key) || bytes.Contains(data, []byte(pass)) || bytes.Contains(data, []byte("AGE-SECRET-KEY")) {
+		want := groups[file]
+		for _, doc := range bytes.Split(data, []byte("\n---\n")) {
+			var r struct {
+				Kind     string
+				Metadata struct{ Name string }
+			}
+			check(t, yaml.Load(doc, &r))
+			key := r.Kind + "/" + r.Metadata.Name
+			i := slices.Index(want, key)
+			if i < 0 {
+				t.Fatalf("unexpected %s in %s", key, file)
+			}
+			want = slices.Delete(want, i, i+1)
+		}
+		if len(want) != 0 {
+			t.Fatalf("missing in %s: %v", file, want)
+		}
+		if bytes.Contains(data, []byte("BEGIN OPENSSH PRIVATE KEY")) || bytes.Contains(data, []byte("test-password")) || bytes.Contains(data, []byte("AGE-SECRET-KEY")) {
 			t.Fatal("plaintext in", file)
 		}
 	}

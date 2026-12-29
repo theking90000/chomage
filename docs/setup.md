@@ -2,7 +2,7 @@
 
 Use `chomage` to prepare **one cluster per Git repository**. It writes local commits. It never logs in to your servers, installs Talos, contacts a cluster or pushes a branch.
 
-[Follow a complete interactive session](init-example.md) from an empty directory through the two commits and all 23 generated files.
+[Follow a complete interactive session](init-example.md) from an empty directory through the two commits and four files containing 23 declarations.
 
 ## Start a repository
 
@@ -22,11 +22,13 @@ git log --oneline
 ```
 
 1. Name the cluster and your [Identity](resources/credentials.chomage.dev/identity.md). Keep the passphrase in a password manager. It protects the age key that unlocks your cluster credentials. Losing it can prevent recovery.
-2. Choose a private IPv4 subnet for WireGuard. The default is `10.70.0.0/24`. Use a /16 to /30 that avoids your existing networks and the pod and service ranges `10.32.0.0/16` and `10.64.0.0/16`. The workstation member `desk` gets the first usable address.
+2. Choose a private IPv4 subnet for WireGuard. The default is `10.68.0.0/24`. Use a /16 to /30 that avoids your existing networks and the pod and service ranges `10.244.0.0/16` and `10.96.0.0/12`. The workstation member `desk` gets the first usable address.
 3. Add a first control plane now or later. Supply the SSH host, login, path to an authorized private key without a passphrase, and a reachable IPv4 WireGuard endpoint. Keep key files **outside the repository**. The wizard encrypts keys before creating declarations.
 4. Optionally configure the [Operator](resources/operator.chomage.dev/operator.md). Review the resource names and confirm the commit.
 
 In a new directory, `init` runs Git init and creates an empty baseline commit before prompting. The [Git editor](../packages/git/editor) reads this commit and produces the setup patch. Confirmation creates a second commit with the cluster identity, separate Talos, etcd and Kubernetes credentials, network and role configurations, and your optional choices. Cancelling leaves the baseline so you can rerun `init`. Existing repositories keep their history. A second cluster is rejected.
+
+The editor groups YAML documents by purpose. `cluster.yaml` contains the shared configuration, optional operator and GitSync, and their credentials. `network.yaml` contains the network and workstation settings. `identities.yaml` holds the identities and separately added credentials. Each machine gets one file such as `cedar.yaml` with its network member, machine, enrollment, SSH key and WireGuard key. Keys are encrypted. If a filename is already tracked, the editor chooses a numbered alternative.
 
 ## Add resources later
 

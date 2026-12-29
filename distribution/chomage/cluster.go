@@ -53,11 +53,12 @@ func (w *wizard) setup() error {
 	if err = w.identity(); err != nil {
 		return err
 	}
+	w.stem, w.beside = "network", nil
 	w.section("Private network  /  workstation")
-	subnet, err := netip.ParsePrefix(w.ask("WireGuard subnet", "10.70.0.0/24"))
+	subnet, err := netip.ParsePrefix(w.ask("WireGuard subnet", "10.68.0.0/24"))
 	if err != nil || !subnet.Addr().Is4() || !subnet.Addr().IsPrivate() || subnet != subnet.Masked() || subnet.Bits() < 16 || subnet.Bits() > 30 ||
-		subnet.Overlaps(netip.MustParsePrefix("10.32.0.0/16")) || subnet.Overlaps(netip.MustParsePrefix("10.64.0.0/16")) {
-		return errors.New("choose a private IPv4 /16 to /30 outside 10.32.0.0/16 and 10.64.0.0/16")
+		subnet.Overlaps(netip.MustParsePrefix(constants.DefaultIPv4PodCIDR)) || subnet.Overlaps(netip.MustParsePrefix(constants.DefaultIPv4ServiceCIDR)) {
+		return fmt.Errorf("choose a private IPv4 /16 to /30 outside %s and %s", constants.DefaultIPv4PodCIDR, constants.DefaultIPv4ServiceCIDR)
 	}
 	if err = w.add(id("networking", "Network", name+"-net"), spec{"subnet": subnet.String()}); err != nil {
 		return err
@@ -80,6 +81,7 @@ func (w *wizard) setup() error {
 }
 
 func (w *wizard) configure(name string) error {
+	w.stem, w.beside = "cluster", nil
 	b, err := secrets.NewBundle(secrets.NewClock(), config.TalosVersion1_15, secrets.WithECDSAServiceAccountKey())
 	if err != nil {
 		return err
@@ -107,7 +109,7 @@ func (w *wizard) configure(name string) error {
 		{id("etcd", "EtcdConfiguration", name+"-store"), spec{"ca": name + "-etcd"}},
 		{id("kubernetes", "KubernetesConfiguration", name+"-services"), spec{
 			"version":    constants.DefaultKubernetesVersion,
-			"podSubnets": []string{"10.32.0.0/16"}, "serviceSubnets": []string{"10.64.0.0/16"},
+			"podSubnets": []string{constants.DefaultIPv4PodCIDR}, "serviceSubnets": []string{constants.DefaultIPv4ServiceCIDR},
 			"credentials": name + "-kubernetes", "allowSchedulingOnControlPlanes": true,
 		}},
 		{id("talos", "TalosConfiguration", "control"), spec{"cluster": name, "type": "controlplane", "kubernetes": name + "-services", "etcd": name + "-store"}},
@@ -149,6 +151,7 @@ func (w *wizard) machine(first bool) error {
 	if len(validation.IsDNS1123Label(name)) != 0 {
 		return errors.New("use a lowercase DNS label for the hostname")
 	}
+	w.stem, w.beside = name, nil
 	role := "control"
 	if !first && !w.yes("Control plane? Choose no for a worker", false) {
 		role = "worker"
@@ -253,6 +256,8 @@ func (w *wizard) operator() error {
 			return errors.New("an operator is already configured")
 		}
 	}
+	clusterID := id("", "Cluster", name)
+	w.beside = &clusterID
 	w.section("Operator  /  " + name)
 	image := w.ask("Operator image", "ghcr.io/theking90000/chomage/operator:main")
 	if strings.ContainsAny(image, " \t\n\r") {
