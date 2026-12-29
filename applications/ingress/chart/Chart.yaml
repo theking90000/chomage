@@ -1,0 +1,4 @@
+apiVersion: v2
+name: ingress
+description: Route HTTP traffic through Chomage Edges using Envoy
+version: 0.1.0

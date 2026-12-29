@@ -1,0 +1,241 @@
+package main
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	cache "github.com/envoyproxy/go-control-plane/pkg/cache/v3"
+	xds "github.com/envoyproxy/go-control-plane/pkg/resource/v3"
+	"github.com/theking90000/chomage/packages/controller"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	u "k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/dynamic/fake"
+	kt "k8s.io/client-go/testing"
+	"k8s.io/client-go/util/cert"
+	gw "sigs.k8s.io/gateway-api/apis/v1"
+)
+
+func check(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func client() *fake.FakeDynamicClient {
+	return fake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
+		edges: "EdgeList", classes: "GatewayClassList", gateways: "GatewayList", routes: "HTTPRouteList", services: "ServiceList", endpoints: "EndpointSliceList", certificates: "CertificateList", bindings: "DNSBindingList", secrets: "SecretList",
+	})
+}
+
+func TestLateAPIsAndOverlappingEdges(t *testing.T) {
+	c := client()
+	ctx := t.Context()
+	missing := map[string]bool{"edges": true, "certificates": true, "dnsbindings": true}
+	c.PrependReactor("*", "*", func(a kt.Action) (bool, runtime.Object, error) {
+		if missing[a.GetResource().Resource] {
+			return true, nil, apierrors.NewNotFound(a.GetResource().GroupResource(), "")
+		}
+		return false, nil, nil
+	})
+	r := reconciler{client: c, cache: cache.NewSnapshotCache(false, cache.IDHash{}, nil)}
+	run := func() { t.Helper(); _, err := r.Reconcile(ctx); check(t, err) }
+	if _, err := r.Reconcile(ctx); err == nil || r.ready.Load() {
+		t.Fatal("ready without Edge API")
+	}
+	delete(missing, "edges")
+	run()
+	if !r.ready.Load() {
+		t.Fatal("empty Edge inventory should be ready")
+	}
+	add := func(g schema.GroupVersionResource, kind, namespace, name string, fields object) {
+		t.Helper()
+		item := &u.Unstructured{Object: fields}
+		item.SetAPIVersion(g.GroupVersion().String())
+		item.SetKind(kind)
+		item.SetName(name)
+		item.SetNamespace(namespace)
+		_, err := c.Resource(g).Namespace(namespace).Create(ctx, item, meta.CreateOptions{})
+		check(t, err)
+	}
+	for _, edge := range []string{"internet", "fast"} {
+		members := []any{object{"machine": "storage"}}
+		observations := []any{observation("storage", "192.0.2.1")}
+		if edge == "internet" {
+			members = append(members, object{"machine": "vps"})
+			observations = append(observations, observation("vps", "192.0.2.2"))
+		}
+		add(edges, "Edge", "", edge, object{"spec": object{"members": members}, "status": object{"members": observations}})
+		add(services, "Service", "apps", edge, object{"spec": object{"ports": []any{object{"port": int64(80), "protocol": "TCP"}}}})
+		add(endpoints, "EndpointSlice", "apps", edge, object{"metadata": object{"labels": object{"kubernetes.io/service-name": edge}}, "ports": []any{object{"port": int64(8080)}}, "endpoints": []any{object{"addresses": []any{"10.0.0.1"}}}})
+		add(routes, "HTTPRoute", "apps", edge, object{"spec": object{
+			"parentRefs": []any{object{"name": edge, "namespace": ns}},
+			"hostnames":  []any{edge + ".example.com"},
+			"rules":      []any{object{"backendRefs": []any{object{"name": edge, "port": int64(80)}}}},
+		}})
+	}
+	run()
+	g, err := c.Resource(gateways).Namespace(ns).List(ctx, meta.ListOptions{})
+	check(t, err)
+	if len(g.Items) != 2 || !r.ready.Load() {
+		t.Fatal("optional APIs blocked Gateway reconciliation")
+	}
+	verify := func(node string, listeners, clusters, keys int) {
+		t.Helper()
+		s, err := r.cache.GetSnapshot(node)
+		check(t, err)
+		for typ, want := range map[string]int{xds.ListenerType: listeners, xds.ClusterType: clusters, xds.SecretType: keys} {
+			if got := len(s.GetResources(typ)); got != want || s.GetVersion(typ) == "" {
+				t.Fatalf("%s %s got %d want %d", node, typ, got, want)
+			}
+		}
+	}
+	verify("storage", 1, 0, 0)
+	delete(missing, "dnsbindings")
+	run()
+	dns, err := c.Resource(bindings).List(ctx, meta.ListOptions{})
+	check(t, err)
+	if len(dns.Items) != 2 {
+		t.Fatal("DNS did not recover")
+	}
+	delete(missing, "certificates")
+	run()
+	for _, edge := range []string{"internet", "fast"} {
+		host := edge + ".example.com"
+		name := hostnameID(host)
+		api := c.Resource(certificates).Namespace(ns)
+		request, err := api.Get(ctx, name, meta.GetOptions{})
+		check(t, err)
+		request.Object["status"] = object{"reason": "Ready", "observedGeneration": int64(0)}
+		_, err = api.UpdateStatus(ctx, request, meta.UpdateOptions{})
+		check(t, err)
+		crt, key, err := cert.GenerateSelfSignedCertKey(host, nil, nil)
+		check(t, err)
+		add(secrets, "Secret", ns, name, object{"data": object{"tls.crt": base64.StdEncoding.EncodeToString(crt), "tls.key": base64.StdEncoding.EncodeToString(key)}})
+	}
+	run()
+	verify("storage", 2, 2, 2)
+	verify("vps", 2, 1, 1)
+	c.ClearActions()
+	run()
+	for _, action := range c.Actions() {
+		if action.GetVerb() != "get" && action.GetVerb() != "list" {
+			t.Fatalf("wrote at convergence: %v", action)
+		}
+	}
+	check(t, c.Resource(edges).Delete(ctx, "internet", meta.DeleteOptions{}))
+	run()
+	verify("vps", 0, 0, 0)
+	verify("storage", 2, 1, 1)
+}
+
+func observation(node, ip string) object {
+	return object{"machine": node, "address": ip, "reason": "Resolved", "observedGeneration": int64(0), "observedAt": time.Now().UTC().Format(time.RFC3339Nano)}
+}
+
+func TestOnlyFreshDeclaredAddresses(t *testing.T) {
+	now := time.Now()
+	edge := &u.Unstructured{Object: object{"spec": object{"members": []any{object{"machine": "node"}}}}}
+	valid := observation("node", "192.0.2.1")
+	valid["observedAt"] = now.Format(time.RFC3339Nano)
+	for _, tc := range []struct {
+		key   string
+		value any
+	}{
+		{"machine", "removed"}, {"observedGeneration", int64(1)}, {"reason", "Ambiguous"},
+		{"observedAt", now.Add(-90 * time.Second).Format(time.RFC3339Nano)},
+		{"address", "0.0.0.0"},
+	} {
+		invalid := runtime.DeepCopyJSON(valid)
+		invalid[tc.key] = tc.value
+		edge.Object["status"] = object{"members": []any{invalid, valid}}
+		if got := addresses(edge, now); len(got) != 1 || got[0].ip != "192.0.2.1" {
+			t.Fatalf("accepted %s=%v: %v", tc.key, tc.value, got)
+		}
+	}
+}
+
+// Exercise the actual periodic runner without delivering any watch events.
+func TestRecoveryWithoutWatchEvents(t *testing.T) {
+	c := client()
+	var installed atomic.Bool
+	first := make(chan struct{}, 1)
+	c.PrependReactor("list", "edges", func(a kt.Action) (bool, runtime.Object, error) {
+		if installed.Load() {
+			return false, nil, nil
+		}
+		select {
+		case first <- struct{}{}:
+		default:
+		}
+		return true, nil, apierrors.NewNotFound(edges.GroupResource(), "")
+	})
+	r := &reconciler{client: c, cache: cache.NewSnapshotCache(false, cache.IDHash{}, nil)}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- (controller.Config{Interval: 10 * time.Millisecond, Timeout: time.Second}).Run(ctx, r, c)
+	}()
+	select {
+	case <-first:
+	case <-ctx.Done():
+		t.Fatal("no initial discovery")
+	}
+	installed.Store(true)
+	for !r.ready.Load() {
+		select {
+		case <-time.After(5 * time.Millisecond):
+		case <-ctx.Done():
+			t.Fatal("never became ready")
+		}
+	}
+	cancel()
+	if err := <-done; err != nil && !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+}
+
+func TestLocalServiceAndPathOrder(t *testing.T) {
+	c := client()
+	r := reconciler{client: c}
+	ctx := t.Context()
+	svc := &u.Unstructured{Object: object{"apiVersion": "v1", "kind": "Service", "metadata": object{"name": "web", "namespace": "apps"},
+		"spec": object{"internalTrafficPolicy": "Local", "ports": []any{object{"name": "web", "port": int64(80), "protocol": "TCP"}}}}}
+	_, err := c.Resource(services).Namespace("apps").Create(ctx, svc, meta.CreateOptions{})
+	check(t, err)
+	slice := &u.Unstructured{Object: object{"apiVersion": "discovery.k8s.io/v1", "kind": "EndpointSlice", "metadata": object{"name": "web", "namespace": "apps", "labels": object{"kubernetes.io/service-name": "web"}},
+		"ports": []any{object{"name": "web", "port": int64(8080)}}, "endpoints": []any{
+			object{"nodeName": "storage", "addresses": []any{"10.0.0.1"}},
+			object{"nodeName": "storage", "addresses": []any{"10.0.0.2"}, "conditions": object{"ready": false}},
+		}}}
+	_, err = c.Resource(endpoints).Namespace("apps").Create(ctx, slice, meta.CreateOptions{})
+	check(t, err)
+	var route gw.HTTPRoute
+	check(t, convert.FromUnstructured(object{"metadata": object{"namespace": "apps"}, "spec": object{"rules": []any{object{
+		"matches":     []any{object{}, object{"path": object{"type": "PathPrefix", "value": "/api/"}}, object{"path": object{"type": "Exact", "value": "/api"}}},
+		"backendRefs": []any{object{"name": "web", "port": int64(80)}}}}}}, &route))
+	if !supported(&route) {
+		t.Fatal("expected supported route")
+	}
+	rules, err := r.rules(ctx, &route)
+	check(t, err)
+	if len(rules) != 3 || !rules[0].exact || rules[1].path != "/api" || rules[2].path != "/" {
+		t.Fatal(rules)
+	}
+	b := rules[0].backends[0]
+	if len(b.targets) != 0 || len(b.local["storage"]) != 1 || len(b.local["vps"]) != 0 {
+		t.Fatal(b)
+	}
+	route.Spec.Rules[0].Matches[0].Headers = []gw.HTTPHeaderMatch{{Name: "X-Test", Value: "yes"}}
+	if supported(&route) {
+		t.Fatal("unsupported match must not broaden routing")
+	}
+}

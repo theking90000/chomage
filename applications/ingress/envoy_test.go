@@ -1,0 +1,129 @@
+package main
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	core "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
+	adsapi "github.com/envoyproxy/go-control-plane/envoy/service/discovery/v3"
+	cache "github.com/envoyproxy/go-control-plane/pkg/cache/v3"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
+	u "k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	kt "k8s.io/client-go/testing"
+	"k8s.io/client-go/util/cert"
+)
+
+// This optional smoke test needs Helm, Envoy and free loopback ports 80/443.
+func TestEnvoy(t *testing.T) {
+	bin := os.Getenv("ENVOY_BIN")
+	if bin == "" {
+		t.Skip("set ENVOY_BIN to exercise the chart bootstrap")
+	}
+	backendServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "routed") }))
+	defer backendServer.Close()
+	port := backendServer.Listener.Addr().(*net.TCPAddr).Port
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	check(t, err)
+	defer listener.Close()
+	host := "app.example.com"
+	crt, key, err := cert.GenerateSelfSignedCertKey(host, []net.IP{net.ParseIP("127.0.0.1")}, nil)
+	check(t, err)
+	pair, err := tls.X509KeyPair(crt, key)
+	check(t, err)
+	server := grpc.NewServer(grpc.Creds(credentials.NewServerTLSFromCert(&pair)))
+	defer server.Stop()
+	c := client()
+	c.PrependReactor("create", "tokenreviews", func(action kt.Action) (bool, runtime.Object, error) {
+		request := action.(kt.CreateAction).GetObject().(*u.Unstructured)
+		token, _, _ := u.NestedString(request.Object, "spec", "token")
+		request.Object["status"] = object{"authenticated": token == "test-token", "user": object{"username": "system:serviceaccount:chomage-ingress:envoy", "extra": object{"authentication.kubernetes.io/node-name": []any{"test"}}}}
+		return true, request, nil
+	})
+	snapshots := cache.NewSnapshotCache(false, cache.IDHash{}, nil)
+	r := &reconciler{cache: snapshots}
+	adsapi.RegisterAggregatedDiscoveryServiceServer(server, &ads{client: c, cache: snapshots, acks: &r.acks})
+	go server.Serve(listener)
+	b := backend{name: "test", targets: []object{{"endpoint": object{"address": socket("127.0.0.1", int32(port))}}}}
+	m := machine{"127.0.0.1": {{host: host, tls: true, cert: crt, key: key, rules: []rule{{path: "/", backends: []backend{b}, weights: []int32{1}}}}}}
+	snapshot, err := m.snapshot("test")
+	check(t, err)
+	check(t, snapshots.SetSnapshot(t.Context(), "test", snapshot))
+	out, err := exec.Command("helm", "template", "test", "chart", "--set", "image=test").Output()
+	check(t, err)
+	_, config, ok := strings.Cut(string(out), "  envoy.yaml: |\n")
+	if !ok {
+		t.Fatal("missing bootstrap")
+	}
+	config, _, _ = strings.Cut(config, "\n---")
+	dir := t.TempDir()
+	config = strings.NewReplacer("/bootstrap/", dir+"/", "/identity/", dir+"/", "dns:///xds.chomage-ingress.svc:18000", listener.Addr().String()).Replace(config)
+	for name, data := range map[string][]byte{"ca.pem": crt, "token": []byte("test-token"), "config.yaml": []byte(config)} {
+		check(t, os.WriteFile(filepath.Join(dir, name), data, 0600))
+	}
+	cmd := exec.CommandContext(t.Context(), bin, "-c", dir+"/config.yaml", "--service-node", "test", "--service-cluster", "chomage", "--disable-hot-restart", "--concurrency", "1", "-l", "warning")
+	cmd.Stderr = os.Stderr
+	check(t, cmd.Start())
+	defer func() { cmd.Process.Kill(); cmd.Wait() }()
+	pool := x509.NewCertPool()
+	pool.AppendCertsFromPEM(crt)
+	conn, err := grpc.NewClient(listener.Addr().String(), grpc.WithTransportCredentials(credentials.NewClientTLSFromCert(pool, host)))
+	check(t, err)
+	defer conn.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	stream, err := adsapi.NewAggregatedDiscoveryServiceClient(conn).StreamAggregatedResources(metadata.AppendToOutgoingContext(ctx, "authorization", "test-token"))
+	check(t, err)
+	check(t, stream.Send(&adsapi.DiscoveryRequest{Node: &core.Node{Id: "other"}, TypeUrl: "type.googleapis.com/envoy.config.listener.v3.Listener"}))
+	if _, err := stream.Recv(); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("expected cross-node access denial, got %v", err)
+	}
+	httpClient := &http.Client{Timeout: time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{ServerName: host, RootCAs: pool}}}
+	defer httpClient.CloseIdleConnections()
+	for range 100 {
+		req, err := http.NewRequest("GET", "https://127.0.0.1/", nil)
+		check(t, err)
+		req.Host = host
+		resp, err := httpClient.Do(req)
+		if err == nil {
+			data, err := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			check(t, err)
+			if string(data) == "routed" {
+				if !r.programmed("test") {
+					continue
+				}
+				req, err := http.NewRequest("GET", "http://127.0.0.1/path", nil)
+				check(t, err)
+				req.Host = host
+				httpClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+				resp, err := httpClient.Do(req)
+				check(t, err)
+				resp.Body.Close()
+				if resp.StatusCode != 308 || resp.Header.Get("Location") != "https://"+host+"/path" {
+					t.Fatalf("unexpected redirect %v", resp)
+				}
+				return
+			}
+			t.Fatalf("unexpected backend response: %s %s", resp.Status, data)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatal("no HTTPS response")
+}

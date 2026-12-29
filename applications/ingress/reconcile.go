@@ -1,0 +1,302 @@
+package main
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"log"
+	"maps"
+	"slices"
+	"time"
+
+	"github.com/theking90000/chomage/base"
+	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	u "k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/utils/ptr"
+	gw "sigs.k8s.io/gateway-api/apis/v1"
+)
+
+type attachment struct {
+	item                                       *u.Unstructured
+	route                                      gw.HTTPRoute
+	parent                                     object
+	edge                                       string
+	rejected, backendIssue, dnsIssue, tlsIssue string
+}
+
+func (a *attachment) report(p *pass) error {
+	parents, _, _ := u.NestedSlice(a.item.Object, "status", "parents")
+	var old, keep []any
+	for _, raw := range parents {
+		parent := raw.(object)
+		if parent["controllerName"] != controllerName {
+			keep = append(keep, parent)
+			continue
+		}
+		old, _, _ = u.NestedSlice(parent, "conditions")
+	}
+	if a.parent != nil {
+		var list []any
+		for _, c := range []struct{ kind, success, issue string }{
+			{"Accepted", "Accepted", a.rejected}, {"ResolvedRefs", "ResolvedRefs", a.backendIssue},
+			{"DNSReady", "Ready", a.dnsIssue}, {"TLSReady", "Ready", a.tlsIssue},
+		} {
+			list = append(list, conditions(a.item, old, c.kind, cmp.Or(c.issue, c.success), c.issue == ""))
+			if a.rejected != "" {
+				break
+			}
+		}
+		keep = append(keep, object{"parentRef": a.parent, "controllerName": controllerName, "conditions": list})
+	}
+	if len(keep) == len(parents) && a.parent == nil {
+		return nil
+	}
+	if keep == nil {
+		keep = []any{}
+	}
+	return p.status(routes, a.item, object{"parents": keep})
+}
+
+func (p *pass) attachments(edges map[string][]address) ([]*attachment, error) {
+	list, err := p.api(routes).List(p, meta.ListOptions{})
+	if err != nil {
+		return nil, err
+	}
+	// A deterministic first claim prevents a new route taking over an existing host.
+	slices.SortFunc(list.Items, func(a, b u.Unstructured) int {
+		return cmp.Or(a.GetCreationTimestamp().Time.Compare(b.GetCreationTimestamp().Time), cmp.Compare(a.GetNamespace()+"/"+a.GetName(), b.GetNamespace()+"/"+b.GetName()))
+	})
+	owners := map[string]bool{}
+	counts := map[string]int{}
+	var result []*attachment
+	for i := range list.Items {
+		a := &attachment{item: &list.Items[i]}
+		if err := convert.FromUnstructured(a.item.Object, &a.route); err != nil {
+			return nil, err
+		}
+		result = append(result, a)
+		refs := a.route.Spec.ParentRefs
+		for _, ref := range refs {
+			if ptr.Deref(ref.Group, group) != group || ptr.Deref(ref.Kind, "Gateway") != "Gateway" || string(ptr.Deref(ref.Namespace, gw.Namespace(a.route.Namespace))) != ns {
+				continue
+			}
+			a.edge = string(ref.Name)
+			a.parent, err = convert.ToUnstructured(&ref)
+			if err != nil {
+				return nil, err
+			}
+			if _, exists := edges[a.edge]; !exists {
+				a.rejected = "NoMatchingParent"
+			}
+			if len(refs) != 1 || ref.SectionName != nil || ref.Port != nil || len(a.route.Spec.Hostnames) == 0 || !supported(&a.route) {
+				a.rejected = "UnsupportedValue"
+			}
+			break
+		}
+		if a.parent == nil || a.rejected != "" {
+			continue
+		}
+		for _, key := range []string{"ingress.chomage.dev/dns", "ingress.chomage.dev/https"} {
+			if v, ok := a.route.Annotations[key]; ok && v != "true" && v != "false" {
+				a.rejected = "UnsupportedValue"
+			}
+		}
+		seen := map[gw.Hostname]bool{}
+		for _, host := range a.route.Spec.Hostnames {
+			if owners[string(host)] || seen[host] {
+				a.rejected = "HostnameConflict"
+			}
+			seen[host] = true
+			if a.https() && len(host) > 239 {
+				a.rejected = "UnsupportedValue"
+			}
+		}
+		if a.https() && counts[a.edge]+len(a.route.Spec.Hostnames) > 63 {
+			a.rejected = "TooManyListeners"
+		}
+		if a.rejected != "" {
+			continue
+		}
+		if a.https() {
+			counts[a.edge] += len(a.route.Spec.Hostnames)
+		}
+		for _, host := range a.route.Spec.Hostnames {
+			owners[string(host)] = true
+		}
+	}
+	return result, nil
+}
+
+func (a *attachment) https() bool { return a.route.Annotations["ingress.chomage.dev/https"] != "false" }
+
+func (p *pass) resolve(a *attachment, hosts map[string][]string) []site {
+	rules, err := p.rules(p, &a.route)
+	if err != nil {
+		log.Printf("HTTPRoute %s/%s: %v", a.route.Namespace, a.route.Name, err)
+		a.backendIssue = "BackendUnavailable"
+	}
+	var result []site
+	for _, h := range a.route.Spec.Hostnames {
+		host := string(h)
+		s := site{host: host, rules: rules, tls: a.https()}
+		if a.route.Annotations["ingress.chomage.dev/dns"] != "false" {
+			binding, err := p.ensure(bindings, "DNSBinding", hostnameID(host), object{"name": host, "edge": a.edge})
+			if err != nil {
+				log.Printf("DNSBinding for %s: %v", host, err)
+				a.dnsIssue = "DNSUnavailable"
+			} else if !current(binding, "Published") {
+				a.dnsIssue = "PublicationPending"
+			}
+		}
+		if s.tls {
+			hosts[a.edge] = append(hosts[a.edge], host)
+			if err := p.certificate(&s); err != nil {
+				log.Print(err)
+				a.tlsIssue = "CertificateUnavailable"
+			}
+		}
+		if len(rules) > 0 {
+			result = append(result, s)
+		}
+	}
+	return result
+}
+
+func (r *reconciler) Reconcile(ctx context.Context) (base.Result, error) {
+	p := &pass{reconciler: r, Context: ctx, wanted: map[schema.GroupVersionResource]map[string]bool{}}
+	result, err := p.run()
+	if err != nil {
+		r.ready.Store(false)
+		return base.Result{}, err
+	}
+	r.ready.Store(true)
+	if p.changed {
+		return base.Result{State: base.Pending}, nil
+	}
+	return result, nil
+}
+
+func (p *pass) run() (base.Result, error) {
+	blocked := base.Result{State: base.Blocked, Message: "check Gateway and HTTPRoute conditions"}
+	list, err := p.api(edges).List(p, meta.ListOptions{})
+	if err != nil {
+		return blocked, fmt.Errorf("list edges.edge.chomage.dev/v1: %w", err)
+	}
+	class, err := p.ensure(classes, "GatewayClass", "chomage", object{"controllerName": controllerName})
+	if err != nil {
+		return blocked, err
+	}
+	if err = p.status(classes, class, accepted(class)); err != nil {
+		return blocked, err
+	}
+	topology := map[string][]address{}
+	for i := range list.Items {
+		edge := &list.Items[i]
+		if edge.GetDeletionTimestamp() == nil {
+			topology[edge.GetName()] = addresses(edge, time.Now())
+		}
+	}
+	attachments, err := p.attachments(topology)
+	if err != nil {
+		return blocked, err
+	}
+	existing, err := p.api(gateways).List(p, meta.ListOptions{})
+	if err != nil {
+		return blocked, err
+	}
+	unavailable := map[string]bool{}
+	for _, g := range existing.Items {
+		if g.GetLabels()[owner] != "true" || g.GetDeletionTimestamp() != nil {
+			unavailable[g.GetName()] = true
+		}
+	}
+	hosts := map[string][]string{}
+	sites := map[string][]site{}
+	for _, a := range attachments {
+		if unavailable[a.edge] {
+			a.rejected = "GatewayUnavailable"
+		}
+		if a.parent != nil && a.rejected == "" {
+			sites[a.edge] = append(sites[a.edge], p.resolve(a, hosts)...)
+		}
+	}
+	nodes := map[string]machine{}
+	waiting := false
+	managed := map[string]*u.Unstructured{}
+	for _, edge := range slices.Sorted(maps.Keys(topology)) {
+		slices.Sort(hosts[edge])
+		gateway, err := p.ensure(gateways, "Gateway", edge, gatewaySpec(hosts[edge]))
+		if err != nil {
+			log.Print(err)
+			waiting = true
+			for _, a := range attachments {
+				if a.edge == edge {
+					a.rejected = "GatewayUnavailable"
+				}
+			}
+			continue
+		}
+		managed[edge] = gateway
+		for _, addr := range topology[edge] {
+			if nodes[addr.node] == nil {
+				nodes[addr.node] = machine{}
+			}
+			if len(sites[edge]) > 0 {
+				nodes[addr.node][addr.ip] = append(nodes[addr.node][addr.ip], sites[edge]...)
+			}
+		}
+	}
+	if err := p.publish(p, nodes); err != nil {
+		return blocked, err
+	}
+	for edge, gateway := range managed {
+		status := accepted(gateway)
+		old, _, _ := u.NestedSlice(gateway.Object, "status", "conditions")
+		reason := "Programmed"
+		if len(topology[edge]) == 0 {
+			reason = "AddressNotAssigned"
+		}
+		for _, addr := range topology[edge] {
+			status["addresses"] = appendAddress(status, addr.ip)
+			if !p.programmed(addr.node) {
+				reason = "Pending"
+			}
+		}
+		for _, a := range attachments {
+			if a.edge == edge && a.rejected == "" && (a.tlsIssue != "" || a.backendIssue != "") {
+				reason = "Pending"
+			}
+		}
+		waiting = waiting || reason != "Programmed"
+		status["conditions"] = append(status["conditions"].([]any), conditions(gateway, old, "Programmed", reason, reason == "Programmed"))
+		if err := p.status(gateways, gateway, status); err != nil {
+			return blocked, err
+		}
+	}
+	for _, a := range attachments {
+		if a.rejected+a.backendIssue+a.dnsIssue+a.tlsIssue != "" {
+			waiting = true
+		}
+		if err := a.report(p); err != nil {
+			return blocked, err
+		}
+	}
+	for _, g := range []schema.GroupVersionResource{gateways, bindings, certificates} {
+		if err := p.prune(g); err != nil {
+			if g == gateways {
+				return blocked, err
+			}
+			log.Printf("list or withdraw %s: %v", g.Resource, err)
+		}
+	}
+	if waiting {
+		return blocked, nil
+	}
+	return base.Result{State: base.Converged}, nil
+}
+
+func appendAddress(status object, ip string) []any {
+	values, _ := status["addresses"].([]any)
+	return append(values, object{"type": "IPAddress", "value": ip})
+}
