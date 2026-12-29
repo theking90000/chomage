@@ -112,6 +112,13 @@ func (a *ads) StreamAggregatedResources(stream discovery.AggregatedDiscoveryServ
 		}
 		if req.ErrorDetail != nil {
 			log.Printf("Envoy %s rejected %s configuration (code %d)", nodes[0], req.TypeUrl, req.ErrorDetail.Code)
+			// A NACK carries the previous accepted version. Without a delay the
+			// cache immediately resends the rejected snapshot on this stream.
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(5 * time.Second):
+			}
 		}
 		return nil
 	}}

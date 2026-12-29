@@ -115,7 +115,12 @@ subjects:
 
 ## Operations
 
-Reserve TCP 80 and 443 on the selected addresses. Overlapping Edges share
+Reserve TCP 80 and 443 on the selected addresses. Only the Envoy container
+runs as UID 0 with all capabilities dropped except `NET_BIND_SERVICE`.
+The controller runs as a non-root user. After Envoy rejects a configuration,
+the controller waits five seconds before retrying on that stream.
+
+Overlapping Edges share
 listeners only on the same node, address and port. The controller uses
 fresh Edge observations and EndpointSlices. Envoy receives per-node
 CDS, LDS and SDS snapshots over TLS. A disconnected Envoy retains its

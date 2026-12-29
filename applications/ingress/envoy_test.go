@@ -86,9 +86,31 @@ func TestEnvoy(t *testing.T) {
 		check(t, os.WriteFile(filepath.Join(dir, name), data, 0600))
 	}
 	cmd := exec.CommandContext(t.Context(), bin, "-c", dir+"/config.yaml", "--service-node", "test", "--service-cluster", "chomage", "--disable-hot-restart", "--concurrency", "1", "-l", "warning")
-	cmd.Stderr = os.Stderr
+	// Force Envoy to reject the first listener update, then release the
+	// socket. The same snapshot must recover without a tight resend loop.
+	busy, err := net.Listen("tcp", "127.0.0.1:80")
+	check(t, err)
+	defer busy.Close()
+	logs, err := os.CreateTemp(dir, "envoy-*.log")
+	check(t, err)
+	defer logs.Close()
+	cmd.Stderr = io.MultiWriter(os.Stderr, logs)
 	check(t, cmd.Start())
 	defer func() { cmd.Process.Kill(); cmd.Wait() }()
+	bindFailures := func() int {
+		data, err := os.ReadFile(logs.Name())
+		check(t, err)
+		return strings.Count(string(data), "listener '127.0.0.1/http' failed to bind")
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for bindFailures() == 0 && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	time.Sleep(500 * time.Millisecond)
+	if n := bindFailures(); n != 1 {
+		t.Fatalf("expected one failed bind before retry, got %d", n)
+	}
+	check(t, busy.Close())
 	pool := x509.NewCertPool()
 	pool.AppendCertsFromPEM(crt)
 	conn, err := grpc.NewClient(listener.Addr().String(), grpc.WithTransportCredentials(credentials.NewClientTLSFromCert(pool, host)))
@@ -115,6 +137,7 @@ func TestEnvoy(t *testing.T) {
 			check(t, err)
 			if string(data) == "routed" {
 				if !r.programmed("test") {
+					time.Sleep(100 * time.Millisecond)
 					continue
 				}
 				statusFor := func(path string) int {
