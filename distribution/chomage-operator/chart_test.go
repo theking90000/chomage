@@ -3,10 +3,13 @@ package main
 import (
 	"encoding/json"
 	"os/exec"
+	"slices"
 	"testing"
 
+	"github.com/siderolabs/talos/pkg/machinery/constants"
 	core "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/strategicpatch"
 
 	"github.com/theking90000/chomage/packages/publish"
@@ -30,7 +33,31 @@ func TestIdentityUpgrade(t *testing.T) {
 		}
 		out := map[string]*unstructured.Unstructured{}
 		for i := range docs {
-			out[docs[i].GetKind()] = &docs[i]
+			key := docs[i].GetKind()
+			if docs[i].GetAPIVersion() == "talos.dev/v1alpha1" {
+				key = "Talos" + key
+			}
+			out[key] = &docs[i]
+		}
+		sa := out["TalosServiceAccount"]
+		if sa == nil || sa.GetName() != "example-talos" || sa.GetNamespace() != "chomage-system" || out["ServiceAccount"] == nil {
+			t.Fatal("missing operator ServiceAccounts")
+		}
+		roles, _, _ := unstructured.NestedStringSlice(sa.Object, "spec", "roles")
+		if !slices.Equal(roles, []string{"os:admin"}) {
+			t.Fatal("unexpected Talos roles")
+		}
+		var pod core.PodSpec
+		spec, _, _ := unstructured.NestedMap(out["Deployment"].Object, "spec", "template", "spec")
+		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(spec, &pod); err != nil || len(pod.Containers) != 1 {
+			t.Fatal("invalid pod spec")
+		}
+		volumes := pod.Volumes
+		mounts := pod.Containers[0].VolumeMounts
+		if len(volumes) == 0 || volumes[0].Secret == nil || volumes[0].Secret.SecretName != sa.GetName() ||
+			len(mounts) == 0 || mounts[0].Name != volumes[0].Name || !mounts[0].ReadOnly ||
+			mounts[0].MountPath != constants.ServiceAccountMountPath || mounts[0].SubPath != "" {
+			t.Fatal("expected rotating Talos ServiceAccount mount")
 		}
 		return out
 	}
@@ -38,7 +65,7 @@ func TestIdentityUpgrade(t *testing.T) {
 	if plain["Secret"] != nil || plain["Deployment"] == nil || plain["ClusterRoleBinding"] == nil {
 		t.Fatal("unexpected baseline chart")
 	}
-	if _, found, _ := unstructured.NestedSlice(plain["Deployment"].Object, "spec", "template", "spec", "volumes"); found {
+	if volumes, _, _ := unstructured.NestedSlice(plain["Deployment"].Object, "spec", "template", "spec", "volumes"); len(volumes) != 1 {
 		t.Fatal("unexpected identity mount")
 	}
 	secret := func(ref string) []byte {
@@ -48,10 +75,10 @@ func TestIdentityUpgrade(t *testing.T) {
 			t.Fatal("chart must request only the credential reference")
 		}
 		volumes, _, _ := unstructured.NestedSlice(objects["Deployment"].Object, "spec", "template", "spec", "volumes")
-		if len(volumes) != 1 {
-			t.Fatal("expected one volume")
+		if len(volumes) != 2 {
+			t.Fatal("expected Talos and identity volumes")
 		}
-		name, _, _ := unstructured.NestedString(volumes[0].(map[string]any), "secret", "secretName")
+		name, _, _ := unstructured.NestedString(volumes[1].(map[string]any), "secret", "secretName")
 		if name != s.GetName() {
 			t.Fatal("volume does not reference the requested Secret")
 		}

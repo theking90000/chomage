@@ -11,12 +11,13 @@ import (
 )
 
 const (
-	trustRule   = "chomage-trustd"
-	etcdRule    = "chomage-etcd"
-	kubeRule    = "chomage-kube-api"
-	kubeletRule = "chomage-kubelet"
-	overlayRule = "chomage-overlay"
-	overlayPort = 4789
+	talosPodRule = "chomage-talos-pods"
+	trustRule    = "chomage-trustd"
+	etcdRule     = "chomage-etcd"
+	kubeRule     = "chomage-kube-api"
+	kubeletRule  = "chomage-kubelet"
+	overlayRule  = "chomage-overlay"
+	overlayPort  = 4789
 )
 
 // trustd and etcd require an enrolled node role.
@@ -29,7 +30,7 @@ type clusterIngress struct {
 // Use the desired Talos documents for both initial installation and live edits.
 func (a clusterIngress) rules(base documents, node network.View) documents {
 	controlPlane := text(child(base.find("", ""), "machine"), "type") == "controlplane"
-	var nodes, control, api, overlay, kubelet []any
+	var nodes, control, api, pods, overlay, kubelet []any
 	for _, peer := range node.Topology.Peers {
 		for _, ip := range peer.AllowedIPs {
 			source := object{"subnet": ip}
@@ -53,12 +54,13 @@ func (a clusterIngress) rules(base documents, node network.View) documents {
 			}
 		}
 	}
-	// Requests to the Kubernetes Service can reach the host API with the
+	// Requests to the Kubernetes and Talos Services can reach the host API with the
 	// original pod source address after destination NAT.
 	if controlPlane {
 		for _, subnet := range list(base.find("KubeNetworkConfig", ""), "podSubnets") {
-			api = append(api, object{"subnet": subnet})
+			pods = append(pods, object{"subnet": subnet})
 		}
+		api = append(api, pods...)
 	}
 	var docs documents
 	if len(nodes) > 0 {
@@ -69,6 +71,9 @@ func (a clusterIngress) rules(base documents, node network.View) documents {
 	}
 	if len(api) > 0 {
 		docs = append(docs, rule(kubeRule, "tcp", api, 6443))
+	}
+	if len(pods) > 0 && base.find("KubeTalosAPIAccessConfig", "") != nil {
+		docs = append(docs, rule(talosPodRule, "tcp", pods, apiPort))
 	}
 	if len(kubelet) > 0 {
 		docs = append(docs, rule(kubeletRule, "tcp", kubelet, 10250))
@@ -136,10 +141,10 @@ func (a clusterIngress) reconcile(docs, base documents, node network.View) (docu
 		}
 		name := text(d, "name")
 		switch name {
-		case trustRule, etcdRule, kubeRule, kubeletRule, overlayRule:
+		case talosPodRule, trustRule, etcdRule, kubeRule, kubeletRule, overlayRule:
 			next := want.find("NetworkRuleConfig", name)
 			if !reflect.DeepEqual(d, next) {
-				if a.incomplete && name != kubeRule {
+				if a.incomplete && name != kubeRule && name != talosPodRule {
 					return nil, false, unknown("cannot change existing cluster ingress with incomplete peer declarations")
 				}
 				changed = true

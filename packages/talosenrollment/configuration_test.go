@@ -410,7 +410,7 @@ func TestInstalledControlPlaneScheduling(t *testing.T) {
 	}
 }
 
-func TestPodAccessToKubernetesAPI(t *testing.T) {
+func TestPodAccessToClusterAPIs(t *testing.T) {
 	node := network.View{Topology: network.Topology{Peers: []network.Peer{{AllowedIPs: []string{"10.68.0.2/32"}}}}}
 	ingress := clusterIngress{roles: map[string]string{"10.68.0.2/32": "controlplane"}}
 	machine := object{"type": "controlplane"}
@@ -420,12 +420,20 @@ func TestPodAccessToKubernetesAPI(t *testing.T) {
 	})}
 	// The installed rule previously contained only the routed WireGuard peer.
 	old := ingress.rules(base[:1], node)
+	if ingress.rules(base, node).find("NetworkRuleConfig", talosPodRule) != nil {
+		t.Fatal("pod access enabled without Talos ServiceAccounts")
+	}
+	base = append(base, doc("KubeTalosAPIAccessConfig", object{}))
 	fresh := ingress.rules(base, node)
 	want := rule(kubeRule, "tcp", []any{
 		object{"subnet": "10.68.0.2/32"}, object{"subnet": "10.244.0.0/16"}, object{"subnet": "fd00:244::/56"},
 	}, 6443)
 	if !reflect.DeepEqual(fresh.find("NetworkRuleConfig", kubeRule), want) {
 		t.Fatal("expected only routed members and declared pod subnets on TCP 6443")
+	}
+	talosWant := rule(talosPodRule, "tcp", []any{object{"subnet": "10.244.0.0/16"}, object{"subnet": "fd00:244::/56"}}, 50000)
+	if !reflect.DeepEqual(fresh.find("NetworkRuleConfig", talosPodRule), talosWant) {
+		t.Fatal("expected only declared pod subnets on TCP 50000")
 	}
 	updated, changed, err := ingress.reconcile(old, base, node)
 	if err != nil || !changed || !reflect.DeepEqual(updated, fresh) {
@@ -435,7 +443,7 @@ func TestPodAccessToKubernetesAPI(t *testing.T) {
 		t.Fatalf("matching pod ingress required another edit: %v", err)
 	}
 	machine["type"] = "worker"
-	if ingress.rules(base, node).find("NetworkRuleConfig", kubeRule) != nil {
+	if rules := ingress.rules(base, node); rules.find("NetworkRuleConfig", kubeRule) != nil || rules.find("NetworkRuleConfig", talosPodRule) != nil {
 		t.Fatal("worker received a Kubernetes API rule")
 	}
 }

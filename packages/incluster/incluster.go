@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/siderolabs/talos/pkg/machinery/constants"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 	"k8s.io/client-go/tools/clientcmd/api"
@@ -12,6 +13,7 @@ import (
 	"github.com/theking90000/chomage/base"
 	"github.com/theking90000/chomage/packages/kubernetes"
 	"github.com/theking90000/chomage/packages/resources"
+	"github.com/theking90000/chomage/packages/talos"
 )
 
 type reconciler struct{ child base.Reconciler }
@@ -44,6 +46,7 @@ func (r reconciler) run(ctx context.Context, cfg *rest.Config) (base.Result, err
 	if err != nil {
 		return base.Result{}, err
 	}
+	ctx = talos.WithTalosconfigFile(ctx, constants.ServiceAccountMountPath+"/"+constants.TalosconfigFilename)
 	ctx = resources.WithKubeconfig(ctx, config)
 	return r.child.Reconcile(kubernetes.WithKubeconfig(ctx, config))
 }
