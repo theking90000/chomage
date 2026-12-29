@@ -176,10 +176,24 @@ func TestEnrollmentConfiguration(t *testing.T) {
 			t.Fatalf("DHCP maintenance plan differs from install: %v", err)
 		}
 		live.Addresses[1].Method = "static"
+		live.Routes[1].Gateway = netip.MustParseAddr("198.51.100.1")
 		live.Resolvers = []netip.Addr{netip.MustParseAddr("192.0.2.53")}
 		facts, err = target.maintenanceFacts(&live)
-		if err != nil || !facts.Link.StaticIPv4 || facts.Link.Gateway != "192.0.2.1" || len(facts.Link.Resolvers) != 1 {
+		if err != nil || !facts.Link.StaticIPv4 || facts.Link.Gateway != "198.51.100.1" || len(facts.Link.Resolvers) != 1 {
 			t.Fatalf("missing static uplink: %v", err)
+		}
+		static, err := target.installConfig(ctx, facts)
+		defer clear(static)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rendered, err := parse(static)
+		if err != nil {
+			t.Fatal(err)
+		}
+		routes := list(rendered.find("LinkConfig", "uplink0"), "routes")
+		if len(routes) != 2 || text(routes[0].(object), "destination") != "198.51.100.1/32" || text(routes[1].(object), "gateway") != "198.51.100.1" {
+			t.Fatal("missing route to off-subnet gateway")
 		}
 		live.Disks = append(live.Disks, talos.Disk{Path: "/dev/vdb", Writable: true, Size: disk.Size})
 		if _, err = target.maintenanceFacts(&live); err == nil {

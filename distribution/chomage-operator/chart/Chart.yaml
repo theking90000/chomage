@@ -1,4 +1,4 @@
 apiVersion: v2
-name: chomage-operator
+name: operator
 description: Continuous Chomage reconciliation inside Kubernetes
 version: 0.1.0

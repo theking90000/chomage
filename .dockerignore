@@ -9,5 +9,6 @@
 !packages/talosenrollment/internal/debian/*.sh
 !packages/talosenrollment/internal/debian/*.py
 !runner/**
+!applications/**
 !distribution/chomage-operator/**
 **/*_test.go

@@ -32,6 +32,10 @@ func Open(dir, commit string) (*Session, error) {
 		return nil, err
 	}
 	defer repo.Close()
+	return openCommit(repo, hash)
+}
+
+func openCommit(repo *git.Repository, hash plumbing.Hash) (*Session, error) {
 	base, err := repo.CommitObject(hash)
 	if err != nil {
 		return nil, err
@@ -87,6 +91,14 @@ func Open(dir, commit string) (*Session, error) {
 // can include sensitive values from neighboring declarations.
 func (s *Session) ToDiff() ([]byte, error) {
 	store := memory.NewStorage(memory.WithObjectFormat(s.commit.Format()))
+	changes, err := s.changes(store)
+	if err != nil {
+		return nil, err
+	}
+	return encodeDiff(changes)
+}
+
+func (s *Session) changes(store *memory.Storage) (object.Changes, error) {
 	var changes object.Changes
 	for _, name := range slices.Sorted(maps.Keys(s.files)) {
 		f := s.files[name]
@@ -107,6 +119,10 @@ func (s *Session) ToDiff() ([]byte, error) {
 		}
 		changes = append(changes, &object.Change{From: from, To: to})
 	}
+	return changes, nil
+}
+
+func encodeDiff(changes object.Changes) ([]byte, error) {
 	patch, err := changes.Patch()
 	if err != nil {
 		return nil, err

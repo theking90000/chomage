@@ -25,9 +25,10 @@ const usage = `chomage · Manage one cluster in a local Git repository
   chomage identity create   Generate a separate passphrase-protected identity
   chomage credential add    Encrypt a file and optionally share it with the cluster
   chomage machine add       Declare a control plane or worker in Git
-  chomage operator add      Configure the operator and optional Git sync
+  chomage add <name>        Configure an integration
+  chomage operator add      Alias for chomage add operator
   chomage git sync          Set up or repair read-only Flux access
-  chomage doctor            Check Git, GitHub and GitSync configuration
+  chomage doctor            Check Git, GitHub and declared integrations
 
 Run from the repository root. Each confirmed change is committed locally.
 Interactive setup can use gh and offer to push after review.
@@ -96,27 +97,40 @@ func initialize() error {
 }
 
 func run(action string, in io.Reader, out io.Writer) error {
+	var w wizard
+	return w.run(action, in, out)
+}
+
+func (w *wizard) run(action string, in io.Reader, out io.Writer) error {
+	if action == "operator add" {
+		action = "add operator"
+	}
+	name, adding := strings.CutPrefix(action, "add ")
+	app := integrations[name]
 	switch action {
 	case "", "help", "--help", "-h":
 		fmt.Fprintln(out, usage)
+		fmt.Fprintln(out, "Supported integrations:", strings.Join(integrationNames(), ", "))
 		return nil
 	case "doctor":
 		return doctor(in, out)
-	case "init":
+	case "init", "identity create", "credential add", "machine add":
 		if err := gitIdentity(); err != nil {
 			return err
 		}
-		if err := initialize(); err != nil {
-			return err
-		}
-	case "identity create", "credential add", "machine add", "operator add", "git sync":
-		if action != "git sync" && action != "operator add" {
-			if err := gitIdentity(); err != nil {
+		if action == "init" {
+			if err := initialize(); err != nil {
 				return err
 			}
 		}
+	case "git sync":
 	default:
-		return errors.New(usage)
+		if !adding {
+			return errors.New(usage)
+		}
+		if app.Add == nil {
+			return fmt.Errorf("unknown integration %q, choose from %s", name, strings.Join(integrationNames(), ", "))
+		}
 	}
 	head, err := cleanHead()
 	if err != nil {
@@ -126,7 +140,7 @@ func run(action string, in io.Reader, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	w := wizard{Session: session, in: bufio.NewReader(in), out: out}
+	w.Session, w.in, w.out = session, bufio.NewReader(in), out
 	if f, ok := in.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
 		w.tty = f
 	}
@@ -143,8 +157,8 @@ func run(action string, in io.Reader, out io.Writer) error {
 		switch action {
 		case "machine add":
 			err = w.machine(false)
-		case "git sync", "operator add":
-			err = w.operator(action == "git sync")
+		case "git sync":
+			err = w.operator(true)
 		case "credential add":
 			name := w.ask("Credential name", "")
 			data, readErr := w.file("File to encrypt")
@@ -152,6 +166,8 @@ func run(action string, in io.Reader, out io.Writer) error {
 				return readErr
 			}
 			err = w.addCredential(name, data)
+		default:
+			err = app.Add(w)
 		}
 	}
 	if w.err != nil {
@@ -168,7 +184,7 @@ func run(action string, in io.Reader, out io.Writer) error {
 		if w.syncPlan != nil {
 			return w.finish(head)
 		}
-		if action == "operator add" {
+		if adding {
 			return nil
 		}
 		return errors.New("nothing changed")

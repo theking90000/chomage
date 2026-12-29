@@ -15,9 +15,7 @@
 /docs/components/wireguard /docs/resources/networking.chomage.dev/network 301
 /docs/components/talos-linux /docs/resources/talos.chomage.dev/talos-enrollment 301
 /docs/components/* /docs/resources/chomage.dev/cluster 301
-/docs/applications /docs/resources/chomage.dev/cluster 301
 /docs/applications/networking /docs/resources/networking.chomage.dev/network 301
-/docs/applications/* /docs/resources/chomage.dev/cluster 301
 /docs/integrations /docs/distributions 301
 /docs/integrations/talos-linux /docs/resources/talos.chomage.dev/talos-enrollment 301
 /docs/integrations/wireguard /docs/resources/networking.chomage.dev/network 301

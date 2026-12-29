@@ -1,0 +1,100 @@
+{{- $name := .Release.Name -}}
+{{- $role := printf "chomage:git-editor:%s:%s" .Release.Namespace $name -}}
+{{- $sync := required "set gitSync to the GitSync name" .Values.gitSync -}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $role }}
+rules:
+  - apiGroups: ["git.chomage.dev"]
+    resources: ["gitsyncs"]
+    resourceNames: [{{ $sync | quote }}]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $role }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ .Release.Namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $role }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $name }}-writer
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    credentials.chomage.dev/ssh: {{ required "set credential to the writer Credential name" .Values.credential | quote }}
+type: Opaque
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/instance: {{ $name }}
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ $name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/instance: {{ $name }}
+    spec:
+      serviceAccountName: {{ $name }}
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: git-editor
+          image: {{ required "set image to the published Git Editor image" .Values.image | quote }}
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: GIT_SYNC
+              value: {{ $sync | quote }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: writer
+              mountPath: /var/run/chomage
+              readOnly: true
+      volumes:
+        - name: writer
+          secret:
+            secretName: {{ $name }}-writer
+            items:
+              - key: ssh
+                path: ssh

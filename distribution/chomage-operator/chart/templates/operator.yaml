@@ -44,7 +44,9 @@ spec:
           effect: NoSchedule
       containers:
         - name: {{ .Release.Name }}
-          image: {{ .Values.image | quote }}
+          image: {{ required "set image to the published operator image" .Values.image | quote }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
 {{- if .Values.identity.credential }}
           env:
             - name: CHOMAGE_IDENTITY_FILE

@@ -302,37 +302,10 @@ func (w *wizard) addOperator(name string, sync bool) error {
 	clusterID := id("", "Cluster", name)
 	w.beside = &clusterID
 	w.section("Operator  /  " + name)
-	repo := w.ask("Chart repository name", "official")
-	if len(validation.IsDNS1123Subdomain(repo)) != 0 {
-		return errors.New("invalid repository name")
-	}
-	repoID := id("packages", "Repository", repo)
-	if _, err := w.Get(repoID); errors.Is(err, editor.ErrNotFound) {
-		url := w.ask("OCI repository URL", official)
-		if !regexp.MustCompile(`^oci://[a-z0-9.-]+(:[0-9]+)?(/[a-z0-9._-]+)*/?$`).MatchString(url) {
-			return errors.New("invalid OCI repository URL")
-		}
-		if err := w.add(repoID, spec{"url": url}); err != nil {
-			return err
-		}
-	} else if err != nil {
-		return err
-	}
-	repository, err := w.Get(repoID)
+	fields, err := w.chart(operatorChart)
 	if err != nil {
 		return err
 	}
-	url, _ := repository.Spec()["url"].(string)
-	tag := w.ask("Operator chart tag", w.chartVersion(repoID))
-	if !regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$`).MatchString(tag) {
-		return errors.New("invalid chart tag")
-	}
-	digest, err := operatorDigest(url, tag)
-	if err != nil {
-		return fmt.Errorf("resolve operator chart %s/chomage-operator:%s: %w", strings.TrimSuffix(url, "/"), tag, err)
-	}
-	fmt.Fprintf(w.out, "  │  Chart digest %s\n", digest)
-	fields := spec{"chart": "chomage-operator", "repositoryRef": spec{"name": repo}, "digest": digest}
 	fields["values"] = spec{"identity": spec{"credential": name + "-operator"}}
 	if sync || w.yes("Configure Flux to apply a Git branch over SSH?", false) {
 		if err := w.newSync(name); err != nil {
@@ -340,4 +313,38 @@ func (w *wizard) addOperator(name string, sync bool) error {
 		}
 	}
 	return w.add(id("packages", "Package", "chomage-operator"), fields)
+}
+
+func (w *wizard) chart(chart string) (spec, error) {
+	repo := w.ask("Chart repository name", "official")
+	if len(validation.IsDNS1123Subdomain(repo)) != 0 {
+		return nil, errors.New("invalid repository name")
+	}
+	repoID := id("packages", "Repository", repo)
+	if _, err := w.Get(repoID); errors.Is(err, editor.ErrNotFound) {
+		url := w.ask("OCI repository URL", official)
+		if !regexp.MustCompile(`^oci://[a-z0-9.-]+(:[0-9]+)?(/[a-z0-9._-]+)*/?$`).MatchString(url) {
+			return nil, errors.New("invalid OCI repository URL")
+		}
+		if err := w.add(repoID, spec{"url": url}); err != nil {
+			return nil, err
+		}
+	} else if err != nil {
+		return nil, err
+	}
+	repository, err := w.Get(repoID)
+	if err != nil {
+		return nil, err
+	}
+	url, _ := repository.Spec()["url"].(string)
+	tag := w.ask(chart+" chart tag", w.chartVersion(repoID))
+	if !regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$`).MatchString(tag) {
+		return nil, errors.New("invalid chart tag")
+	}
+	digest, err := chartDigest(url, chart, tag)
+	if err != nil {
+		return nil, fmt.Errorf("resolve chart %s/%s:%s: %w", strings.TrimSuffix(url, "/"), chart, tag, err)
+	}
+	fmt.Fprintf(w.out, "  │  Chart digest %s\n", digest)
+	return spec{"chart": chart, "repositoryRef": spec{"name": repo}, "digest": digest}, nil
 }

@@ -58,7 +58,19 @@ func check(t *testing.T, err error) {
 func invoke(t *testing.T, action, count string, answers ...string) *editor.Session {
 	t.Helper()
 	var output bytes.Buffer
-	err := run(action, strings.NewReader(strings.Join(answers, "\n")+"\n"), &output)
+	var w wizard
+	if testing.Short() {
+		// Use inexpensive throwaway identities for CLI workflow tests. The
+		// full suite exercises the same flows with age's production defaults.
+		w.newRecipient = func(password string) (*age.ScryptRecipient, error) {
+			lock, err := age.NewScryptRecipient(password)
+			if err == nil {
+				lock.SetWorkFactor(10)
+			}
+			return lock, err
+		}
+	}
+	err := w.run(action, strings.NewReader(strings.Join(answers, "\n")+"\n"), &output)
 	if err != nil {
 		t.Fatalf("%s: %v\n%s", action, err, output.String())
 	}
@@ -169,7 +181,7 @@ func TestSetup(t *testing.T) {
 	pkg, err := s.Get(id("packages", "Package", "chomage-operator"))
 	check(t, err)
 	fields := pkg.Spec()
-	if repo.Spec()["url"] != registry || fields["repositoryRef"].(spec)["name"] != "official" || fields["digest"] != testDigest || fields["version"] != nil || fields["chart"] != "chomage-operator" || fields["values"].(spec)["identity"].(spec)["credential"] != "prod-operator" {
+	if repo.Spec()["url"] != registry || fields["repositoryRef"].(spec)["name"] != "official" || fields["digest"] != testDigest || fields["version"] != nil || fields["chart"] != "operator" || fields["values"].(spec)["identity"].(spec)["credential"] != "prod-operator" {
 		t.Fatal("incorrect operator package")
 	}
 	sync, err := s.Get(id("git", "GitSync", "prod-sync"))

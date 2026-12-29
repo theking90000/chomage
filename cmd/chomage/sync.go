@@ -22,7 +22,12 @@ import (
 // Only public material survives the local review.
 type syncPlan struct {
 	url, branch, title, public string
-	create                     bool
+	create, writer             bool
+}
+
+// Existing installations may still pin the original chart.
+func isOperatorChart(chart any) bool {
+	return chart == operatorChart || chart == "chomage-operator"
 }
 
 func (w *wizard) operator(sync bool) error {
@@ -40,7 +45,7 @@ func (w *wizard) operator(sync bool) error {
 	}
 	for _, item := range items {
 		k := item.ID()
-		customOperator := k == id("packages", "Package", k.Name) && item.Spec()["chart"] == "chomage-operator" && k != pkg
+		customOperator := k == id("packages", "Package", k.Name) && isOperatorChart(item.Spec()["chart"]) && k != pkg
 		customSync := k == id("git", "GitSync", k.Name) && k.Name != name+"-sync"
 		if k == id("operator", "Operator", k.Name) || customOperator || customSync {
 			return fmt.Errorf("custom %s/%s already configured, review it manually", k.Kind, k.Name)
@@ -56,7 +61,7 @@ func (w *wizard) operator(sync bool) error {
 	if err != nil {
 		return err
 	}
-	if r.Spec()["chart"] != "chomage-operator" || operatorIdentity(r.Spec()) != name+"-operator" {
+	if !isOperatorChart(r.Spec()["chart"]) || operatorIdentity(r.Spec()) != name+"-operator" {
 		return errors.New("unexpected chart or identity in Package/chomage-operator")
 	}
 	_, err = w.Get(id("git", "GitSync", name+"-sync"))
@@ -99,19 +104,27 @@ func (w *wizard) loadSync(name string, fields spec) error {
 	if err := w.loadOperatorKey(name); err != nil {
 		return err
 	}
-	data, err := w.decrypt(name+"-deploy", w.op)
+	payload, err := w.sshCredential(name + "-deploy")
 	if err != nil {
 		return err
-	}
-	defer clear(data)
-	var payload map[string]string
-	if yaml.Load(data, &payload) != nil || payload["known_hosts"] == "" {
-		return errors.New("invalid deploy credential")
 	}
 	if err := verifyHost(normalized, []byte(payload["known_hosts"])); err != nil {
 		return err
 	}
 	return w.plan(normalized, branch, name, []byte(payload["identity"]), false)
+}
+
+func (w *wizard) sshCredential(name string) (map[string]string, error) {
+	data, err := w.decrypt(name, w.op)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(data)
+	var payload map[string]string
+	if yaml.Load(data, &payload) != nil || payload["known_hosts"] == "" {
+		return nil, fmt.Errorf("invalid SSH Credential/%s", name)
+	}
+	return payload, nil
 }
 
 func (w *wizard) plan(remote, branch, name string, key []byte, create bool) error {
@@ -213,6 +226,10 @@ func verifyHost(remote string, data []byte) error {
 			return errors.New("expected a verified known_hosts entry for " + host)
 		}
 	}
+	return matchHost(host, data, lookupErr == nil)
+}
+
+func matchHost(host string, data []byte, filtered bool) error {
 	matched := false
 	for line := range strings.Lines(string(data)) {
 		if strings.HasPrefix(line, "#") || strings.TrimSpace(line) == "" {
@@ -222,7 +239,7 @@ func verifyHost(remote string, data []byte) error {
 		if err != nil || marker != "" {
 			return errors.New("review marked or invalid known_hosts entries for " + host)
 		}
-		if slices.Contains(hosts, host) || lookupErr == nil {
+		if slices.Contains(hosts, host) || filtered {
 			matched = true
 		}
 	}

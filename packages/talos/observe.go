@@ -290,6 +290,29 @@ func (c *Client) configurations(ctx context.Context, o *Observation) error {
 	return nil
 }
 
+// Talos keeps the configured alias (e.g. uplink0) in AddressSpec but
+// reports the kernel interface name in AddressStatus.
+func (o *Observation) matchAddressSpec(spec *network.AddressSpecSpec) {
+	for i := range o.Addresses {
+		a := &o.Addresses[i]
+		if a.Prefix != spec.Address || spec.LinkName == "" {
+			continue
+		}
+		if a.Link != spec.LinkName {
+			link, ok := o.Links[a.Link]
+			if !ok || link.Index != a.Index || link.Alias != spec.LinkName {
+				continue
+			}
+		}
+		switch spec.ConfigLayer {
+		case network.ConfigOperator:
+			a.Method = "dhcp"
+		case network.ConfigMachineConfiguration:
+			a.Method = "static"
+		}
+	}
+}
+
 func (c *Client) links(ctx context.Context, o *Observation) error {
 	links, err := safe.StateListAll[*network.LinkStatus](ctx, c.api.COSI)
 	if err != nil {
@@ -328,18 +351,7 @@ func (c *Client) links(ctx context.Context, o *Observation) error {
 			return readError("address configuration", err)
 		}
 		for item := range specs.All() {
-			spec := item.TypedSpec()
-			for i, a := range o.Addresses {
-				if a.Link != spec.LinkName || a.Prefix != spec.Address {
-					continue
-				}
-				switch spec.ConfigLayer {
-				case network.ConfigOperator:
-					o.Addresses[i].Method = "dhcp"
-				case network.ConfigMachineConfiguration:
-					o.Addresses[i].Method = "static"
-				}
-			}
+			o.matchAddressSpec(item.TypedSpec())
 		}
 		dns, err := safe.StateGetByID[*network.ResolverSpec](ctx, c.api.COSI, network.ResolverID)
 		if err != nil {

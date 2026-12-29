@@ -1,11 +1,11 @@
 # Roadmap
 
-**Next up — Git Editor.** The milestones below show the proposed build
+**Next up — Credential rotation and revocation.** The milestones below show the proposed build
 order. Independent work can move ahead in parallel.
 
 ## 1. Update an application from Git
 
-- [ ] **Git Editor** — Extend the [existing editor](../packages/git/editor) to apply, commit and push reviewed changes to the target branch. Keep GitSync credentials read-only.
+- [x] **[Git Editor](applications/git-editor.md)** — Review and publish changes to a GitSync branch using a separate writer Credential.
 - [ ] **Credential rotation and revocation** — Integrate with supported providers to issue replacement credentials and revoke credentials at the source.
 - [ ] **Auto Updater** — Use Flux to track a version, a semantic version range or a moving tag. Write the selected image digest to Git and let GitSync pick it up.
 

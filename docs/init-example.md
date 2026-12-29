@@ -79,7 +79,7 @@ the repository’s SSH URL and a verified SSH host key for the Git server.
   ◆  Operator  /  prod
 
   │  Chart repository name [official] › Enter
-  │  OCI repository URL [oci://ghcr.io/theking90000/chomage] › Enter
+  │  OCI repository URL [oci://ghcr.io/theking90000/chomage/charts] › Enter
   │  Operator chart tag [main] › Enter
   │  Configure Flux to apply a Git branch over SSH? [y/N] › y
   │  Repository SSH URL › ssh://git@example.org/team/prod.git
