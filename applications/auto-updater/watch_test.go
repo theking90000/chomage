@@ -35,7 +35,7 @@ func TestWatchWakeups(t *testing.T) {
 			return true, stream, nil
 		})
 		a := updater{client: client, name: "demo", namespace: "test"}
-		changes := a.watchChanges(ctx, client)
+		go a.controller().Run(ctx, a, client)
 		synctest.Wait()
 		if len(streams) != 4 {
 			t.Fatalf("expected four watches, got %d", len(streams))
@@ -53,7 +53,6 @@ func TestWatchWakeups(t *testing.T) {
 				t.Fatalf("got %d package lists, want %d", got, want)
 			}
 		}
-		go run(ctx, a, changes)
 		checkRuns(1)
 		obj := &unstructured.Unstructured{}
 		streams[packages].Add(obj)
@@ -85,7 +84,7 @@ func TestPollingWithoutWatches(t *testing.T) {
 			return true, nil, errors.New("watch unavailable")
 		})
 		a := updater{client: client}
-		go run(ctx, a, a.watchChanges(ctx, watches))
+		go a.controller().Run(ctx, a, watches)
 		synctest.Wait()
 		time.Sleep(time.Minute)
 		synctest.Wait()

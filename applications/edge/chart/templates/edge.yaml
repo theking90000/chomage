@@ -19,7 +19,7 @@ metadata:
 rules:
   - apiGroups: ["edge.chomage.dev"]
     resources: ["edges"]
-    verbs: ["list"]
+    verbs: ["list", "watch"]
   - apiGroups: ["edge.chomage.dev"]
     resources: ["edges/status"]
     verbs: ["patch"]
