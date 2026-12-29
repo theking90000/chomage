@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"maps"
+	"net"
 	"slices"
 	"time"
 
@@ -132,7 +133,16 @@ func (p *pass) attachments(edges map[string][]address) ([]*attachment, error) {
 
 func (a *attachment) https() bool { return a.route.Annotations["ingress.chomage.dev/https"] != "false" }
 
-func (p *pass) resolve(a *attachment, hosts map[string][]string) []site {
+// Retry incomplete observations before publishing or pruning. Missing
+// objects and denied access still follow the normal withdrawal path.
+func transientAPIError(err error) bool {
+	var network net.Error
+	return apierrors.IsConflict(err) || apierrors.IsServiceUnavailable(err) ||
+		apierrors.IsTooManyRequests(err) || apierrors.IsInternalError(err) ||
+		apierrors.IsTimeout(err) || apierrors.IsServerTimeout(err) || errors.As(err, &network)
+}
+
+func (p *pass) resolve(a *attachment, hosts map[string][]string) ([]site, error) {
 	rules, err := p.rules(p, &a.route)
 	if err != nil {
 		log.Printf("HTTPRoute %s/%s: %v", a.route.Namespace, a.route.Name, err)
@@ -154,6 +164,9 @@ func (p *pass) resolve(a *attachment, hosts map[string][]string) []site {
 		if s.tls {
 			hosts[a.edge] = append(hosts[a.edge], host)
 			if err := p.certificate(&s); err != nil {
+				if transientAPIError(err) {
+					return nil, err
+				}
 				log.Print(err)
 				a.tlsIssue = "CertificateUnavailable"
 				if errors.Is(err, errAmbiguous) {
@@ -165,7 +178,7 @@ func (p *pass) resolve(a *attachment, hosts map[string][]string) []site {
 			result = append(result, s)
 		}
 	}
-	return result
+	return result, nil
 }
 
 func (r *reconciler) Reconcile(ctx context.Context) (base.Result, error) {
@@ -231,7 +244,11 @@ func (p *pass) run() (base.Result, error) {
 			a.rejected = "GatewayUnavailable"
 		}
 		if a.parent != nil && a.rejected == "" {
-			sites[a.edge] = append(sites[a.edge], p.resolve(a, hosts)...)
+			resolved, err := p.resolve(a, hosts)
+			if err != nil {
+				return blocked, err
+			}
+			sites[a.edge] = append(sites[a.edge], resolved...)
 		}
 	}
 	nodes := map[string]machine{}
@@ -242,9 +259,7 @@ func (p *pass) run() (base.Result, error) {
 		slices.Sort(hosts[edge])
 		gateway, err := p.ensure(gateways, "Gateway", edge, gatewaySpec(hosts[edge], p.tlsIndex.selected))
 		if err != nil {
-			// A concurrent write makes this pass stale. Keep the last snapshot
-			// and retry from fresh observations before pruning anything.
-			if apierrors.IsConflict(err) {
+			if transientAPIError(err) {
 				return blocked, err
 			}
 			log.Print(err)

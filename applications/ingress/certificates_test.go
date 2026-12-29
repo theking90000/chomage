@@ -75,23 +75,37 @@ func TestSharedCertificateLifecycle(t *testing.T) {
 		t.Fatal("dropped working automatic key while wildcard pending")
 	}
 	ready(ns, "wildcard", wildcard)
-	conflict := true
-	c.PrependReactor("update", "gateways", func(a kt.Action) (bool, runtime.Object, error) {
-		if conflict && a.GetSubresource() == "" {
-			return true, nil, apierrors.NewConflict(gateways.GroupResource(), "public", errors.New("concurrent update"))
-		}
-		return false, nil, nil
-	})
-	if _, err := r.Reconcile(ctx); !apierrors.IsConflict(err) {
-		t.Fatal(err)
+	// The replacement is ready, but an incomplete pass must not withdraw
+	// the old listeners, clusters, key or automatic Certificate.
+	for _, tc := range []struct {
+		name, verb, resource string
+		err                  error
+	}{
+		{"GatewayConflict", "update", "gateways", apierrors.NewConflict(gateways.GroupResource(), "public", errors.New("concurrent update"))},
+		{"GatewayUnavailable", "update", "gateways", apierrors.NewServiceUnavailable("Gateway update failed")},
+		{"CertificateListUnavailable", "list", "certificates", apierrors.NewServiceUnavailable("Certificate list failed")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fail := true
+			c.PrependReactor(tc.verb, tc.resource, func(a kt.Action) (bool, runtime.Object, error) {
+				if fail && a.GetSubresource() == "" {
+					fail = false
+					return true, nil, tc.err
+				}
+				return false, nil, nil
+			})
+			_, err := r.Reconcile(ctx)
+			if !errors.Is(err, tc.err) {
+				t.Errorf("expected %v, got %v", tc.err, err)
+			}
+			after, err := r.cache.GetSnapshot("node")
+			check(t, err)
+			if after != snapshot {
+				t.Error("replaced working snapshot after API failure")
+			}
+			auto(first, true)
+		})
 	}
-	auto(first, true)
-	snapshot, err = r.cache.GetSnapshot("node")
-	check(t, err)
-	if snapshot.GetResources(xds.SecretType)[ns+"/"+hostnameID(first)] == nil {
-		t.Fatal("withdrew the old key on conflict")
-	}
-	conflict = false
 	run()
 	snapshot, err = r.cache.GetSnapshot("node")
 	check(t, err)
