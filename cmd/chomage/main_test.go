@@ -181,7 +181,7 @@ func TestSetup(t *testing.T) {
 	pkg, err := s.Get(id("packages", "Package", "chomage-operator"))
 	check(t, err)
 	fields := pkg.Spec()
-	if repo.Spec()["url"] != registry || fields["repositoryRef"].(spec)["name"] != "official" || fields["digest"] != testDigest || fields["version"] != nil || fields["chart"] != "chomage-operator" || fields["values"].(spec)["identity"].(spec)["credential"] != "prod-operator" {
+	if repo.Spec()["url"] != registry || fields["repositoryRef"].(spec)["name"] != "official" || fields["digest"] != testDigest || fields["version"] != nil || fields["chart"] != "operator" || fields["values"].(spec)["identity"].(spec)["credential"] != "prod-operator" {
 		t.Fatal("incorrect operator package")
 	}
 	sync, err := s.Get(id("git", "GitSync", "prod-sync"))

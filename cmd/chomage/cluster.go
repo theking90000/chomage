@@ -329,10 +329,10 @@ func (w *wizard) addOperator(name string, sync bool) error {
 	}
 	digest, err := operatorDigest(url, tag)
 	if err != nil {
-		return fmt.Errorf("resolve operator chart %s/chomage-operator:%s: %w", strings.TrimSuffix(url, "/"), tag, err)
+		return fmt.Errorf("resolve operator chart %s/%s:%s: %w", strings.TrimSuffix(url, "/"), operatorChart, tag, err)
 	}
 	fmt.Fprintf(w.out, "  │  Chart digest %s\n", digest)
-	fields := spec{"chart": "chomage-operator", "repositoryRef": spec{"name": repo}, "digest": digest}
+	fields := spec{"chart": operatorChart, "repositoryRef": spec{"name": repo}, "digest": digest}
 	fields["values"] = spec{"identity": spec{"credential": name + "-operator"}}
 	if sync || w.yes("Configure Flux to apply a Git branch over SSH?", false) {
 		if err := w.newSync(name); err != nil {

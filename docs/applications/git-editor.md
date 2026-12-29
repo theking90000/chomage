@@ -34,7 +34,7 @@ Use the [official Repository](../resources/packages.chomage.dev/package.md).
 Resolve the chart tag and substitute the returned digest in the Package.
 
 ```sh
-oras resolve ghcr.io/theking90000/chomage/chomage-git-editor:main
+oras resolve ghcr.io/theking90000/chomage/charts/git-editor:main
 ```
 
 ```yaml
@@ -45,7 +45,7 @@ metadata:
 spec:
   repositoryRef:
     name: official
-  chart: chomage-git-editor
+  chart: git-editor
   digest: sha256:<chart-manifest-digest>
   values:
     gitSync: prod-sync

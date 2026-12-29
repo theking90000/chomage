@@ -1,4 +1,4 @@
 apiVersion: v2
-name: chomage-git-editor
+name: git-editor
 description: Review and publish edits to a GitSync branch
 version: 0.1.0

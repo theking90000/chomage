@@ -1,3 +1,4 @@
-image: ghcr.io/theking90000/chomage/operator@sha256:5cb75845e4a191f43884ebd6b7dfa09f84bde51eb622beee93dfe33b59f4d113
+# CI pins the image when packaging the chart.
+image: ""
 identity:
   credential: ""

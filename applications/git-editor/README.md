@@ -5,5 +5,5 @@ in-cluster access and HTTP examples.
 
 Build from the repository root with
 `docker build -f applications/git-editor/Dockerfile .`.
-[CI](../../.github/ci/README.md) publishes the image and pins its digest in the
-`chomage-git-editor` chart.
+[CI](../../.github/ci/README.md) publishes `images/git-editor` and pins its digest in the
+`charts/git-editor` chart.

@@ -58,7 +58,7 @@ func main() {}
 	write("distribution/chomage-operator/data/keep", "keep")
 	write("distribution/chomage-operator/data/delete", "remove")
 	write("distribution/chomage-operator/Dockerfile", "FROM scratch\n")
-	write("distribution/chomage-operator/chart/Chart.yaml", "name: chomage-operator\n")
+	write("distribution/chomage-operator/chart/Chart.yaml", "name: operator\n")
 	commit()
 	git("worktree", "add", "--detach", base, "HEAD")
 

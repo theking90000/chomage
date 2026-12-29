@@ -25,6 +25,11 @@ type syncPlan struct {
 	create                     bool
 }
 
+// Existing installations may still pin the original chart.
+func isOperatorChart(chart any) bool {
+	return chart == operatorChart || chart == "chomage-operator"
+}
+
 func (w *wizard) operator(sync bool) error {
 	name, err := w.cluster()
 	if err != nil {
@@ -40,7 +45,7 @@ func (w *wizard) operator(sync bool) error {
 	}
 	for _, item := range items {
 		k := item.ID()
-		customOperator := k == id("packages", "Package", k.Name) && item.Spec()["chart"] == "chomage-operator" && k != pkg
+		customOperator := k == id("packages", "Package", k.Name) && isOperatorChart(item.Spec()["chart"]) && k != pkg
 		customSync := k == id("git", "GitSync", k.Name) && k.Name != name+"-sync"
 		if k == id("operator", "Operator", k.Name) || customOperator || customSync {
 			return fmt.Errorf("custom %s/%s already configured, review it manually", k.Kind, k.Name)
@@ -56,7 +61,7 @@ func (w *wizard) operator(sync bool) error {
 	if err != nil {
 		return err
 	}
-	if r.Spec()["chart"] != "chomage-operator" || operatorIdentity(r.Spec()) != name+"-operator" {
+	if !isOperatorChart(r.Spec()["chart"]) || operatorIdentity(r.Spec()) != name+"-operator" {
 		return errors.New("unexpected chart or identity in Package/chomage-operator")
 	}
 	_, err = w.Get(id("git", "GitSync", name+"-sync"))

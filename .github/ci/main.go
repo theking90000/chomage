@@ -84,7 +84,7 @@ func discover(root, base string) plan {
 		if !exists(root, path+"/Dockerfile") {
 			continue
 		}
-		// The existing chomage-operator chart ships the operator image.
+		// The chart and image share a name, e.g. operator for chomage-operator.
 		name := strings.TrimPrefix(filepath.Base(path), "chomage-")
 		if name == "" || strings.HasPrefix(name, "chomage-") {
 			log.Fatalf("invalid image name for %s", path)
