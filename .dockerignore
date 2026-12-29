@@ -6,7 +6,6 @@
 !packages/**/crds/*.yaml
 !packages/flux/*.yaml
 !packages/flux/upstream/**
-!packages/operator/*.tmpl
 !packages/talosenrollment/internal/debian/*.sh
 !packages/talosenrollment/internal/debian/*.py
 !runner/**

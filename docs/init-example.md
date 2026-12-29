@@ -1,6 +1,6 @@
 # A complete chomage init example
 
-Start with an empty directory and follow one run of [the setup wizard](setup.md). The cluster is `prod`, the first control plane is `node01`, and the management member is `workstation`. This example includes the optional operator and Flux sync. The result is a local Git repository with two commits and 23 declarations in four YAML files.
+Start with an empty directory and follow one run of [the setup wizard](setup.md). The cluster is `prod`, the first control plane is `node01`, and the management member is `workstation`. This example includes the optional operator and Flux sync. The result is a local Git repository with two commits and 24 declarations in four YAML files. Replace the example chart version `0.1.42` with a published version.
 
 ## Prepare the directory
 
@@ -59,7 +59,9 @@ ssh-ed25519 <public-key> chomage-node01
 
   ◆  Operator  /  prod
 
-  │  Operator image [ghcr.io/theking90000/chomage/operator:main] › Enter
+  │  Chart repository name [official] › Enter
+  │  OCI repository URL [oci://ghcr.io/theking90000/chomage] › Enter
+  │  Operator chart version › 0.1.42
   │  Configure Flux to apply a Git branch over SSH? [y/N] › y
   │  Repository SSH URL › ssh://git@example.org/team/prod.git
   │  Branch [main] › Enter
@@ -94,10 +96,11 @@ ssh-ed25519 <public-key> chomage-prod-deploy
   +  Credential/node01-ssh
   +  Machine/node01
   +  TalosEnrollment/node01
+  +  Repository/official
   +  Credential/prod-operator
   +  Credential/prod-deploy
   +  GitSync/prod-sync
-  +  Operator/prod
+  +  Package/chomage-operator
   │  Commit these declarations? [Y/n] › y
 ✓ Committed locally. Review with git show --stat.
 ```
@@ -138,7 +141,7 @@ The editor groups related declarations in one file and separates them with `---`
 
 | File | Declarations | Contents |
 | --- | ---: | --- |
-| `cluster.yaml` | 14 | Cluster, etcd, Kubernetes, both Talos roles, operator, GitSync and their credentials |
+| `cluster.yaml` | 15 | Cluster, etcd, Kubernetes, both Talos roles, chart repository, operator package, GitSync and their credentials |
 | `network.yaml` | 3 | Network, workstation member and its WireGuard credential |
 | `node01.yaml` | 5 | Server network member, machine, enrollment and both server credentials |
 | `identities.yaml` | 1 | Passphrase-protected identity |
@@ -237,6 +240,13 @@ spec:
   kubernetes: prod-services
   type: worker
 ---
+apiVersion: packages.chomage.dev/v1
+kind: Repository
+metadata:
+  name: official
+spec:
+  url: oci://ghcr.io/theking90000/chomage
+---
 apiVersion: credentials.chomage.dev/v1
 kind: Credential
 metadata:
@@ -261,13 +271,18 @@ spec:
   interval: 5m
   url: ssh://git@example.org/team/prod.git
 ---
-apiVersion: operator.chomage.dev/v1
-kind: Operator
+apiVersion: packages.chomage.dev/v1
+kind: Package
 metadata:
-  name: prod
+  name: chomage-operator
 spec:
-  identity: prod-operator
-  image: ghcr.io/theking90000/chomage/operator:main
+  chart: chomage-operator
+  repositoryRef:
+    name: official
+  values:
+    identity:
+      credential: prod-operator
+  version: "0.1.42"
 ```
 
 ### network.yaml

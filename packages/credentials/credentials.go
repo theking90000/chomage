@@ -43,6 +43,9 @@ const maxEncoded = 349528 // spec.encrypted.maxLength in crds/credentials.yaml
 
 var errInvalid = errors.New("invalid or inaccessible Credential")
 
+// ErrNoMatchingIdentity lets consumers distinguish an unavailable key from a damaged value.
+var ErrNoMatchingIdentity = cryptography.ErrNoMatchingIdentity
+
 type identitiesKey struct{}
 
 // WithIdentities replaces the age identities available to Resolve.
@@ -61,7 +64,7 @@ func Resolve(ctx context.Context, ref Ref) ([]byte, error) {
 	}
 	identities, _ := ctx.Value(identitiesKey{}).([]age.Identity)
 	if len(identities) == 0 {
-		return nil, fmt.Errorf("decrypt Credential %s: no age identity supplied", ref.Name)
+		return nil, fmt.Errorf("decrypt Credential %s: %w", ref.Name, ErrNoMatchingIdentity)
 	}
 	api, err := resources.ClientFromContext(ctx)
 	if err != nil {
@@ -94,6 +97,9 @@ func Resolve(ctx context.Context, ref Ref) ([]byte, error) {
 		return nil, errInvalid
 	}
 	payload, err := cryptography.Decrypt(sealed, identities...)
+	if errors.Is(err, ErrNoMatchingIdentity) {
+		return nil, ErrNoMatchingIdentity
+	}
 	if err != nil {
 		return nil, errInvalid
 	}

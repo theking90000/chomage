@@ -69,9 +69,9 @@ Choose a resource below for its fields, examples and constraints. The group name
 - [Network](networking.chomage.dev/network.md) sets the address range for your private network.
 - [NetworkMember](networking.chomage.dev/network-member.md) gives one participant an address and a key on that network.
 
-### operator.chomage.dev
+### packages.chomage.dev
 
-- [Operator](operator.chomage.dev/operator.md) selects the Chomage distribution to run in Kubernetes.
+- [Repository and Package](packages.chomage.dev/package.md) select OCI Helm charts and their configuration.
 
 ### talos.chomage.dev
 

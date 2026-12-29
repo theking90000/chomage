@@ -17,6 +17,7 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 
+	"github.com/theking90000/chomage/base"
 	"github.com/theking90000/chomage/packages/network"
 	"github.com/theking90000/chomage/packages/talos"
 	"github.com/theking90000/chomage/packages/talosenrollment"
@@ -164,4 +165,24 @@ func (s *servers) dial(ctx context.Context, _, addr string) (net.Conn, error) {
 		failures = append(failures, fmt.Errorf("connect Kubernetes API at %s: %w", dst, err))
 	}
 	return nil, errors.Join(failures...)
+}
+
+// Reconciler scopes one pass to the declared Kubernetes target. Without a
+// target there are no objects in scope. Unavailable client prerequisites block this pass.
+type Reconciler func(context.Context, dynamic.Interface) (base.Result, error)
+
+func (r Reconciler) Reconcile(ctx context.Context) (base.Result, error) {
+	client, err := ClientFromContext(ctx)
+	if errors.Is(err, talosenrollment.ErrNoKubernetes) {
+		return base.Result{State: base.Converged}, nil
+	}
+	if err != nil {
+		if ctx.Err() != nil {
+			return base.Result{}, ctx.Err()
+		}
+		// A sibling may still be publishing the declarations needed for access.
+		return base.Result{State: base.Blocked, Message: err.Error()}, nil
+	}
+	defer client.Close()
+	return r(ctx, client)
 }

@@ -26,7 +26,7 @@ spec:
 | [Cluster](../chomage.dev/cluster.md) `secret`, `trustdToken`, `talosCA` | Separate credentials for the cluster secret, trustd token and Talos CA pair |
 | [EtcdConfiguration](../etcd.chomage.dev/etcd-configuration.md) `ca` | etcd CA pair |
 | [KubernetesConfiguration](../kubernetes.chomage.dev/kubernetes-configuration.md) `credentials` | Kubernetes CA pairs, service account signing key, bootstrap token and encryption key |
-| [Operator](../operator.chomage.dev/operator.md) `identity` | One age private identity |
+| [Operator chart](../packages.chomage.dev/package.md) `identity.credential` | One age private identity |
 
 An [Identity](identity.md) can decrypt multiple Credentials. The recipient list is part of the encrypted payload.
 

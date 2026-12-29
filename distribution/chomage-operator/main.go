@@ -8,6 +8,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/theking90000/chomage/packages/chart"
 	"github.com/theking90000/chomage/packages/compose"
 	"github.com/theking90000/chomage/packages/credentials"
 	"github.com/theking90000/chomage/packages/etcd"
@@ -18,7 +19,7 @@ import (
 	"github.com/theking90000/chomage/packages/kubernetes"
 	"github.com/theking90000/chomage/packages/machine"
 	"github.com/theking90000/chomage/packages/network"
-	"github.com/theking90000/chomage/packages/operator"
+	"github.com/theking90000/chomage/packages/secrets"
 	"github.com/theking90000/chomage/packages/talos"
 	"github.com/theking90000/chomage/packages/talosenrollment"
 	"github.com/theking90000/chomage/runner"
@@ -28,8 +29,12 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	consumers := gitsync.New()
+	if path := os.Getenv("CHOMAGE_IDENTITY_FILE"); path != "" {
+		consumers = identity.Mounted(path, compose.Group{consumers, secrets.New()})
+	}
 	root := incluster.New(compose.Group{
-		operator.New(),
+		compose.Sequential{chart.Resources(), chart.New()},
 		credentials.New(),
 		identity.Resources(),
 		machine.New(),
@@ -39,7 +44,7 @@ func main() {
 		network.Resources(),
 		talosenrollment.Resources(),
 		flux.New(),
-		gitsync.New(),
+		consumers,
 	})
 	if err := runner.RunContinuously(ctx, root, 30*time.Second, 5*time.Minute); err != nil && ctx.Err() == nil {
 		log.Fatal(err)

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/netip"
 	"net/url"
+	"regexp"
 	"strings"
 
 	"filippo.io/age"
@@ -296,18 +297,34 @@ func (w *wizard) operator() error {
 		return err
 	}
 	for _, r := range items {
-		if r.ID() == id("operator", "Operator", r.ID().Name) {
+		if r.ID() == id("operator", "Operator", r.ID().Name) || (r.ID() == id("packages", "Package", r.ID().Name) && r.Spec()["chart"] == "chomage-operator") {
 			return errors.New("an operator is already configured")
 		}
 	}
 	clusterID := id("", "Cluster", name)
 	w.beside = &clusterID
 	w.section("Operator  /  " + name)
-	image := w.ask("Operator image", "ghcr.io/theking90000/chomage/operator:main")
-	if strings.ContainsAny(image, " \t\n\r") {
-		return errors.New("invalid image reference")
+	repo := w.ask("Chart repository name", "official")
+	if len(validation.IsDNS1123Subdomain(repo)) != 0 {
+		return errors.New("invalid repository name")
 	}
-	fields := spec{"image": image}
+	repoID := id("packages", "Repository", repo)
+	if _, err := w.Get(repoID); errors.Is(err, editor.ErrNotFound) {
+		url := w.ask("OCI repository URL", "oci://ghcr.io/theking90000/chomage")
+		if !regexp.MustCompile(`^oci://[a-z0-9.-]+(:[0-9]+)?(/[a-z0-9._-]+)*/?$`).MatchString(url) {
+			return errors.New("invalid OCI repository URL")
+		}
+		if err := w.add(repoID, spec{"url": url}); err != nil {
+			return err
+		}
+	} else if err != nil {
+		return err
+	}
+	version := w.ask("Operator chart version", "")
+	if !regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$`).MatchString(version) {
+		return errors.New("invalid chart tag")
+	}
+	fields := spec{"chart": "chomage-operator", "repositoryRef": spec{"name": repo}, "version": version}
 	if w.yes("Configure Flux to apply a Git branch over SSH?", false) {
 		remote := w.ask("Repository SSH URL", "")
 		u, err := url.Parse(remote)
@@ -338,7 +355,7 @@ func (w *wizard) operator() error {
 		if err = w.credential(name+"-operator", []byte(op.String())); err != nil {
 			return err
 		}
-		fields["identity"] = name + "-operator"
+		fields["values"] = spec{"identity": spec{"credential": name + "-operator"}}
 		data, err := yaml.Dump(spec{"identity": string(key), "known_hosts": string(hosts)})
 		if err != nil {
 			return err
@@ -354,5 +371,5 @@ func (w *wizard) operator() error {
 			return err
 		}
 	}
-	return w.add(id("operator", "Operator", name), fields)
+	return w.add(id("packages", "Package", "chomage-operator"), fields)
 }

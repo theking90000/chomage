@@ -57,3 +57,24 @@ func RunContinuously(ctx context.Context, root base.Reconciler, interval, timeou
 		}
 	}
 }
+
+// RunUntilSettled retries Unknown observations after a delay. The
+// caller supplies the overall deadline. A Blocked result returns to the caller
+// as soon as the immediate rounds have settled.
+func RunUntilSettled(ctx context.Context, root base.Reconciler, delay time.Duration) (base.Result, error) {
+	if delay <= 0 {
+		return base.Result{}, errors.New("retry delay must be positive")
+	}
+	for {
+		r, err := Run(ctx, root)
+		if err != nil || r.State != base.Unknown {
+			return r, err
+		}
+		slog.DebugContext(ctx, "Waiting for reconciliation", "message", r.Message)
+		select {
+		case <-ctx.Done():
+			return r, ctx.Err()
+		case <-time.After(delay):
+		}
+	}
+}

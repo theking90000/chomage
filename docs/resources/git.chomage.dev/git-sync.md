@@ -1,6 +1,6 @@
 # GitSync
 
-Use GitSync to have Flux fetch a branch over SSH and apply manifests from the repository root. Only **chomage-operator** manages this cluster-scoped resource. Install the [Operator](../operator.chomage.dev/operator.md) first. Create the initial GitSync and any referenced Credential in the cluster through a trusted channel. A repository cannot start its own first sync.
+Use GitSync to have Flux fetch a branch over SSH and apply manifests from the repository root. Only **chomage-operator** manages this cluster-scoped resource. Install the [operator package](../packages.chomage.dev/package.md) first. Create the initial GitSync and any referenced Credential in the cluster through a trusted channel. A repository cannot start its own first sync.
 
 ```yaml
 apiVersion: git.chomage.dev/v1
@@ -40,9 +40,9 @@ Include a `password` string for a passphrase-protected key. The operator decrypt
 
 ## When the identity is unavailable
 
-Only declarations with `spec.credentials` require a working operator identity. If the key is missing, invalid or unable to decrypt the Credential, Chomage blocks that declaration and retries on a later pass. Other GitSync declarations without credentials can still create their Flux resources. Their SSH access depends on the server and Flux configuration.
+With no identity configured, GitSync can still publish declarations without credentials. A declaration referencing a Credential needs a matching age identity. If the chart requests a key, Kubernetes waits for the Secret key before starting the Pod. An invalid mounted key blocks GitSync and Secret reconciliation until a valid key is projected. Flux and package reconciliation continue independently.
 
-Check that `Operator.spec.identity` selects the right age key and that the deploy Credential was encrypted for it. Losing access to the age key does not revoke a previously published SSH Secret. To revoke repository access, remove the deploy key at the Git provider.
+Check that `Package.spec.values.identity.credential` selects the right age key and that the deploy Credential was encrypted for it. Losing access to the age key does not revoke a previously published SSH Secret. To revoke repository access, remove the deploy key at the Git provider.
 
 ## Progress and retries
 

@@ -31,7 +31,7 @@ Chomage is a multi-agent system that continuously reconciles your infrastructure
 - **[Chomage controllers](https://github.com/theking90000/chomage/blob/300a158e2b1867d0486b99550f97833b9a6e7cd7/docs/applications/README.md)** to continuously reconcile Applications, Permissions and Networks.
 - **[Chomage CLI](docs/setup.md)** to prepare a cluster repository interactively.
 - **[Age encryption](docs/resources/credentials.chomage.dev/credential.md)** to protect credentials in Git.
-- **[Flux](docs/resources/operator.chomage.dev/operator.md#flux)** to apply declarations from Git and manage releases with Helm.
+- **[Flux](docs/resources/packages.chomage.dev/package.md#flux)** to apply declarations from Git and manage releases with Helm.
 
 ## Chomage Features
 

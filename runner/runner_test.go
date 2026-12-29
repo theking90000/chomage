@@ -110,3 +110,18 @@ func TestPendingUntilCanceled(t *testing.T) {
 		t.Fatalf("got %+v after %d calls: %v", got, calls, err)
 	}
 }
+
+func TestRunUntilSettled(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		states := []base.State{base.Pending, base.Unknown, base.Pending, base.Converged}
+		result, err := RunUntilSettled(t.Context(), pass(func(context.Context) (base.Result, error) {
+			state := states[0]
+			states = states[1:]
+			return base.Result{State: state}, nil
+		}), 5*time.Second)
+		if err != nil || result.State != base.Converged || time.Since(start) != 5*time.Second {
+			t.Fatalf("%v %v %v", result, err, time.Since(start))
+		}
+	})
+}

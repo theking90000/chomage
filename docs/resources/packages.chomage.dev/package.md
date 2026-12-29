@@ -1,0 +1,84 @@
+# Repository and Package
+
+A cluster-scoped Repository names an OCI registry path. Each cluster-scoped Package selects one chart, an exact tag and optional Helm values. Use a published chart version from the operator workflow summary in place of the example tag.
+
+```yaml
+apiVersion: packages.chomage.dev/v1
+kind: Repository
+metadata:
+  name: official
+spec:
+  url: oci://ghcr.io/theking90000/chomage
+---
+apiVersion: packages.chomage.dev/v1
+kind: Package
+metadata:
+  name: chomage-operator
+spec:
+  repositoryRef:
+    name: official
+  chart: chomage-operator
+  version: "0.1.42"
+  values:
+    identity:
+      credential: operator
+```
+
+Omit `values` to run the operator without an age key. The operator chart grants its ServiceAccount cluster-admin. Use only trusted charts, repositories and declarations. The chart release workflow pins the image digest. Set `values.image` to override it.
+
+## Private registries
+
+Use one of these optional Repository fields for OCI chart pulls. Omit both for public charts.
+
+- `spec.secretRef.name` selects an existing Kubernetes pull Secret in `chomage-system`.
+- `spec.credentialRef.name` selects a Chomage Credential whose decrypted bytes contain a Docker config JSON document with an `auths` entry for the registry. Chomage requests a shared, repository-owned pull Secret. The Secret reconciler populates and rotates its `.dockerconfigjson` key.
+
+```yaml
+apiVersion: packages.chomage.dev/v1
+kind: Repository
+metadata:
+  name: internal
+spec:
+  url: oci://registry.example.org/charts
+  credentialRef:
+    name: registry-login
+```
+
+Flux reads the referenced Secret to fetch charts. Configure workload image pull credentials separately. Changing or removing the Credential reference withdraws the generated Secret. Externally supplied Secrets stay under their original owner's control.
+
+## Flux
+
+Commit the declarations alongside your cluster configuration. Run `chomage-k8s` against that commit. It provisions Flux, publishes the declarations to Kubernetes and checks progress while Flux installs the charts. To have the operator sync a Git branch, create a [GitSync](../git.chomage.dev/git-sync.md) in the cluster. Packages reconcile independently, with no dependency ordering.
+
+Each Package owns an OCIRepository and HelmRelease of the same name in `chomage-system`. Flux retrieves the chart and handles install, upgrades and drift correction. Both distributions maintain the mapping. Check the observed generation, readiness and message with `kubectl get package chomage-operator -o yaml`. Inspect the two Flux objects for detailed conditions.
+
+Change `spec.version` for an upgrade, including an upgrade of the operator itself. Change `repositoryRef.name` to switch one package to a mirror, or the Repository URL to redirect all its consumers. The workstation updates declarations it published. Keep their Git and cluster specs consistent.
+
+To uninstall, remove the declaration from Git and delete the cluster Package with `kubectl delete package chomage-operator`. Kubernetes collects its owned Flux resources and Flux uninstalls the release. A missing file alone leaves a running cluster intact. Keep Flux running through cleanup.
+
+## Annotated Secrets
+
+A chart can request named [Credentials](../credentials.chomage.dev/credential.md) for individual Secret keys. For example, the operator chart creates a Secret like this when configured with the values above.
+
+```yaml
+apiVersion: v1
+kind: Secret
+metadata:
+  name: chomage-operator-identity
+  namespace: chomage-system
+  annotations:
+    credentials.chomage.dev/identity: operator
+type: Opaque
+```
+
+Leave requested keys out of chart data. Each annotation suffix selects a Secret key and the annotation value names an encrypted Credential. Keep plaintext out of Helm values. Anyone able to create annotated Secrets can request decryptable credentials.
+
+The workstation unlocks its local identities, resolves the operator Credential to one age private key and writes the Secret while Helm waits for the Pod. The operator reopens the mounted file on each pass. It can repair or rotate requested keys using Credentials available in its own cluster inventory. Supply encrypted Credential declarations there for autonomous reconciliation. Workstation publication copies Repository and Package specs only. A missing reference is reported. An unmatched identity leaves existing data intact. If both environments can decrypt a given name, keep their plaintext identical.
+
+Removing an annotation releases that key without erasing it. Disabling the operator identity removes the chart-managed Secret and mount. Keep the workstation identity available for recovery.
+
+## Migration
+
+Replace legacy Operator declarations with the two resources above. Retire the old self-managing Deployment before switching controllers. The new installer does not adopt or delete existing legacy resources. Retain recovery credentials before retiring the old Secret.
+
+[API definitions](../../../packages/chart/crds/packages.yaml)

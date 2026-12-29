@@ -9,16 +9,18 @@ import (
 	"time"
 
 	"github.com/theking90000/chomage/base"
+	"github.com/theking90000/chomage/packages/chart"
 	"github.com/theking90000/chomage/packages/compose"
 	"github.com/theking90000/chomage/packages/credentials"
 	"github.com/theking90000/chomage/packages/etcd"
+	"github.com/theking90000/chomage/packages/flux"
 	"github.com/theking90000/chomage/packages/git"
 	"github.com/theking90000/chomage/packages/identity"
 	"github.com/theking90000/chomage/packages/kubernetes"
 	"github.com/theking90000/chomage/packages/machine"
 	"github.com/theking90000/chomage/packages/network"
-	"github.com/theking90000/chomage/packages/operator"
 	"github.com/theking90000/chomage/packages/resources/server"
+	"github.com/theking90000/chomage/packages/secrets"
 	"github.com/theking90000/chomage/packages/talos"
 	"github.com/theking90000/chomage/packages/talosenrollment"
 	"github.com/theking90000/chomage/runner"
@@ -37,6 +39,7 @@ func run() int {
 	}
 
 	children := compose.Group{
+		chart.Resources(),
 		machine.New(),
 		credentials.New(),
 		etcd.New(),
@@ -46,7 +49,10 @@ func run() int {
 		compose.Sequential{source, identity.New(compose.Group{
 			network.New(),
 			talosenrollment.New(),
-			operator.WithIdentity(),
+			flux.New(),
+			chart.Publish(),
+			chart.New(),
+			secrets.New(),
 		})},
 	}
 	var root server.Reconciler
@@ -55,9 +61,9 @@ func run() int {
 	defer cancel()
 	ctx, closeClients := network.WithClients(ctx)
 	defer closeClients()
-	result, err := runner.Run(server.WithChild(ctx, children), &root)
+	result, err := runner.RunUntilSettled(server.WithChild(ctx, children), &root, 5*time.Second)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		fmt.Fprintln(os.Stderr, err, result.Message)
 		return 1
 	}
 	if result.State != base.Converged {

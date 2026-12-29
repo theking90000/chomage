@@ -19,6 +19,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/theking90000/chomage/base"
+	"github.com/theking90000/chomage/packages/chart"
 	"github.com/theking90000/chomage/packages/compose"
 	"github.com/theking90000/chomage/packages/credentials"
 	"github.com/theking90000/chomage/packages/etcd"
@@ -155,7 +156,15 @@ func TestSetup(t *testing.T) {
 	check(t, err)
 	known := "example.org " + string(ssh.MarshalAuthorizedKey(pub))
 	check(t, os.WriteFile(hosts, []byte(known), 0600))
-	s = invoke(t, "operator add", "4", pass, "", "y", "ssh://git@example.org/owner/repo.git", "", "n", path, hosts, "y")
+	s = invoke(t, "operator add", "4", pass, "", "", "0.1.42", "y", "ssh://git@example.org/owner/repo.git", "", "n", path, hosts, "y")
+	repo, err := s.Get(id("packages", "Repository", "official"))
+	check(t, err)
+	pkg, err := s.Get(id("packages", "Package", "chomage-operator"))
+	check(t, err)
+	fields := pkg.Spec()
+	if repo.Spec()["url"] != "oci://ghcr.io/theking90000/chomage" || fields["repositoryRef"].(spec)["name"] != "official" || fields["version"] != "0.1.42" || fields["chart"] != "chomage-operator" || fields["values"].(spec)["identity"].(spec)["credential"] != "prod-operator" {
+		t.Fatal("incorrect operator package")
+	}
 	sync, err := s.Get(id("git", "GitSync", "prod-sync"))
 	check(t, err)
 	if sync.Spec()["credentials"] != "prod-deploy" || sync.Spec()["branch"] != "main" {
@@ -171,7 +180,7 @@ func TestSetup(t *testing.T) {
 		"identities.yaml": {"Identity/personal", "Identity/other", "Credential/backup"},
 		"cluster.yaml": {
 			"Cluster/prod", "KubernetesConfiguration/prod-services", "EtcdConfiguration/prod-store",
-			"TalosConfiguration/control", "TalosConfiguration/worker", "Operator/prod", "GitSync/prod-sync",
+			"TalosConfiguration/control", "TalosConfiguration/worker", "Repository/official", "Package/chomage-operator", "GitSync/prod-sync",
 			"Credential/prod-talos", "Credential/prod-secret", "Credential/prod-trust", "Credential/prod-etcd",
 			"Credential/prod-kubernetes", "Credential/prod-operator", "Credential/prod-deploy",
 		},
@@ -236,7 +245,7 @@ func readDeploy(t *testing.T, known string) (context.Context, []byte) {
 	var host server.Reconciler
 	t.Cleanup(host.Destroy)
 	observed := &capture{}
-	root := compose.Sequential{compose.Group{credentials.New(), identity.Resources()}, source.Reconciler{}, identity.New(observed)}
+	root := compose.Sequential{compose.Group{chart.Resources(), credentials.New(), identity.Resources()}, source.Reconciler{}, identity.New(observed)}
 	result, err := runner.Run(server.WithChild(t.Context(), root), &host)
 	check(t, err)
 	if result.State != base.Converged {
@@ -279,7 +288,7 @@ func TestGeneratedSSHKeys(t *testing.T) {
 	answers := []string{
 		"", "", pass, pass, "", "y",
 		"", "192.0.2.10", "", "y", "y", "",
-		"y", "", "y", "ssh://git@example.org/owner/repo.git", "", "y", "y", "~/known_hosts", "y",
+		"y", "", "", "0.1.42", "y", "ssh://git@example.org/owner/repo.git", "", "y", "y", "~/known_hosts", "y",
 	}
 	var out bytes.Buffer
 	check(t, run("init", strings.NewReader(strings.Join(answers, "\n")+"\n"), &out))
