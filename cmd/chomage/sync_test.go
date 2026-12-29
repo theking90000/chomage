@@ -60,7 +60,7 @@ func TestAddSyncLater(t *testing.T) {
 	identity := id("credentials", "Credential", "prod-operator")
 	before, err := initial.Get(identity)
 	check(t, err)
-	configured := invoke(t, "operator add", "3", pass, "", "", "0.1.42", "n", "y")
+	configured := invoke(t, "operator add", "3", pass, "", testRegistry(t), "main", "n", "y")
 	pkg, err := configured.Get(id("packages", "Package", "chomage-operator"))
 	check(t, err)
 	if operatorIdentity(pkg.Spec()) != "prod-operator" {

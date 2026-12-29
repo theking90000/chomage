@@ -72,7 +72,7 @@ next suggested name creates `node02.yaml`.
 ## Sync from Git
 
 To have Flux automatically apply changes from a Git branch, run
-`chomage operator add`. You’ll need a published operator chart version,
+`chomage operator add`. You’ll need a published operator chart tag,
 the repository’s SSH URL and a verified SSH host key for the Git server.
 
 ```text
@@ -80,7 +80,7 @@ the repository’s SSH URL and a verified SSH host key for the Git server.
 
   │  Chart repository name [official] › Enter
   │  OCI repository URL [oci://ghcr.io/theking90000/chomage] › Enter
-  │  Operator chart version › 0.1.42
+  │  Operator chart tag [main] › Enter
   │  Configure Flux to apply a Git branch over SSH? [y/N] › y
   │  Repository SSH URL › ssh://git@example.org/team/prod.git
   │  Branch [main] › Enter

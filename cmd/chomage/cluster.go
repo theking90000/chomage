@@ -318,11 +318,21 @@ func (w *wizard) addOperator(name string, sync bool) error {
 	} else if err != nil {
 		return err
 	}
-	version := w.ask("Operator chart version", w.chartVersion(repoID))
-	if !regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$`).MatchString(version) {
+	repository, err := w.Get(repoID)
+	if err != nil {
+		return err
+	}
+	url, _ := repository.Spec()["url"].(string)
+	tag := w.ask("Operator chart tag", w.chartVersion(repoID))
+	if !regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$`).MatchString(tag) {
 		return errors.New("invalid chart tag")
 	}
-	fields := spec{"chart": "chomage-operator", "repositoryRef": spec{"name": repo}, "version": version}
+	digest, err := operatorDigest(url, tag)
+	if err != nil {
+		return fmt.Errorf("resolve operator chart %s/chomage-operator:%s: %w", strings.TrimSuffix(url, "/"), tag, err)
+	}
+	fmt.Fprintf(w.out, "  │  Chart digest %s\n", digest)
+	fields := spec{"chart": "chomage-operator", "repositoryRef": spec{"name": repo}, "digest": digest}
 	fields["values"] = spec{"identity": spec{"credential": name + "-operator"}}
 	if sync || w.yes("Configure Flux to apply a Git branch over SSH?", false) {
 		if err := w.newSync(name); err != nil {

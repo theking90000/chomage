@@ -36,7 +36,7 @@ kind: Package
 metadata: {name: demo, uid: local}
 spec:
   chart: demo
-  version: "1.0.0"
+  digest: sha256:1111111111111111111111111111111111111111111111111111111111111111
   repositoryRef: {name: official}
   values: {nested: {flags: [true, false]}}
 status: {ready: true}

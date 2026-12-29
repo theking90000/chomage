@@ -1,6 +1,6 @@
 # Repository and Package
 
-A cluster-scoped Repository names an OCI registry path. Each cluster-scoped Package selects one chart, an exact tag and optional Helm values. Use a published chart version from the operator workflow summary in place of the example tag.
+A cluster-scoped Repository names an OCI registry path. Each cluster-scoped Package selects one chart by its OCI manifest digest and optional Helm values. `chomage operator add` resolves a tag once over HTTPS using local Docker credentials when available. The official chart defaults to `main`. Git records the resolved digest, so moving a tag cannot change the deployment.
 
 ```yaml
 apiVersion: packages.chomage.dev/v1
@@ -18,11 +18,13 @@ spec:
   repositoryRef:
     name: official
   chart: chomage-operator
-  version: "0.1.42"
+  digest: sha256:1111111111111111111111111111111111111111111111111111111111111111
   values:
     identity:
       credential: operator
 ```
+
+Replace the example digest with the chart digest from the workflow summary. To migrate an existing Package, replace `spec.version` with `spec.digest` using the output of `oras resolve ghcr.io/theking90000/chomage/chomage-operator:<tag>`. Use the chart manifest digest, distinct from the container image digest.
 
 Omit `values` to run the operator without an age key. The operator chart grants its ServiceAccount cluster-admin. Use only trusted charts, repositories and declarations. The chart release workflow pins the image digest. Set `values.image` to override it.
 
@@ -52,7 +54,7 @@ Commit the declarations alongside your cluster configuration. Run `chomage-k8s` 
 
 Each Package owns an OCIRepository and HelmRelease of the same name in `chomage-system`. Flux retrieves the chart and handles install, upgrades and drift correction. Both distributions maintain the mapping. Check the observed generation, readiness and message with `kubectl get package chomage-operator -o yaml`. Inspect the two Flux objects for detailed conditions.
 
-Change `spec.version` for an upgrade, including an upgrade of the operator itself. Change `repositoryRef.name` to switch one package to a mirror, or the Repository URL to redirect all its consumers. The workstation updates declarations it published. Keep their Git and cluster specs consistent.
+Change `spec.digest` for an upgrade, including an upgrade of the operator itself. Change `repositoryRef.name` to switch one package to a mirror, or the Repository URL to redirect all its consumers. The workstation updates declarations it published. Keep their Git and cluster specs consistent.
 
 To uninstall, remove the declaration from Git and delete the cluster Package with `kubectl delete package chomage-operator`. Kubernetes collects its owned Flux resources and Flux uninstalls the release. A missing file alone leaves a running cluster intact. Keep Flux running through cleanup.
 
