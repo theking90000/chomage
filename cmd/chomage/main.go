@@ -23,9 +23,12 @@ const usage = `chomage · Manage one cluster in a local Git repository
   chomage credential add    Encrypt a file for an identity
   chomage machine add       Declare a control plane or worker in Git
   chomage operator add      Configure the operator and optional Git sync
+  chomage git sync          Set up or repair read-only Flux access
+  chomage doctor            Check Git, GitHub and GitSync configuration
 
 Run from the repository root. Each confirmed change is committed locally.
-No infrastructure is contacted. Use git push separately.`
+Interactive setup can use gh and offer to push after review.
+With piped input, register keys and push separately.`
 
 func main() {
 	if err := run(strings.Join(os.Args[1:], " "), os.Stdin, os.Stdout); err != nil {
@@ -87,11 +90,21 @@ func run(action string, in io.Reader, out io.Writer) error {
 	case "", "help", "--help", "-h":
 		fmt.Fprintln(out, usage)
 		return nil
+	case "doctor":
+		return doctor(in, out)
 	case "init":
+		if err := gitIdentity(); err != nil {
+			return err
+		}
 		if err := initialize(); err != nil {
 			return err
 		}
-	case "identity create", "credential add", "machine add", "operator add":
+	case "identity create", "credential add", "machine add", "operator add", "git sync":
+		if action != "git sync" && action != "operator add" {
+			if err := gitIdentity(); err != nil {
+				return err
+			}
+		}
 	default:
 		return errors.New(usage)
 	}
@@ -120,8 +133,8 @@ func run(action string, in io.Reader, out io.Writer) error {
 		switch action {
 		case "machine add":
 			err = w.machine(false)
-		case "operator add":
-			err = w.operator()
+		case "git sync", "operator add":
+			err = w.operator(action == "git sync")
 		case "credential add":
 			name := w.ask("Credential name", "")
 			data, readErr := w.file("File to encrypt")
@@ -142,11 +155,20 @@ func run(action string, in io.Reader, out io.Writer) error {
 		return err
 	}
 	if len(patch) == 0 {
+		if w.syncPlan != nil {
+			return w.finish(head)
+		}
+		if action == "operator add" {
+			return nil
+		}
 		return errors.New("nothing changed")
+	}
+	if err := gitIdentity(); err != nil {
+		return err
 	}
 	w.section("Review  /  local commit")
 	for _, id := range w.created {
-		fmt.Fprintf(out, "  +  %s/%s\n", id.Kind, id.Name)
+		fmt.Fprintf(out, "  •  %s/%s\n", id.Kind, id.Name)
 	}
 	if !w.yes("Commit these declarations?", true) {
 		if w.err != nil {
@@ -175,6 +197,10 @@ func run(action string, in io.Reader, out io.Writer) error {
 	if _, err = git(nil, "commit", "-m", "chomage "+action+": "+subject); err != nil {
 		return fmt.Errorf("%w (changes remain staged)", err)
 	}
-	fmt.Fprintln(out, "✓ Committed locally. Review with git show --stat.")
-	return nil
+	commit, err := cleanHead()
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "✓ Committed locally (%s). Review with git show --stat.\n", commit[:8])
+	return w.finish(commit)
 }

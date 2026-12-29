@@ -8,11 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
-	"net/url"
 	"regexp"
 	"strings"
 
-	"filippo.io/age"
 	"github.com/siderolabs/talos/pkg/machinery/config"
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
 	"github.com/siderolabs/talos/pkg/machinery/constants"
@@ -78,7 +76,7 @@ func (w *wizard) setup() error {
 		}
 	}
 	if w.yes("Declare the in-cluster operator?", false) {
-		return w.operator()
+		return w.operator(false)
 	}
 	return w.err
 }
@@ -269,9 +267,11 @@ func (w *wizard) sshKey(label, comment, instructions string) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		fmt.Fprintf(w.out, "\n  ✓  Generated an Ed25519 key pair.\n  │  %s\n\n%s %s\n\n", instructions, strings.TrimSpace(string(ssh.MarshalAuthorizedKey(key))), comment)
-		if !w.yes("Continue?", true) {
-			return nil, errors.New("cancelled before saving the generated key")
+		if instructions != "" {
+			fmt.Fprintf(w.out, "\n  ✓  Generated an Ed25519 key pair.\n  │  %s\n\n%s %s\n\n", instructions, strings.TrimSpace(string(ssh.MarshalAuthorizedKey(key))), comment)
+			if !w.yes("Continue?", true) {
+				return nil, errors.New("cancelled before saving the generated key")
+			}
 		}
 		return pem.EncodeToMemory(block), nil
 	}
@@ -285,23 +285,7 @@ func (w *wizard) sshKey(label, comment, instructions string) ([]byte, error) {
 	return key, nil
 }
 
-func (w *wizard) operator() error {
-	name, err := w.cluster()
-	if err != nil {
-		return err
-	}
-	if name == "" {
-		return errors.New("run chomage init first")
-	}
-	items, err := w.List()
-	if err != nil {
-		return err
-	}
-	for _, r := range items {
-		if r.ID() == id("operator", "Operator", r.ID().Name) || (r.ID() == id("packages", "Package", r.ID().Name) && r.Spec()["chart"] == "chomage-operator") {
-			return errors.New("an operator is already configured")
-		}
-	}
+func (w *wizard) addOperator(name string, sync bool) error {
 	clusterID := id("", "Cluster", name)
 	w.beside = &clusterID
 	w.section("Operator  /  " + name)
@@ -311,7 +295,7 @@ func (w *wizard) operator() error {
 	}
 	repoID := id("packages", "Repository", repo)
 	if _, err := w.Get(repoID); errors.Is(err, editor.ErrNotFound) {
-		url := w.ask("OCI repository URL", "oci://ghcr.io/theking90000/chomage")
+		url := w.ask("OCI repository URL", official)
 		if !regexp.MustCompile(`^oci://[a-z0-9.-]+(:[0-9]+)?(/[a-z0-9._-]+)*/?$`).MatchString(url) {
 			return errors.New("invalid OCI repository URL")
 		}
@@ -321,54 +305,13 @@ func (w *wizard) operator() error {
 	} else if err != nil {
 		return err
 	}
-	version := w.ask("Operator chart version", "")
+	version := w.ask("Operator chart version", w.chartVersion(repoID))
 	if !regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$`).MatchString(version) {
 		return errors.New("invalid chart tag")
 	}
 	fields := spec{"chart": "chomage-operator", "repositoryRef": spec{"name": repo}, "version": version}
-	if w.yes("Configure Flux to apply a Git branch over SSH?", false) {
-		remote := w.ask("Repository SSH URL", "")
-		u, err := url.Parse(remote)
-		if err != nil || u.Scheme != "ssh" || u.Hostname() == "" || len(u.Path) < 2 || strings.Contains(remote, " ") {
-			return errors.New("expected ssh://git@host/owner/repo.git")
-		}
-		if _, ok := u.User.Password(); ok || u.RawQuery != "" || u.Fragment != "" {
-			return errors.New("omit passwords from the repository URL")
-		}
-		branch := w.ask("Branch", "main")
-		if _, err = git(nil, "check-ref-format", "--branch", branch); err != nil {
-			return errors.New("invalid branch name")
-		}
-		key, err := w.sshKey("SSH deploy", "chomage-"+name+"-deploy", "Register this public key as a read-only deploy key on the Git repository.")
-		if err != nil {
-			return err
-		}
-		defer clear(key)
-		hosts, err := w.file("Verified known_hosts file")
-		if err != nil {
-			return err
-		}
-		// Give the operator a separate identity with access only to the deploy key.
-		op, err := age.GenerateHybridIdentity()
-		if err != nil {
-			return err
-		}
-		if err = w.credential(name+"-operator", []byte(op.String())); err != nil {
-			return err
-		}
-		fields["values"] = spec{"identity": spec{"credential": name + "-operator"}}
-		data, err := yaml.Dump(spec{"identity": string(key), "known_hosts": string(hosts)})
-		if err != nil {
-			return err
-		}
-		defer clear(data)
-		personal := w.recipient
-		w.recipient = op.Recipient()
-		defer func() { w.recipient = personal }()
-		if err = w.credential(name+"-deploy", data); err != nil {
-			return err
-		}
-		if err = w.add(id("git", "GitSync", name+"-sync"), spec{"url": remote, "branch": branch, "interval": "5m", "credentials": name + "-deploy"}); err != nil {
+	if sync || w.yes("Configure Flux to apply a Git branch over SSH?", false) {
+		if err := w.newSync(name, fields); err != nil {
 			return err
 		}
 	}

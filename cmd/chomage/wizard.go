@@ -30,6 +30,8 @@ type wizard struct {
 	tty       *os.File
 	err       error // Stop prompting after an interrupted read.
 	recipient age.Recipient
+	personal  age.Identity
+	syncPlan  *syncPlan
 	created   []editor.ID
 }
 
@@ -231,6 +233,7 @@ func (w *wizard) unlock() error {
 	if err != nil {
 		return errors.New("expected a hybrid age identity")
 	}
+	w.personal = key
 	w.recipient = key.Recipient()
 	return nil
 }
