@@ -4,22 +4,12 @@ Start with an empty directory and follow one run of [the setup wizard](setup.md)
 
 ## Prepare the directory
 
-Install `chomage` as described in [Set up a cluster repository](setup.md). Start outside the Chomage source checkout. This example keeps three input files in the parent directory, outside Git.
+Install `chomage` as described in [Set up a cluster repository](setup.md). Start outside the Chomage source checkout. This example generates two independent SSH keys in the wizard. For a real setup, replace the example address and URL and prepare a verified `known_hosts` file for the Git server. You will need access to the machine’s SSH account and the repository’s deploy key settings to register the public keys.
 
-| File | Purpose |
-| --- | --- |
-| `node01` | SSH private key authorized for root on the first server |
-| `deploy` | Separate read-only SSH deploy key for the private infrastructure repository |
-| `known_hosts` | Verified SSH host key entry for the Git server |
-
-Use private keys without passphrases for these two inputs. The wizard asks for a **new passphrase** to protect your Chomage identity. Replace the documentation address and URL with your own when preparing a real installation.
-
-For an **offline rehearsal only**, generate disposable inputs with OpenSSH in a fresh temporary directory. The simulated host key cannot authenticate a real Git server. Never deploy from this practice repository.
+For an **offline rehearsal only**, simulate the Git server’s host key with OpenSSH in a fresh temporary directory. The simulated host key cannot authenticate a real Git server. Never deploy from this practice repository.
 
 ```sh
 demo=$(mktemp -d) && cd "$demo" || exit 1
-ssh-keygen -q -t ed25519 -N '' -f node01
-ssh-keygen -q -t ed25519 -N '' -f deploy
 ssh-keygen -q -t ed25519 -N '' -f host
 printf 'example.org %s\n' "$(cat host.pub)" > known_hosts
 ```
@@ -34,7 +24,7 @@ chomage init
 
 ## Interactive session
 
-Press **Enter** to accept a value in brackets. The transcript marks those keystrokes as `Enter` and both invisible passphrase entries as `(hidden)`.
+Press **Enter** to accept a value in brackets. The transcript marks those keystrokes as `Enter` and both invisible passphrase entries as `(hidden)`. The public keys are abbreviated here. Copy each complete `ssh-ed25519` line from your own terminal. For an offline rehearsal, skip registration and press Enter to continue.
 
 ```text
 $ chomage init
@@ -55,7 +45,14 @@ $ chomage init
   │  Hostname [node01] › Enter
   │  SSH address › 192.0.2.10
   │  SSH user [root] › Enter
-  │  SSH private key file › ../node01
+  │  Generate a new SSH key? [Y/n] › Enter
+
+  ✓  Generated an Ed25519 key pair.
+  │  Add this public key to the SSH user’s ~/.ssh/authorized_keys on the machine.
+
+ssh-ed25519 <public-key> chomage-node01
+
+  │  Continue? [Y/n] › Enter
   │  WireGuard IPv4 endpoint [192.0.2.10:51820] › Enter
   │  Assigned 10.68.0.2 on prod-net
   │  Declare the in-cluster operator? [y/N] › y
@@ -66,7 +63,14 @@ $ chomage init
   │  Configure Flux to apply a Git branch over SSH? [y/N] › y
   │  Repository SSH URL › ssh://git@example.org/team/prod.git
   │  Branch [main] › Enter
-  │  Read-only deploy key file › ../deploy
+  │  Generate a new SSH deploy key? [Y/n] › Enter
+
+  ✓  Generated an Ed25519 key pair.
+  │  Register this public key as a read-only deploy key on the Git repository.
+
+ssh-ed25519 <public-key> chomage-prod-deploy
+
+  │  Continue? [Y/n] › Enter
   │  Verified known_hosts file › ../known_hosts
 
   ◆  Review  /  local commit
@@ -96,6 +100,19 @@ $ chomage init
   +  Operator/prod
   │  Commit these declarations? [Y/n] › y
 ✓ Committed locally. Review with git show --stat.
+```
+
+### Using existing keys instead
+
+You can choose independently for each key. To import both, answer `n` at the two generation prompts. Supply separate, unencrypted private key files whose public keys are already authorized.
+
+```text
+  │  Generate a new SSH key? [Y/n] › n
+  │  SSH private key file › ~/.ssh/node01
+
+  │  Generate a new SSH deploy key? [Y/n] › n
+  │  SSH deploy private key file › ~/.ssh/prod-deploy
+  │  Verified known_hosts file › ../known_hosts
 ```
 
 ## Inspect Git

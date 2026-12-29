@@ -58,6 +58,9 @@ func invoke(t *testing.T, action, count string, answers ...string) *editor.Sessi
 	if err != nil {
 		t.Fatalf("%s: %v\n%s", action, err, output.String())
 	}
+	if strings.Contains(output.String(), "BEGIN OPENSSH PRIVATE KEY") {
+		t.Fatal("printed private key")
+	}
 	if strings.Contains(output.String(), "test-password") {
 		t.Fatal("printed passphrase")
 	}
@@ -101,7 +104,7 @@ func TestSetup(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "key")
 	check(t, os.WriteFile(path, key, 0600))
 	const pass = "test-password"
-	invoke(t, "init", "2", "", "personal", pass, pass, "", "y", "", "192.0.2.10", "", path, "", "n", "y")
+	invoke(t, "init", "2", "", "personal", pass, pass, "", "y", "", "192.0.2.10", "", "n", path, "", "n", "y")
 	files, err := git(nil, "ls-files")
 	check(t, err)
 	if files != "cluster.yaml\nidentities.yaml\nnetwork.yaml\nnode01.yaml" {
@@ -115,7 +118,7 @@ func TestSetup(t *testing.T) {
 	if err := run("init", strings.NewReader(""), io.Discard); err == nil || !strings.Contains(err.Error(), "cluster already exists") {
 		t.Fatal("allowed second cluster")
 	}
-	s := invoke(t, "machine add", "3", pass, "", "n", "192.0.2.11", "", path, "", "y")
+	s := invoke(t, "machine add", "3", pass, "", "n", "192.0.2.11", "", "", "", "", "y")
 	kube, err := s.Get(id("kubernetes", "KubernetesConfiguration", "prod-services"))
 	check(t, err)
 	for field, cidr := range map[string]string{"podSubnets": "10.244.0.0/16", "serviceSubnets": "10.96.0.0/12"} {
@@ -152,13 +155,16 @@ func TestSetup(t *testing.T) {
 	check(t, err)
 	known := "example.org " + string(ssh.MarshalAuthorizedKey(pub))
 	check(t, os.WriteFile(hosts, []byte(known), 0600))
-	s = invoke(t, "operator add", "4", pass, "", "y", "ssh://git@example.org/owner/repo.git", "", path, hosts, "y")
+	s = invoke(t, "operator add", "4", pass, "", "y", "ssh://git@example.org/owner/repo.git", "", "n", path, hosts, "y")
 	sync, err := s.Get(id("git", "GitSync", "prod-sync"))
 	check(t, err)
 	if sync.Spec()["credentials"] != "prod-deploy" || sync.Spec()["branch"] != "main" {
 		t.Fatal("missing sync configuration")
 	}
-	verifyDeploy(t, key, known)
+	_, deploy := readDeploy(t, known)
+	if !bytes.Equal(deploy, key) {
+		t.Fatal("imported deploy key changed")
+	}
 	invoke(t, "credential add", "5", pass, "backup", path, "y")
 	invoke(t, "identity create", "6", "other", pass, pass, "y")
 	groups := map[string][]string{
@@ -225,10 +231,10 @@ func TestCancelAndDirtyIndex(t *testing.T) {
 	}
 }
 
-func verifyDeploy(t *testing.T, key []byte, known string) {
+func readDeploy(t *testing.T, known string) (context.Context, []byte) {
 	// Verify that only the operator identity directly unlocks the Flux credential.
 	var host server.Reconciler
-	defer host.Destroy()
+	t.Cleanup(host.Destroy)
 	observed := &capture{}
 	root := compose.Sequential{compose.Group{credentials.New(), identity.Resources()}, source.Reconciler{}, identity.New(observed)}
 	result, err := runner.Run(server.WithChild(t.Context(), root), &host)
@@ -247,9 +253,10 @@ func verifyDeploy(t *testing.T, key []byte, known string) {
 	check(t, err)
 	var fields map[string]string
 	check(t, yaml.Load(payload, &fields))
-	if fields["identity"] != string(key) || fields["known_hosts"] != known {
+	if fields["known_hosts"] != known {
 		t.Fatal("invalid Flux SSH payload")
 	}
+	return observed.ctx, []byte(fields["identity"])
 }
 
 type capture struct{ ctx context.Context }
@@ -257,4 +264,54 @@ type capture struct{ ctx context.Context }
 func (c *capture) Reconcile(ctx context.Context) (base.Result, error) {
 	c.ctx = ctx
 	return base.Result{State: base.Converged}, nil
+}
+
+func TestGeneratedSSHKeys(t *testing.T) {
+	repo(t)
+	const pass = "test-password"
+	t.Setenv("CHOMAGE_IDENTITY_personal", pass)
+	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	check(t, err)
+	host, err := ssh.NewPublicKey(pub)
+	check(t, err)
+	known := "example.org " + string(ssh.MarshalAuthorizedKey(host))
+	check(t, os.WriteFile(filepath.Join(os.Getenv("HOME"), "known_hosts"), []byte(known), 0600))
+	answers := []string{
+		"", "", pass, pass, "", "y",
+		"", "192.0.2.10", "", "y", "y", "",
+		"y", "", "y", "ssh://git@example.org/owner/repo.git", "", "y", "y", "~/known_hosts", "y",
+	}
+	var out bytes.Buffer
+	check(t, run("init", strings.NewReader(strings.Join(answers, "\n")+"\n"), &out))
+	ctx, deploy := readDeploy(t, known)
+	machine, err := credentials.Resolve(ctx, credentials.Ref{Name: "node01-ssh"})
+	check(t, err)
+	var keys []string
+	for comment, raw := range map[string][]byte{"chomage-node01": machine, "chomage-prod-deploy": deploy} {
+		signer, err := ssh.ParsePrivateKey(raw)
+		check(t, err)
+		line := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(signer.PublicKey())))
+		if signer.PublicKey().Type() != ssh.KeyAlgoED25519 || !strings.Contains(out.String(), "\n"+line+" "+comment+"\n") {
+			t.Fatalf("missing public key for %s", comment)
+		}
+		keys = append(keys, line)
+	}
+	if keys[0] == keys[1] || strings.Contains(out.String(), "PRIVATE KEY") {
+		t.Fatal("reused key or exposed private key")
+	}
+	entries, err := os.ReadDir(".")
+	check(t, err)
+	if len(entries) != 5 {
+		t.Fatal("expected only .git and four manifests")
+	}
+	for _, entry := range entries {
+		if entry.Name() == ".git" {
+			continue
+		}
+		data, err := os.ReadFile(entry.Name())
+		check(t, err)
+		if bytes.Contains(data, []byte("PRIVATE KEY")) {
+			t.Fatal("plaintext private key in", entry.Name())
+		}
+	}
 }

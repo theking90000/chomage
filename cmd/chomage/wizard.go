@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"filippo.io/age"
@@ -97,6 +98,13 @@ func (w *wizard) file(label string) ([]byte, error) {
 	path := w.ask(label, "")
 	if w.err != nil {
 		return nil, w.err
+	}
+	if strings.HasPrefix(path, "~/") {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return nil, err
+		}
+		path = filepath.Join(home, path[2:])
 	}
 	f, err := os.Open(path)
 	if err != nil {

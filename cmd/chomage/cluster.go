@@ -2,8 +2,10 @@ package main
 
 import (
 	"crypto/ecdh"
+	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -182,10 +184,11 @@ func (w *wizard) machine(first bool) error {
 	}
 	host := w.ask("SSH address", "")
 	user := w.ask("SSH user", "root")
-	key, err := w.sshKey("SSH private key file")
+	key, err := w.sshKey("SSH", "chomage-"+name, "Add this public key to the SSH user’s ~/.ssh/authorized_keys on the machine.")
 	if err != nil {
 		return err
 	}
+	defer clear(key)
 	endpoint := w.ask("WireGuard IPv4 endpoint", host+":51820")
 	if err = w.allocate(cluster, name, endpoint); err != nil {
 		return err
@@ -248,8 +251,29 @@ func (w *wizard) allocate(cluster, name, endpoint string) error {
 	return errors.New("no usable WireGuard addresses left")
 }
 
-func (w *wizard) sshKey(label string) ([]byte, error) {
-	key, err := w.file(label)
+func (w *wizard) sshKey(label, comment, instructions string) ([]byte, error) {
+	if w.yes("Generate a new "+label+" key?", true) {
+		public, private, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			return nil, err
+		}
+		defer clear(private)
+		block, err := ssh.MarshalPrivateKey(private, comment)
+		if err != nil {
+			return nil, err
+		}
+		defer clear(block.Bytes)
+		key, err := ssh.NewPublicKey(public)
+		if err != nil {
+			return nil, err
+		}
+		fmt.Fprintf(w.out, "\n  ✓  Generated an Ed25519 key pair.\n  │  %s\n\n%s %s\n\n", instructions, strings.TrimSpace(string(ssh.MarshalAuthorizedKey(key))), comment)
+		if !w.yes("Continue?", true) {
+			return nil, errors.New("cancelled before saving the generated key")
+		}
+		return pem.EncodeToMemory(block), nil
+	}
+	key, err := w.file(label + " private key file")
 	if err != nil {
 		return nil, err
 	}
@@ -297,10 +321,11 @@ func (w *wizard) operator() error {
 		if _, err = git(nil, "check-ref-format", "--branch", branch); err != nil {
 			return errors.New("invalid branch name")
 		}
-		key, err := w.sshKey("Read-only deploy key file")
+		key, err := w.sshKey("SSH deploy", "chomage-"+name+"-deploy", "Register this public key as a read-only deploy key on the Git repository.")
 		if err != nil {
 			return err
 		}
+		defer clear(key)
 		hosts, err := w.file("Verified known_hosts file")
 		if err != nil {
 			return err
@@ -318,6 +343,7 @@ func (w *wizard) operator() error {
 		if err != nil {
 			return err
 		}
+		defer clear(data)
 		personal := w.recipient
 		w.recipient = op.Recipient()
 		defer func() { w.recipient = personal }()
