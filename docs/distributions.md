@@ -2,6 +2,10 @@
 
 A distribution combines Chomage packages for a particular job. Use **chomage-k8s** to manage your infrastructure from your computer. You can also install **chomage-operator** to take care of Chomage and Flux inside a Kubernetes cluster.
 
+## Prepare a repository
+
+Use the standalone [chomage CLI](setup.md) to create one cluster repository and add machines with interactive prompts. Each confirmed operation creates a local Git commit.
+
 ## From your computer
 
 With **chomage-k8s**, you can start with existing machines and a description of your setup. You can prepare the first server, connect machines across sites and bring them together in a cluster.
@@ -30,7 +34,7 @@ The [Package](resources/packages.chomage.dev/package.md) resource lets you choos
     +------------------------+
 ```
 
-You decide separately whether Flux should follow a Git repository and which files it should apply.
+A [GitSync](resources/git.chomage.dev/git-sync.md) tells Flux to follow a branch and apply the repository root.
 
 ## Using both
 

@@ -1,0 +1,180 @@
+// Command chomage prepares one infrastructure repository per cluster.
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"strings"
+
+	"golang.org/x/term"
+
+	"github.com/theking90000/chomage/packages/git/editor"
+)
+
+const usage = `chomage · Manage one cluster in a local Git repository
+
+  chomage init              Start a repository and configure the cluster
+  chomage identity create   Generate a separate passphrase-protected identity
+  chomage credential add    Encrypt a file for an identity
+  chomage machine add       Declare a control plane or worker in Git
+  chomage operator add      Configure the operator and optional Git sync
+
+Run from the repository root. Each confirmed change is committed locally.
+No infrastructure is contacted. Use git push separately.`
+
+func main() {
+	if err := run(strings.Join(os.Args[1:], " "), os.Stdin, os.Stdout); err != nil {
+		fmt.Fprintln(os.Stderr, "chomage:", err)
+		os.Exit(1)
+	}
+}
+
+func git(input []byte, args ...string) (string, error) {
+	cmd := exec.Command("git", args...)
+	cmd.Stdin = bytes.NewReader(input)
+	out, err := cmd.Output()
+	if err != nil {
+		if e, ok := err.(*exec.ExitError); ok {
+			return "", fmt.Errorf("git %s: %s", args[0], strings.TrimSpace(string(e.Stderr)))
+		}
+		return "", err
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+func cleanHead() (string, error) {
+	prefix, err := git(nil, "rev-parse", "--show-prefix")
+	if err != nil {
+		return "", err
+	}
+	if prefix != "" {
+		return "", errors.New("run from the repository root")
+	}
+	status, err := git(nil, "status", "--porcelain", "--untracked-files=no")
+	if err != nil {
+		return "", err
+	}
+	if status != "" {
+		return "", errors.New("commit or stash existing changes first")
+	}
+	return git(nil, "rev-parse", "--verify", "HEAD")
+}
+
+func initialize() error {
+	if _, err := os.Lstat(".git"); os.IsNotExist(err) {
+		if _, err = git(nil, "rev-parse", "--git-dir"); err == nil {
+			return errors.New("choose a directory outside an existing repository")
+		}
+		if _, err = git(nil, "init", "-b", "main"); err != nil {
+			return err
+		}
+	}
+	if _, err := git(nil, "rev-parse", "--verify", "HEAD"); err == nil {
+		return nil
+	}
+	// Even the first editor session needs a real commit to read.
+	_, err := git(nil, "commit", "--only", "--allow-empty", "-m", "Initialize Chomage repository")
+	return err
+}
+
+func run(action string, in io.Reader, out io.Writer) error {
+	switch action {
+	case "", "help", "--help", "-h":
+		fmt.Fprintln(out, usage)
+		return nil
+	case "init":
+		if err := initialize(); err != nil {
+			return err
+		}
+	case "identity create", "credential add", "machine add", "operator add":
+	default:
+		return errors.New(usage)
+	}
+	head, err := cleanHead()
+	if err != nil {
+		return err
+	}
+	session, err := editor.Open(".", head)
+	if err != nil {
+		return err
+	}
+	w := wizard{Session: session, in: bufio.NewReader(in), out: out}
+	if f, ok := in.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
+		w.tty = f
+	}
+	w.section("Chomage  /  " + action)
+	switch action {
+	case "init":
+		err = w.setup()
+	case "identity create":
+		err = w.identity()
+	default:
+		if err = w.unlock(); err != nil {
+			return err
+		}
+		switch action {
+		case "machine add":
+			err = w.machine(false)
+		case "operator add":
+			err = w.operator()
+		case "credential add":
+			name := w.ask("Credential name", "")
+			data, readErr := w.file("File to encrypt")
+			if readErr != nil {
+				return readErr
+			}
+			err = w.credential(name, data)
+		}
+	}
+	if w.err != nil {
+		return w.err
+	}
+	if err != nil {
+		return err
+	}
+	patch, err := session.ToDiff()
+	if err != nil {
+		return err
+	}
+	if len(patch) == 0 {
+		return errors.New("nothing changed")
+	}
+	w.section("Review  /  local commit")
+	for _, id := range w.created {
+		fmt.Fprintf(out, "  +  %s/%s\n", id.Kind, id.Name)
+	}
+	if !w.yes("Commit these declarations?", true) {
+		if w.err != nil {
+			return w.err
+		}
+		fmt.Fprintln(out, "Cancelled. No declarations written.")
+		return nil
+	}
+	now, err := cleanHead()
+	if err != nil {
+		return err
+	}
+	if now != head {
+		return errors.New("HEAD changed during setup, start again")
+	}
+	subject := w.created[len(w.created)-1].Name
+	if action == "init" {
+		subject, err = w.cluster()
+		if err != nil {
+			return err
+		}
+	}
+	if _, err = git(patch, "apply", "--index", "-"); err != nil {
+		return err
+	}
+	if _, err = git(nil, "commit", "-m", "chomage "+action+": "+subject); err != nil {
+		return fmt.Errorf("%w (changes remain staged)", err)
+	}
+	fmt.Fprintln(out, "✓ Committed locally. Review with git show --stat.")
+	return nil
+}

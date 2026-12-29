@@ -13,6 +13,7 @@ import (
 	"github.com/theking90000/chomage/packages/credentials"
 	"github.com/theking90000/chomage/packages/etcd"
 	"github.com/theking90000/chomage/packages/flux"
+	"github.com/theking90000/chomage/packages/git-sync"
 	"github.com/theking90000/chomage/packages/identity"
 	"github.com/theking90000/chomage/packages/incluster"
 	"github.com/theking90000/chomage/packages/kubernetes"
@@ -28,7 +29,11 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	children := compose.Group{
+	consumers := gitsync.New()
+	if path := os.Getenv("CHOMAGE_IDENTITY_FILE"); path != "" {
+		consumers = identity.Mounted(path, compose.Group{consumers, secrets.New()})
+	}
+	root := incluster.New(compose.Group{
 		compose.Sequential{chart.Resources(), chart.New()},
 		credentials.New(),
 		identity.Resources(),
@@ -39,11 +44,8 @@ func main() {
 		network.Resources(),
 		talosenrollment.Resources(),
 		flux.New(),
-	}
-	if path := os.Getenv("CHOMAGE_IDENTITY_FILE"); path != "" {
-		children = append(children, identity.Mounted(path, secrets.New()))
-	}
-	root := incluster.New(children)
+		consumers,
+	})
 	if err := runner.RunContinuously(ctx, root, 30*time.Second, 5*time.Minute); err != nil && ctx.Err() == nil {
 		log.Fatal(err)
 	}

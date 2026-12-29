@@ -4,39 +4,39 @@ Each resource describes one part of your installation. Use the same name to refe
 
 ## One server
 
-In the examples, `cedar` is a server at home. Its [enrollment](talos.chomage.dev/talos-enrollment.md) brings together three choices.
+In the examples, `node01` is a server at home. Its [enrollment](talos.chomage.dev/talos-enrollment.md) brings together three choices.
 
 ```text
-           cedar-control
+              node01
                  |
      +-----------+-----------+
      |           |           |
   Machine     Network       Role
               member
      |           |           |
-   cedar       cedar      control
+   node01      node01     control
 ```
 
 - [Machine](chomage.dev/machine.md) identifies the server and supplies its SSH connection details.
-- [NetworkMember](networking.chomage.dev/network-member.md) gives it a private address on the network `home`.
-- [TalosConfiguration](talos.chomage.dev/talos-configuration.md) assigns it a control-plane role in the cluster `grove`.
+- [NetworkMember](networking.chomage.dev/network-member.md) gives it a private address on the network `prod-net`.
+- [TalosConfiguration](talos.chomage.dev/talos-configuration.md) assigns it a control-plane role in the cluster `prod`.
 
-The machine and network member both use the name `cedar`. The enrollment links them explicitly, so you can also give them different names.
+The machine and network member both use the name `node01`. The enrollment links them explicitly, so you can also give them different names.
 
 ## Shared settings
 
-A second server, `pine`, joins the same network and cluster as a worker. It needs its own address and key. Both servers use the Kubernetes settings named `grove-services`.
+A second server, `node02`, joins the same network and cluster as a worker. It needs its own address and key. Both servers use the Kubernetes settings named `prod-services`.
 
 ```text
-   cedar                       pine
+   node01                      node02
      |                           |
   control                      worker
      |                           |
-     +---- grove-services -------+
+     +---- prod-services --------+
            Kubernetes settings
 ```
 
-Changing the Kubernetes version in `grove-services` affects both servers. Changing the SSH address on `cedar` affects only that machine.
+Changing the Kubernetes version in `prod-services` affects both servers. Changing the SSH address on `node01` affects only that machine.
 
 ## API groups
 
@@ -55,6 +55,10 @@ Choose a resource below for its fields, examples and constraints. The group name
 ### etcd.chomage.dev
 
 - [EtcdConfiguration](etcd.chomage.dev/etcd-configuration.md) selects the credential that etcd uses to sign certificates.
+
+### git.chomage.dev
+
+- [GitSync](git.chomage.dev/git-sync.md) tells Flux which Git branch to fetch and apply.
 
 ### kubernetes.chomage.dev
 

@@ -7,11 +7,11 @@ A package gives Chomage a particular capability. For example, the Network packag
 You choose a private address for each machine. Chomage uses those addresses and the keys you supply to configure encrypted WireGuard connections.
 
 ```text
-       Private network "home"
+       Private network "prod-net"
 
-     desk         10.70.0.1
-     cedar        10.70.0.2
-     pine         10.70.0.3
+     workstation     10.68.0.1
+     node01          10.68.0.2
+     node02          10.68.0.3
 ```
 
 If two machines can only make outgoing connections, you can designate a third machine to relay traffic between them. See [NetworkMember](resources/networking.chomage.dev/network-member.md) for the connection settings.
@@ -21,18 +21,18 @@ If two machines can only make outgoing connections, you can designate a third ma
 You can give several machines the same job. In a Kubernetes cluster, the **control plane** manages the cluster and **workers** provide capacity for workloads.
 
 ```text
-       Cluster "grove"
+       Cluster "prod"
               |
        +------+------+
        |             |
   Control plane    Workers
        |             |
-     cedar       +---+---+
+     node01      +---+---+
                  |       |
-               pine     ash
+               node02  node03
 ```
 
-Here, `pine` and `ash` share a worker configuration. Each has its own network address and login details. Chomage uses the shared role and the individual machine settings to configure Talos Linux on each server.
+Here, `node02` and `node03` share a worker configuration. Each has its own network address and login details. Chomage uses the shared role and the individual machine settings to configure Talos Linux on each server.
 
 An [enrollment](resources/talos.chomage.dev/talos-enrollment.md) assigns a role to a machine. **Installing Talos erases the system disk and requires your approval.**
 

@@ -189,6 +189,7 @@ func TestSessionReversalsAndFailures(t *testing.T) {
 	wrong := id
 	wrong.APIVersion = "example.org/v2"
 	for _, err := range []error{
+		s.CreateFile(wrong, map[string]any{}, "../escape"),
 		s.Create(id, map[string]any{}, nil), s.Patch(wrong, map[string]any{}), s.Delete(wrong),
 		s.Patch(id, nil), s.Patch(id, map[string]any{"bad": make(chan string)}),
 		s.Create(editor.ID{APIVersion: id.APIVersion, Kind: id.Kind, Name: "../escape"}, map[string]any{}, nil),

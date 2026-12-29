@@ -48,7 +48,7 @@ Flux reads the referenced Secret to fetch charts. Configure workload image pull 
 
 ## Flux
 
-Commit the declarations alongside your cluster configuration. Run `chomage-k8s` against that commit. It provisions Flux, publishes the declarations to Kubernetes and checks progress while Flux installs the charts. Neither distribution configures Git sync. Packages reconcile independently, with no dependency ordering.
+Commit the declarations alongside your cluster configuration. Run `chomage-k8s` against that commit. It provisions Flux, publishes the declarations to Kubernetes and checks progress while Flux installs the charts. To have the operator sync a Git branch, create a [GitSync](../git.chomage.dev/git-sync.md) in the cluster. Packages reconcile independently, with no dependency ordering.
 
 Each Package owns an OCIRepository and HelmRelease of the same name in `chomage-system`. Flux retrieves the chart and handles install, upgrades and drift correction. Both distributions maintain the mapping. Check the observed generation, readiness and message with `kubectl get package chomage-operator -o yaml`. Inspect the two Flux objects for detailed conditions.
 

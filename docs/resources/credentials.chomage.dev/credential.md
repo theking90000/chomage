@@ -6,7 +6,7 @@ Credential stores a single age-encrypted payload under a name. The referencing f
 apiVersion: credentials.chomage.dev/v1
 kind: Credential
 metadata:
-  name: cedar-wireguard
+  name: node01-wireguard
 spec:
   encrypted: "<base64 of the binary age file>"
 ```

@@ -5,7 +5,7 @@ export GOTOOLCHAIN ?= auto
 
 build:
 	mkdir -p bin
-	go build -o bin/ ./distribution/...
+	go build -o bin/ ./cmd/chomage ./distribution/...
 
 clean:
 	rm -rf bin

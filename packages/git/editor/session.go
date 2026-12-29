@@ -119,6 +119,19 @@ func (s *Session) List() ([]Resource, error) {
 // Recreating an identical declaration restores it in place unless a
 // different destination was requested.
 func (s *Session) Create(id ID, spec map[string]any, beside *ID) error {
+	return s.create(id, spec, beside, "")
+}
+
+// CreateFile starts a group of declarations in a free file named stem.yaml
+// (or a numbered alternative). Use Create beside this ID for later documents.
+func (s *Session) CreateFile(id ID, spec map[string]any, stem string) error {
+	if !namePattern.MatchString(stem) || len(stem) > 240 {
+		return errors.New("invalid file stem")
+	}
+	return s.create(id, spec, nil, stem)
+}
+
+func (s *Session) create(id ID, spec map[string]any, beside *ID, stem string) error {
 	if !id.valid() || beside != nil && !beside.valid() {
 		return errors.New("invalid resource identity")
 	}
@@ -138,12 +151,15 @@ func (s *Session) Create(id ID, spec map[string]any, beside *ID) error {
 			f = neighbor.file
 		}
 	}
-	if previous != nil && (f == nil || f == previous.file) && sameDeclaration(previous.original, data) {
+	if stem == "" && previous != nil && (f == nil || f == previous.file) && sameDeclaration(previous.original, data) {
 		previous.current = previous.original
 		return nil
 	}
 	if f == nil {
-		f = s.newFile(id.Name)
+		if stem == "" {
+			stem = id.Name
+		}
+		f = s.newFile(stem)
 	}
 	doc := &document{file: f, current: data}
 	f.docs = append(f.docs, doc)

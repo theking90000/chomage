@@ -6,12 +6,12 @@ TalosEnrollment binds one [Machine](../chomage.dev/machine.md) to a Talos role a
 apiVersion: talos.chomage.dev/v1
 kind: TalosEnrollment
 metadata:
-  name: cedar-control
+  name: node01
 spec:
-  machine: cedar
+  machine: node01
   configuration: control
   network:
-    member: cedar
+    member: node01
 ```
 
 ## spec
@@ -25,10 +25,10 @@ spec:
 ## Exclusive claims
 
 ```text
-TalosEnrollment/cedar-control
-  +--> Machine/cedar
+TalosEnrollment/node01
+  +--> Machine/node01
   +--> TalosConfiguration/control
-  +--> NetworkMember/cedar
+  +--> NetworkMember/node01
 ```
 
 Each Machine and NetworkMember can belong to only one enrollment. Competing claims block the affected enrollments. A TalosConfiguration can be shared.
