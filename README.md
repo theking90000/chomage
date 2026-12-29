@@ -15,7 +15,7 @@
   <a href="docs/setup.md">CLI</a> ·
   <a href="docs/resources/README.md">YAML reference</a> ·
   <a href="docs/packages.md">Components</a> ·
-  <a href="https://github.com/theking90000/chomage/blob/300a158e2b1867d0486b99550f97833b9a6e7cd7/LICENSE">Apache 2.0</a> ·
+  <a href="LICENSE">Apache 2.0</a> ·
   <a href="https://chomage.dev/">chomage.dev</a>
 </p>
 
