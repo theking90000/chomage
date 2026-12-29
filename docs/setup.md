@@ -1,7 +1,7 @@
-# Set up your first cluster with `chomage`
+# Set up your first cluster with chomage
 
-`chomage` saves your cluster settings in a local Git repository. You can try it
-without a server. Nothing gets pushed or installed when you run these commands.
+Use `chomage` to describe your cluster in Git. Each change creates a local
+commit. You decide when to apply it to your servers with `chomage-k8s`.
 
 ## Install the CLI
 
@@ -24,41 +24,44 @@ cd prod
 chomage init
 ```
 
-- **Cluster and identity** — Your passphrase unlocks the encrypted keys.
-- **Private network** — Keep `10.68.0.0/24` unless it overlaps a network you use.
-- **First control plane** — This is the first server that will run Kubernetes. Answer **n** if you don’t have one yet. Otherwise, follow the [example with a server](init-example.md).
-- **In-cluster operator** — Answer **n** for now. You can set up automatic updates later.
+The wizard creates a Git repository for one cluster. Your passphrase
+unlocks the SSH and network keys stored in it.
 
-Run `git show --stat` to see what you saved. You’ll find shared settings in
-`cluster.yaml`, private network settings in `network.yaml`, your protected
-identity in `identities.yaml` and one file per server, such as `node01.yaml`.
+The default private network is `10.68.0.0/24`. Choose another subnet if it
+overlaps a network you use.
+
+You can [add your first server during setup](init-example.md) or skip it
+until you have SSH access. The operator is optional. It lets the cluster
+[apply updates from Git](init-example.md#sync-from-git) while your computer is offline.
 
 ## Add a server
 
-From the repository directory, run `chomage machine add`. Choose **control plane**
-for your first server or **worker** to add capacity to an existing cluster.
+Run `chomage machine add` in the cluster repository. Choose **control plane**
+for the first server or **worker** to add capacity.
 
-Enter the server’s SSH address and username. If you generate a key, copy the
-whole `ssh-ed25519` line into that user’s `~/.ssh/authorized_keys` on the server
-before continuing. To reuse a key, answer **n** and give the path to its
-unencrypted private key. Keep the original outside Git.
+For SSH, either provide an existing unencrypted private key or generate a
+new pair. If you generate one, add the displayed public key to the SSH
+user’s `~/.ssh/authorized_keys` on the server.
 
-For the WireGuard endpoint, enter the IPv4 address and UDP port other machines
-can reach. Confirm to save the server in a new local commit.
+The WireGuard endpoint is the IPv4 address and UDP port other machines
+use to reach this server. Chomage saves the server settings and encrypted
+keys together in a file named after the host, such as `node01.yaml`.
 
 ## Apply your changes
 
-Use [chomage-k8s from your computer](distributions.md#from-your-computer)
-to apply the saved configuration. **Installing Talos erases the target disk.**
-Check the server and its SSH fingerprint before approving installation.
+Run [chomage-k8s](distributions.md#from-your-computer) on your computer.
+It compares your servers with the Git commit you select, applies the
+changes it can and reports what still needs your attention.
+
+**Installing Talos erases the target disk.** Verify the server and its
+SSH fingerprint before approving installation.
 
 ## Other commands
 
 Run these from the repository root with no pending Git changes.
-Each confirmed change creates a local commit.
 
 | To… | Run |
 | --- | --- |
 | Encrypt a file of up to 128 KiB and save it in Git | `chomage credential add` |
-| Create another identity for future credentials | `chomage identity create` |
+| Protect new credentials with a separate passphrase | `chomage identity create` |
 | Add the operator and optionally [sync from Git](init-example.md#sync-from-git) | `chomage operator add` |

@@ -71,9 +71,9 @@ next suggested name creates `node02.yaml`.
 
 ## Sync from Git
 
-Optional. If you want Flux to apply changes you push to Git, run
-`chomage operator add` in the same directory and unlock your identity with your passphrase. Have a private Git repository
-ready. Use a published operator chart version and your own repository URL.
+To have Flux automatically apply changes from a Git branch, run
+`chomage operator add`. You’ll need a published operator chart version,
+the repository’s SSH URL and a verified SSH host key for the Git server.
 
 ```text
   ◆  Operator  /  prod
@@ -96,18 +96,14 @@ ssh-ed25519 <public-key> chomage-prod-deploy
 
 ```
 
-The deploy key lets Flux read your repository. The `known_hosts` file lets
-it verify the Git server. Use a file containing the host key you verified
-with your Git provider.
-
-Git sync does not configure a local remote. Publish the branch separately.
+The deploy key gives Flux read-only access. Your own Git remote is separate.
 
 ```sh
 git remote add origin ssh://git@example.org/team/prod.git
 git push -u origin main
 ```
 
-**The first sync needs a manual step.** Once the operator and its resource
-types are installed, apply the `Credential` named `prod-deploy` and the
-[GitSync](resources/git.chomage.dev/git-sync.md) named `prod-sync` from
-`cluster.yaml` to the cluster. Flux then checks `main` every five minutes.
+For the first sync, install the operator, then apply two entries from
+`cluster.yaml` to the cluster. The `prod-deploy` credential gives Flux the
+SSH key. [GitSync](resources/git.chomage.dev/git-sync.md) `prod-sync` tells
+Flux to check `main` every five minutes.
