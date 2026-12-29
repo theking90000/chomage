@@ -61,7 +61,14 @@ func doctorCerts(w *wizard) error {
 	}
 	zones := map[string]bool{}
 	installed := false
+	targets := map[string]string{}
 	for _, r := range list {
+		if r.ID().APIVersion == "cert-manager.io/v1" && r.ID().Kind == "Certificate" {
+			meta, _ := r["metadata"].(spec)
+			ns, _ := meta["namespace"].(string)
+			secret, _ := r.Spec()["secretName"].(string)
+			targets[ns+"/"+secret] = r.ID().Name
+		}
 		switch r.ID() {
 		case id("packages", "Package", "certs"):
 			if r.Spec()["chart"] != "certs" {
@@ -84,10 +91,16 @@ func doctorCerts(w *wizard) error {
 			return errors.New("missing Package/certs")
 		}
 		meta, _ := r["metadata"].(spec)
-		if ns, _ := meta["namespace"].(string); ns == "" {
+		ns, _ := meta["namespace"].(string)
+		if ns == "" {
 			return fmt.Errorf("Certificate/%s needs a namespace", r.ID().Name)
 		}
 		secret, _ := r.Spec()["secretName"].(string)
+		target := ns + "/" + secret
+		if other, found := targets[target]; found {
+			return fmt.Errorf("Certificate/%s: SecretConflict: Secret %s also targeted by Certificate/%s", r.ID().Name, target, other)
+		}
+		targets[target] = r.ID().Name
 		var hosts []string
 		values, _ := r.Spec()["dnsNames"].([]any)
 		for _, v := range values {

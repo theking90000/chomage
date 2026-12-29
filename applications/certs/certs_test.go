@@ -78,7 +78,9 @@ func field(obj *u.Unstructured, path ...string) string {
 func fixture() (*fake.FakeDynamicClient, *u.Unstructured) {
 	domain := &u.Unstructured{Object: map[string]any{"apiVersion": "dns.chomage.dev/v1", "kind": "Domain", "metadata": map[string]any{"name": "example.com"}}}
 	c := &u.Unstructured{Object: map[string]any{"apiVersion": "certs.chomage.dev/v1", "kind": "Certificate", "metadata": map[string]any{"name": "site", "namespace": "prod", "uid": "original", "generation": int64(1)}, "spec": map[string]any{"secretName": "site-tls", "dnsNames": []any{"example.com", "*.example.com"}}}}
-	return fake.NewSimpleDynamicClient(runtime.NewScheme(), c, domain), c
+	return fake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
+		managed: "CertificateList", certificates: "CertificateList", domains: "DomainList",
+	}, c, domain), c
 }
 
 func TestReconcile(t *testing.T) {
@@ -104,7 +106,15 @@ func TestReconcile(t *testing.T) {
 	}
 	child.SetGeneration(2)
 	ready := map[string]any{"type": "Ready", "status": "True", "observedGeneration": int64(1)}
-	child.Object["status"] = map[string]any{"conditions": []any{ready}}
+	const expiry = "2030-01-02T03:04:05Z"
+	child.Object["status"] = map[string]any{"conditions": []any{ready}, "notAfter": expiry}
+	checkExpiry := func(want string) {
+		t.Helper()
+		c, err := client.Resource(certificates).Namespace("prod").Get(ctx, "site", metav1.GetOptions{})
+		if err != nil || field(c, "status", "notAfter") != want {
+			t.Fatalf("want expiry %q, got %v, %v", want, c, err)
+		}
+	}
 	update := func() {
 		if _, err := api.Update(ctx, child, metav1.UpdateOptions{}); err != nil {
 			t.Fatal(err)
@@ -112,9 +122,11 @@ func TestReconcile(t *testing.T) {
 	}
 	update()
 	pass("Issuing")
+	checkExpiry("")
 	ready["observedGeneration"] = int64(2)
 	update()
 	pass("Ready")
+	checkExpiry(expiry)
 	client.ClearActions()
 	if pass("Ready") != base.Converged {
 		t.Fatal("not converged")
@@ -133,6 +145,17 @@ func TestReconcile(t *testing.T) {
 	if err != nil || field(repaired, "spec", "secretName") != "site-tls" {
 		t.Fatal(repaired, err)
 	}
+	if err := u.SetNestedField(repaired.Object, "Disabled", "spec", "renewal", "policy"); err != nil {
+		t.Fatal(err)
+	}
+	child = repaired
+	update()
+	pass("Requested")
+	child, err = api.Get(ctx, "site", metav1.GetOptions{})
+	if err != nil || field(child, "spec", "renewal", "policy") == "Disabled" {
+		t.Fatal(child, err)
+	}
+	pass("Ready")
 	child.SetOwnerReferences(nil)
 	update()
 	pass("NameConflict")
@@ -180,5 +203,51 @@ func TestMultipleZonesBlockCreation(t *testing.T) {
 	}
 	if _, err := client.Resource(managed).Namespace("prod").Get(ctx, "site", metav1.GetOptions{}); !apierrors.IsNotFound(err) {
 		t.Fatal(err)
+	}
+}
+
+func TestSecretConflict(t *testing.T) {
+	for _, resource := range []schema.GroupVersionResource{certificates, managed} {
+		t.Run(resource.Group, func(t *testing.T) {
+			client, c := fixture()
+			ctx := t.Context()
+			r := reconciler{client}
+			other := c.DeepCopy()
+			other.SetName("other")
+			other.SetUID("other")
+			other.SetAPIVersion(resource.GroupVersion().String())
+			api := client.Resource(resource).Namespace("prod")
+			if _, err := api.Create(ctx, other, metav1.CreateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := r.Reconcile(ctx); err != nil {
+				t.Fatal(err)
+			}
+			requests, err := client.Resource(certificates).List(ctx, metav1.ListOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i := range requests.Items {
+				if field(&requests.Items[i], "status", "reason") != "SecretConflict" {
+					t.Fatal(requests.Items[i])
+				}
+			}
+			if _, err := client.Resource(managed).Namespace("prod").Get(ctx, "site", metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+				t.Fatal("unexpected child", err)
+			}
+			if err := api.Delete(ctx, "other", metav1.DeleteOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			other.SetNamespace("dev")
+			if _, err := client.Resource(resource).Namespace("dev").Create(ctx, other, metav1.CreateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := r.Reconcile(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := client.Resource(managed).Namespace("prod").Get(ctx, "site", metav1.GetOptions{}); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }

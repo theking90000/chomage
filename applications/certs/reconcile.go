@@ -13,6 +13,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	u "k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
 )
 
@@ -32,6 +33,28 @@ func (r reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 	if err != nil {
 		return base.Result{}, err
 	}
+	children, err := r.client.Resource(managed).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return base.Result{}, err
+	}
+	// A request and its same-named child count as one claimant. An empty
+	// owner marks a target claimed by multiple names in the same namespace.
+	owners := map[types.NamespacedName]string{}
+	for _, items := range [][]u.Unstructured{list.Items, children.Items} {
+		for i := range items {
+			obj := &items[i]
+			if obj.GetDeletionTimestamp() != nil {
+				continue
+			}
+			secret, _, _ := u.NestedString(obj.Object, "spec", "secretName")
+			key := types.NamespacedName{Namespace: obj.GetNamespace(), Name: secret}
+			if previous, found := owners[key]; found && previous != obj.GetName() {
+				owners[key] = ""
+			} else {
+				owners[key] = obj.GetName()
+			}
+		}
+	}
 	var results []base.Result
 	var failures []error
 	for i := range list.Items {
@@ -39,7 +62,7 @@ func (r reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 		if c.GetDeletionTimestamp() != nil {
 			continue
 		}
-		res, err := r.sync(ctx, c, zones)
+		res, err := r.sync(ctx, c, zones, owners)
 		if err != nil {
 			failures = append(failures, fmt.Errorf("Certificate %s/%s: %w", c.GetNamespace(), c.GetName(), err))
 		}
@@ -48,7 +71,7 @@ func (r reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 	return compose.Merge(results...), errors.Join(failures...)
 }
 
-func (r reconciler) sync(ctx context.Context, c *u.Unstructured, zones map[string]bool) (base.Result, error) {
+func (r reconciler) sync(ctx context.Context, c *u.Unstructured, zones map[string]bool, owners map[types.NamespacedName]string) (base.Result, error) {
 	secret, _, _ := u.NestedString(c.Object, "spec", "secretName")
 	hosts, _, _ := u.NestedStringSlice(c.Object, "spec", "dnsNames")
 	zone, reason := request.Zone(secret, hosts, zones)
@@ -56,7 +79,11 @@ func (r reconciler) sync(ctx context.Context, c *u.Unstructured, zones map[strin
 	var err error
 	if reason == "" {
 		status["domain"] = zone
-		reason, err = r.ensure(ctx, c, secret, hosts, status)
+		if owners[types.NamespacedName{Namespace: c.GetNamespace(), Name: secret}] != c.GetName() {
+			reason = "SecretConflict"
+		} else {
+			reason, err = r.ensure(ctx, c, secret, hosts, status)
+		}
 		if err != nil {
 			reason = "ReconcileFailed"
 		}
@@ -102,7 +129,8 @@ func (r reconciler) ensure(ctx context.Context, c *u.Unstructured, secret string
 	oldSecret, _, _ := u.NestedString(obj.Object, "spec", "secretName")
 	oldHosts, _, _ := u.NestedStringSlice(obj.Object, "spec", "dnsNames")
 	oldIssuer, _, _ := u.NestedMap(obj.Object, "spec", "issuerRef")
-	if missing || oldSecret != secret || !slices.Equal(oldHosts, hosts) || !reflect.DeepEqual(oldIssuer, issuer) {
+	policy, _, _ := u.NestedString(obj.Object, "spec", "renewal", "policy")
+	if missing || policy == "Disabled" || oldSecret != secret || !slices.Equal(oldHosts, hosts) || !reflect.DeepEqual(oldIssuer, issuer) {
 		// Recheck the request after reading the downstream object.
 		current, err := r.client.Resource(certificates).Namespace(c.GetNamespace()).Get(ctx, c.GetName(), metav1.GetOptions{})
 		if err != nil {
@@ -116,6 +144,10 @@ func (r reconciler) ensure(ctx context.Context, c *u.Unstructured, secret string
 		}
 		spec := obj.Object["spec"].(map[string]any)
 		spec["secretName"], spec["issuerRef"] = secret, issuer
+		if policy == "Disabled" {
+			// Restore cert-manager's default automatic renewal.
+			delete(spec, "renewal")
+		}
 		if missing {
 			_, err = api.Create(ctx, obj, metav1.CreateOptions{})
 		} else {
@@ -123,14 +155,14 @@ func (r reconciler) ensure(ctx context.Context, c *u.Unstructured, secret string
 		}
 		return "Requested", err
 	}
-	if expiry, ok, _ := u.NestedString(obj.Object, "status", "notAfter"); ok {
-		status["notAfter"] = expiry
-	}
 	conditions, _, _ := u.NestedSlice(obj.Object, "status", "conditions")
 	for _, raw := range conditions {
 		condition, _ := raw.(map[string]any)
 		if condition["type"] != "Ready" || condition["observedGeneration"] != obj.GetGeneration() {
 			continue
+		}
+		if expiry, ok, _ := u.NestedString(obj.Object, "status", "notAfter"); ok {
+			status["notAfter"] = expiry
 		}
 		if condition["status"] == "True" {
 			return "Ready", nil

@@ -24,9 +24,11 @@ across Certificates and Secrets when names select different zones.
 
 The controller maintains a cert-manager Certificate of the same name
 in the same namespace. cert-manager writes `tls.crt` and `tls.key` into
-the Secret and renews the certificate. Use a unique declaration name
-within your Git checkout because the Git editor identifies resources
-by API version, kind and name.
+the Secret and renews the certificate. Certs restores automatic renewal
+if it is disabled on the owned cert-manager Certificate.
+
+Use a unique declaration name within your Git checkout because the Git
+editor identifies resources by API version, kind and name.
 
 ## Verify
 
@@ -37,11 +39,18 @@ kubectl -n production get secret website-tls
 ```
 
 Look for `status.reason: Ready`, a current `status.observedGeneration`
-and the expiry in `status.notAfter`. During issuance, check `issuerReason`
-and cert-manager events. For `DomainUnavailable`, verify the declared
-zone. For `MultipleZones`, check nested Domains too. For `NameConflict`,
-choose another name. For `ReconcileFailed`, check controller permissions
-and cert-manager admission errors.
+and the expiry in `status.notAfter`. Certs omits the expiry until cert-manager
+reports a Ready condition for the current generation of its Certificate.
+During issuance, check `issuerReason` and cert-manager events.
+
+- For `DomainUnavailable`, verify the declared zone.
+- For `MultipleZones`, check nested Domains too.
+- For `NameConflict`, choose another Certificate name.
+- For `SecretConflict`, check both Chomage and cert-manager Certificates
+  in the namespace. Give each request a dedicated Secret name. The same
+  Secret name can be used in different namespaces.
+- For `ReconcileFailed`, check controller permissions and cert-manager
+  admission errors.
 
 Invalid changes leave the last accepted cert-manager Certificate in place.
 To stop renewal, delete the Chomage Certificate. Kubernetes garbage collects
