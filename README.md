@@ -10,6 +10,7 @@
 <p align="center">
   <a name="start"></a>
   <a href="docs/README.md">Documentation</a> ·
+  <a href="docs/roadmap.md">Roadmap</a> ·
   <a href="docs/resources/talos.chomage.dev/talos-enrollment.md">Installation guide</a> ·
   <a href="docs/setup.md">CLI</a> ·
   <a href="docs/resources/README.md">YAML reference</a> ·

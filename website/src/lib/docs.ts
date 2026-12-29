@@ -22,6 +22,7 @@ const groups = {
     "docs/distributions.md",
     "docs/setup.md",
     "docs/init-example.md",
+    "docs/roadmap.md",
   ],
   "Resource API": [
     "docs/resources/README.md",

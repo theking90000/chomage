@@ -37,3 +37,5 @@ Chomage is a multi-agent system. Each **agent** looks after one part of your set
 For example, when a new machine joins a private network, existing machines may also need to accept connections from it. Chomage works out which connections need updating from the same network description.
 
 [Agents and packages](packages.md) covers the work you can entrust to Chomage. [Distributions](distributions.md) explains which work you initiate and which runs continuously.
+
+See the [roadmap](roadmap.md) for planned features and their proposed order.
