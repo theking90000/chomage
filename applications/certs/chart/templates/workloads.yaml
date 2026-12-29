@@ -1,3 +1,4 @@
+{{- if not (regexMatch "^https://[^/ ]+" .Values.server) }}{{ fail "server must be an HTTPS ACME directory URL" }}{{ end -}}
 {{- range $component := list "controller" "solver" }}
 {{- $name := printf "chomage-certs-%s" $component }}
 ---
@@ -35,9 +36,13 @@ spec:
             capabilities: {drop: ["ALL"]}
           env:
           {{- if eq $component "controller" }}
-            - name: CERTS_BOOTSTRAP
-              value: |-
-                {{- include "certs.bootstrap" $ | nindent 16 }}
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef: {fieldPath: metadata.namespace}
+            - name: ACME_EMAIL
+              value: {{ required "set email to the ACME account contact" $.Values.email | quote }}
+            - name: ACME_SERVER
+              value: {{ $.Values.server | quote }}
           {{- else }}
             - {name: CERTS_SOLVER, value: "true"}
           args:
