@@ -19,7 +19,6 @@ import (
 	"github.com/theking90000/chomage/base"
 	"github.com/theking90000/chomage/packages/compose"
 	"github.com/theking90000/chomage/packages/credentials"
-	"github.com/theking90000/chomage/packages/identity"
 	"github.com/theking90000/chomage/packages/resources"
 )
 
@@ -36,12 +35,11 @@ var (
 )
 
 // New maintains the GitSync definition and its dependents on the same API.
-// Only declarations requesting credentials need the mounted age identity.
-func New(identityPath string) base.Reconciler {
-	return compose.Sequential{resources.Definitions(definitions), reconciler{identityPath}}
+func New() base.Reconciler {
+	return compose.Sequential{resources.Definitions(definitions), reconciler{}}
 }
 
-type reconciler struct{ identityPath string }
+type reconciler struct{}
 
 func (r reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 	api, err := resources.ClientFromContext(ctx)
@@ -63,11 +61,7 @@ func (r reconciler) reconcile(ctx context.Context, api dynamic.Interface) (base.
 			continue
 		}
 		ref, _, _ := unstructured.NestedString(obj.Object, "spec", "credentials")
-		var child base.Reconciler = declaration{api, obj, ref}
-		if ref != "" {
-			child = identity.Mounted(r.identityPath, child)
-		}
-		group = append(group, child)
+		group = append(group, declaration{api, obj, ref})
 	}
 	return group.Reconcile(ctx)
 }

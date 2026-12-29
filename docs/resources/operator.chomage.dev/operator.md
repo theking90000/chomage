@@ -31,6 +31,10 @@ The [workstation distribution](../../distributions.md) installs the operator. Th
 
 Supplying `spec.identity` copies the decrypted key into a Kubernetes Secret. Removing that reference unmounts the key and leaves the Secret in place.
 
+The identity Secret is optional at Pod startup. Kubernetes can start the operator while the Secret or its selected key is missing. On each pass the operator reads the mounted age identity once and supplies it to GitSync through the reconciliation context. It picks up a newly projected or rotated key on a later pass without a restart.
+
+If the key is missing or invalid, GitSync runs without decryption access. Other reconcilers keep running with their own permissions. The Pod’s ServiceAccount supplies Kubernetes API access independently of the age identity.
+
 ## Flux
 
 The in-cluster distribution maintains Flux independently of the Operator fields. Create a [GitSync](../git.chomage.dev/git-sync.md) to fetch and apply a branch over SSH.

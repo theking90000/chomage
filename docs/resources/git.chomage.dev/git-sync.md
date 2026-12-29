@@ -38,6 +38,12 @@ known_hosts: |
 
 Include a `password` string for a passphrase-protected key. The operator decrypts the mapping into a Kubernetes Secret in `flux-system`. Restrict access to Secrets and write access to GitSync and the tracked branch. Writers can influence which manifests Flux applies.
 
+## When the identity is unavailable
+
+Only declarations with `spec.credentials` require a working operator identity. If the key is missing, invalid or unable to decrypt the Credential, Chomage blocks that declaration and retries on a later pass. Other GitSync declarations without credentials can still create their Flux resources. Their SSH access depends on the server and Flux configuration.
+
+Check that `Operator.spec.identity` selects the right age key and that the deploy Credential was encrypted for it. Losing access to the age key does not revoke a previously published SSH Secret. To revoke repository access, remove the deploy key at the Git provider.
+
 ## Progress and retries
 
 The operator creates a Flux GitRepository and Kustomization named `prod-sync` in `flux-system`. Check their conditions to see the fetched revision and any apply errors.

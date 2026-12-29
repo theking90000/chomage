@@ -6,6 +6,7 @@ import (
 	"context"
 	"embed"
 	"fmt"
+	"log/slog"
 	"os"
 
 	"filippo.io/age"
@@ -28,28 +29,50 @@ var identities = schema.GroupVersionResource{Group: "credentials.chomage.dev", V
 // Mounted replaces inherited identities with the single age identity at path.
 // Reopen the file each pass to follow Secret volume rotation.
 func Mounted(path string, child base.Reconciler) base.Reconciler {
-	return mounted{path, child}
+	return mounted{path: path, child: child}
+}
+
+// OptionalMounted runs the child even when the projected key is unavailable.
+// Only consumers that call credentials.Resolve need a working mount.
+func OptionalMounted(path string, child base.Reconciler) base.Reconciler {
+	return mounted{path: path, child: child, optional: true}
 }
 
 type mounted struct {
-	path  string
-	child base.Reconciler
+	optional bool
+	path     string
+	child    base.Reconciler
 }
 
 func (m mounted) Reconcile(ctx context.Context) (base.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return base.Result{}, err
 	}
-	file, err := os.Open(m.path)
-	if err != nil {
+	id, err := readMount(m.path)
+	if err == nil {
+		return m.child.Reconcile(credentials.WithIdentities(ctx, id))
+	}
+	if !m.optional {
 		return base.Result{State: base.Blocked, Message: err.Error()}, nil
 	}
-	id, err := parseIdentity(file)
-	file.Close()
-	if err != nil {
-		return base.Result{State: base.Blocked, Message: m.path + ": " + err.Error()}, nil
+	if !os.IsNotExist(err) {
+		slog.WarnContext(ctx, "Cannot load optional age identity", "error", err)
 	}
-	return m.child.Reconcile(credentials.WithIdentities(ctx, id))
+	// Never fall back to inherited access when the mount disappears.
+	return m.child.Reconcile(credentials.WithIdentities(ctx))
+}
+
+func readMount(path string) (age.Identity, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	id, err := parseIdentity(file)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return id, nil
 }
 
 // Resources maintains only the Identity CRD, without unlocking any identities.

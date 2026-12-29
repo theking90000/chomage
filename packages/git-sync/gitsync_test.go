@@ -3,7 +3,6 @@ package gitsync
 import (
 	"context"
 	"encoding/base64"
-	"os"
 	"testing"
 
 	"filippo.io/age"
@@ -132,7 +131,7 @@ func TestCredentials(t *testing.T) {
 	var host server.Reconciler
 	defer host.Destroy()
 	var store inventory
-	tree := compose.Sequential{compose.Group{credentials.New(), New("")}, &store}
+	tree := compose.Sequential{compose.Group{credentials.New(), New()}, &store}
 	for _, want := range []base.State{base.Pending, base.Converged} {
 		result, err := host.Reconcile(server.WithChild(t.Context(), tree))
 		if err != nil || result.State != want {
@@ -160,7 +159,7 @@ func TestCredentials(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := reconciler{identityPath: t.TempDir() + "/identity"}
+	r := reconciler{}
 	api := fake.NewSimpleDynamicClient(runtime.NewScheme(), obj)
 	pass := func(want base.State) {
 		t.Helper()
@@ -169,10 +168,23 @@ func TestCredentials(t *testing.T) {
 			t.Fatalf("want %v, got %+v, %v", want, result, err)
 		}
 	}
-	pass(base.Blocked)
-	if err := os.WriteFile(r.identityPath, []byte(id.String()), 0600); err != nil {
+	// An unavailable identity blocks only the declaration that needs it.
+	public := syncObject("public")
+	public.SetUID("public-uid")
+	public.SetResourceVersion("1")
+	if _, err := api.Resource(syncs).Create(ctx, public, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
+	pass(base.Pending)
+	pass(base.Pending)
+	pass(base.Blocked)
+	if _, err := api.Resource(kustomizations).Namespace(namespace).Get(ctx, "public", metav1.GetOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := api.Resource(repositories).Namespace(namespace).Get(ctx, "private", metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Fatal("private sync proceeded without credentials")
+	}
+	ctx = credentials.WithIdentities(ctx, id)
 	pass(base.Blocked)
 
 	creds := client.Resource(schema.GroupVersionResource{Group: "credentials.chomage.dev", Version: "v1", Resource: "credentials"})
@@ -214,6 +226,8 @@ func TestCredentials(t *testing.T) {
 			t.Fatal("missing or stale SSH data")
 		}
 	}
+	ctx = store.ctx
+	pass(base.Blocked)
 	unstructured.RemoveNestedField(obj.Object, "spec", "credentials")
 	if _, err := api.Resource(syncs).Update(ctx, obj, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
