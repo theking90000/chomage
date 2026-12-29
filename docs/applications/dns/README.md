@@ -45,21 +45,26 @@ references on all existing Domains before upgrading.
 
 ## Access and rotation
 
-The controller requests each referenced Credential through annotations
-on its dedicated Kubernetes Secret. The cluster operator decrypts and
-fills the requested keys. DNS can get and patch only that Secret. It can
-also list and watch Domains and DNSBindings, update their status, and
-get and watch Edges cluster-wide.
+DNS creates one Secret per Domain in the installation namespace, even
+when several Domains reference the same Credential. For example, Domain
+`example.com` owns Secret `dns-example.com`. For names too long for the
+prefix, DNS uses the Domain UID instead. The operator reads the
+`credentials.chomage.dev/provider` annotation and fills `data.provider`.
+
+The DNS service account can get, create and delete Secrets throughout
+the installation namespace. DNS checks ownership before using or deleting
+a Secret. It can also list and watch Domains and DNSBindings, update
+their status, and get and watch Edges cluster-wide.
 
 **Restrict Domain writes to trusted operators.** A Domain writer can
 request any Credential the operator can decrypt. Protect access to the
-DNS service account and its Secret accordingly. Binding writers can
+DNS service account and its Secrets accordingly. Binding writers can
 publish records in declared zones. Use zone-scoped provider tokens and
 one DNS installation per cluster.
 
 To rotate a token, update the encrypted Credential or point the Domain
-at a new one. DNS removes the projected key when the last live Domain
-stops referencing it. Deleting a Credential alone can leave a previously
+at a new one. Changing the reference replaces that Domain's Secret.
+Kubernetes removes the Secret when its owning Domain is deleted. Deleting a Credential alone can leave a previously
 projected value in place. Revoke obsolete tokens with the provider.
 
 ## Verify and troubleshoot

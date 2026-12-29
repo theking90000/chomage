@@ -20,14 +20,14 @@ func TestDNSWatchAndPolling(t *testing.T) {
 		defer cancel()
 		client := fake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
 			domains: "DomainList", bindings: "DNSBindingList",
-		}, testSecret())
+		})
 		streams := map[schema.GroupVersionResource]*watch.RaceFreeFakeWatcher{
 			domains: watch.NewRaceFreeFake(), bindings: watch.NewRaceFreeFake(), edges: watch.NewRaceFreeFake(),
 		}
 		client.PrependWatchReactor("*", func(a ktesting.Action) (bool, watch.Interface, error) {
 			return true, streams[a.GetResource()], nil
 		})
-		go dnsController.Run(ctx, reconciler{client: client, namespace: "system", secret: "dns-providers"}, client)
+		go dnsController.Run(ctx, reconciler{client: client, namespace: "system"}, client)
 		check := func(want int) {
 			t.Helper()
 			synctest.Wait()

@@ -5,10 +5,11 @@ updates, including status. Each pass lists Domains and DNSBindings and reads
 referenced Edges. The 30-second fallback checks for drift and stale observations
 even when no events arrive.
 
-The chart creates one empty Secret and grants DNS get and patch on that
-Secret by name. DNS reconciles `credentials.chomage.dev/` annotations from
-active Domains. The operator fills the keys using its existing Secret
-reconciler. DNS removes a key when its last Domain stops referencing it.
+DNS creates one Secret per Domain in the release namespace. The operator
+fills `data.provider` from the `credentials.chomage.dev/provider` annotation.
+DNS replaces the Secret when the reference changes. Kubernetes garbage
+collects the Secret when its owning Domain is deleted.
+
 A short-lived child of the same executable initializes the ExternalDNS
 provider per zone. The parent supplies only that provider's environment
 and exchanges JSON over pipes. Each pass reads the provider and checks

@@ -39,9 +39,9 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	c := reconciler{client: client, namespace: os.Getenv("POD_NAMESPACE"), secret: os.Getenv("PROVIDER_SECRET"), run: runProvider}
-	if c.namespace == "" || c.secret == "" {
-		log.Fatal("POD_NAMESPACE and PROVIDER_SECRET are required")
+	c := reconciler{client: client, namespace: os.Getenv("POD_NAMESPACE"), run: runProvider}
+	if c.namespace == "" {
+		log.Fatal("POD_NAMESPACE is required")
 	}
 	if err := dnsController.Run(ctx, c, watches); err != nil && ctx.Err() == nil {
 		log.Fatal(err)
@@ -60,9 +60,9 @@ var dnsController = controller.Config{
 }
 
 type reconciler struct {
-	client            dynamic.Interface
-	namespace, secret string
-	run               func(context.Context, zone, []byte) string
+	client    dynamic.Interface
+	namespace string
+	run       func(context.Context, zone, []byte) string
 }
 
 type zone struct {
@@ -105,8 +105,7 @@ func (c reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 		all[d.GetName()] = d
 	}
 	byDomain := map[string][]*u.Unstructured{}
-	projection, err := c.project(ctx, ds.Items)
-	failures := []error{err}
+	var failures []error
 	for i := range bs.Items {
 		obj := &bs.Items[i]
 		if obj.GetDeletionTimestamp() != nil {
@@ -124,7 +123,7 @@ func (c reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 		if d.GetDeletionTimestamp() != nil {
 			continue
 		}
-		failures = append(failures, c.syncDomain(ctx, d, byDomain[name], projection))
+		failures = append(failures, c.syncDomain(ctx, d, byDomain[name]))
 	}
 	if err := errors.Join(failures...); err != nil {
 		return base.Result{}, err
@@ -169,7 +168,7 @@ func (c reconciler) status(ctx context.Context, gvr schema.GroupVersionResource,
 	return nil
 }
 
-func (c reconciler) syncDomain(ctx context.Context, d *u.Unstructured, objects []*u.Unstructured, projection *u.Unstructured) error {
+func (c reconciler) syncDomain(ctx context.Context, d *u.Unstructured, objects []*u.Unstructured) error {
 	var failures []error
 	name := d.GetName()
 	z := zone{Name: name, Provider: field(d, "spec", "provider"), Credential: field(d, "spec", "credentials")}
@@ -199,8 +198,8 @@ func (c reconciler) syncDomain(ctx context.Context, d *u.Unstructured, objects [
 		}
 		z.Bindings = append(z.Bindings, b)
 	}
-	reason := c.publish(ctx, z, projection)
-	failures = append(failures, c.status(ctx, domains, d, reason, nil))
+	reason, err := c.publish(ctx, d, z)
+	failures = append(failures, err, c.status(ctx, domains, d, reason, nil))
 	for i, b := range z.Bindings {
 		var verified map[string]any
 		if reason != "Ready" {

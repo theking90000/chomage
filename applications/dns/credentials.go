@@ -2,112 +2,78 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
-	"encoding/json"
 	"fmt"
-	"strings"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	u "k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/validation"
 )
 
 var secrets = schema.GroupVersionResource{Version: "v1", Resource: "secrets"}
 
-const credentialPrefix = "credentials.chomage.dev/"
+const providerAnnotation = "credentials.chomage.dev/provider"
 
-// Credential names can exceed the annotation key limit. Keep the chart's
-// original key format so an upgrade can reuse matching projections.
-func credentialKey(name string) string {
-	return fmt.Sprintf("%x", sha256.Sum256([]byte(name)))[:40]
-}
-
-func providerKey(key string) bool {
-	if len(key) != 40 {
-		return false
+// The Domain owns the Secret. DNS declares the reference and the operator
+// supplies data.provider. Wait for a fresh read after every declaration change.
+func (c reconciler) publish(ctx context.Context, d *u.Unstructured, z zone) (string, error) {
+	if len(validation.IsDNS1123Subdomain(z.Credential)) != 0 {
+		return "InvalidCredential", nil
 	}
-	_, err := hex.DecodeString(key)
-	return err == nil
-}
-
-// DNS owns requests on its dedicated Secret. The operator's Secret reconciler
-// fills the requested keys and rotates the values independently.
-func (c reconciler) project(ctx context.Context, list []u.Unstructured) (*u.Unstructured, error) {
-	want := map[string]string{}
-	for i := range list {
-		d := &list[i]
-		name := field(d, "spec", "credentials")
-		if d.GetDeletionTimestamp() == nil && len(validation.IsDNS1123Subdomain(name)) == 0 {
-			want[credentialKey(name)] = name
-		}
+	name := "dns-" + z.Name
+	if len(name) > validation.DNS1123SubdomainMaxLength {
+		name = "dns-" + string(d.GetUID())
 	}
 	api := c.client.Resource(secrets).Namespace(c.namespace)
-	secret, err := api.Get(ctx, c.secret, metav1.GetOptions{})
-	if err != nil {
-		return nil, fmt.Errorf("get Secret %s/%s: %s", c.namespace, c.secret, apierrors.ReasonForError(err))
+	failure := func(op string, err error) (string, error) {
+		// API errors can include the Secret body.
+		return "CredentialUnavailable", fmt.Errorf("%s Secret %s/%s: %s", op, c.namespace, name, apierrors.ReasonForError(err))
 	}
-	if secret.GetDeletionTimestamp() != nil {
-		return nil, fmt.Errorf("Secret %s/%s is terminating", c.namespace, c.secret)
-	}
-	current := secret.GetAnnotations()
-	annotations, remove := map[string]any{}, map[string]any{}
-	for key, name := range want {
-		if current[credentialPrefix+key] != name {
-			annotations[credentialPrefix+key] = name
+	s, err := api.Get(ctx, name, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		s = &u.Unstructured{}
+		s.SetAPIVersion("v1")
+		s.SetKind("Secret")
+		s.SetNamespace(c.namespace)
+		s.SetName(name)
+		s.SetAnnotations(map[string]string{providerAnnotation: z.Credential})
+		s.SetOwnerReferences([]metav1.OwnerReference{{
+			APIVersion: d.GetAPIVersion(), Kind: d.GetKind(), Name: z.Name, UID: d.GetUID(), Controller: new(true),
+		}})
+		if _, err := api.Create(ctx, s, metav1.CreateOptions{}); err != nil {
+			return failure("create", err)
 		}
+		return "CredentialUnavailable", nil
 	}
-	for a := range current {
-		if key, ok := strings.CutPrefix(a, credentialPrefix); ok && providerKey(key) && want[key] == "" {
-			annotations[a] = nil
-		}
-	}
-	// Never reuse unverified data after a reference change. Also clear
-	// orphaned keys when Helm removes legacy annotations on upgrade.
-	data, _, _ := u.NestedFieldNoCopy(secret.Object, "data")
-	values, _ := data.(map[string]any)
-	for key := range values {
-		if providerKey(key) && (want[key] == "" || current[credentialPrefix+key] != want[key]) {
-			remove[key] = nil
-		}
-	}
-	if len(annotations) == 0 && len(remove) == 0 {
-		return secret, nil
-	}
-	patch, err := json.Marshal(map[string]any{
-		"metadata": map[string]any{"resourceVersion": secret.GetResourceVersion(), "annotations": annotations},
-		"data":     remove,
-	})
 	if err != nil {
-		return nil, err
+		return failure("get", err)
 	}
-	secret, err = api.Patch(ctx, c.secret, types.MergePatchType, patch, metav1.PatchOptions{})
-	if err != nil {
-		return nil, fmt.Errorf("patch Secret %s/%s: %s", c.namespace, c.secret, apierrors.ReasonForError(err))
+	if s.GetDeletionTimestamp() != nil {
+		return "CredentialUnavailable", nil
 	}
-	return secret, nil
-}
-
-func (c reconciler) publish(ctx context.Context, z zone, secret *u.Unstructured) string {
-	if len(validation.IsDNS1123Subdomain(z.Credential)) != 0 {
-		return "InvalidCredential"
+	if !metav1.IsControlledBy(s, d) {
+		return "CredentialUnavailable", fmt.Errorf("Secret %s/%s is not owned by Domain/%s", c.namespace, name, z.Name)
 	}
-	key := credentialKey(z.Credential)
-	if secret == nil || field(secret, "metadata", "annotations", credentialPrefix+key) != z.Credential {
-		return "CredentialUnavailable"
+	if s.GetAnnotations()[providerAnnotation] != z.Credential {
+		// Never reuse a previous credential while the operator fills the new one.
+		// Guard against deletion of a replacement or a concurrent update.
+		uid, version := s.GetUID(), s.GetResourceVersion()
+		opts := metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid, ResourceVersion: &version}}
+		if err := api.Delete(ctx, name, opts); err != nil && !apierrors.IsNotFound(err) {
+			return failure("delete", err)
+		}
+		return "CredentialUnavailable", nil
 	}
-	encoded := field(secret, "data", key)
+	encoded := field(s, "data", "provider")
 	if encoded == "" {
-		return "CredentialUnavailable"
+		return "CredentialUnavailable", nil
 	}
 	data, err := base64.StdEncoding.DecodeString(encoded)
 	defer clear(data)
 	if err != nil {
-		return "InvalidCredential"
+		return "InvalidCredential", nil
 	}
-	return c.run(ctx, z, data)
+	return c.run(ctx, z, data), nil
 }

@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/base64"
 	"slices"
 	"testing"
 
@@ -24,19 +23,11 @@ func TestControllerOwnership(t *testing.T) {
 		"metadata": map[string]any{"name": "web", "generation": int64(1)},
 		"spec":     map[string]any{"name": "WWW.example.com.", "record": map[string]any{"type": "A", "value": "203.0.113.1"}},
 	}}
-	secret := testSecret()
-	key := credentialKey("example-dns")
-	secret.SetAnnotations(map[string]string{credentialPrefix + key: "example-dns"})
-	secret.Object["data"] = map[string]any{key: base64.StdEncoding.EncodeToString([]byte("test"))}
-	client := fake.NewSimpleDynamicClient(runtime.NewScheme(), domain, obj, secret)
+	client := fake.NewSimpleDynamicClient(runtime.NewScheme(), domain, obj)
 	p := &fakeDNS{records: []*endpoint.Endpoint{endpoint.NewEndpoint("www.example.com", "A", "192.0.2.1")}}
-	failed := false
-	c := reconciler{client: client, namespace: "system", secret: "dns-providers", run: func(ctx context.Context, z zone, data []byte) string {
+	c := reconciler{client: client, namespace: "system", run: func(ctx context.Context, z zone, data []byte) string {
 		if string(data) != "test" || z.Name != "example.com" || z.Credential != "example-dns" || z.Provider != "ovh" {
 			t.Fatal(z)
-		}
-		if failed {
-			return "CredentialUnavailable"
 		}
 		return reconcile(ctx, p, z)
 	}}
@@ -64,6 +55,8 @@ func TestControllerOwnership(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	pass("CredentialUnavailable", "192.0.2.1")
+	fillProvider(t, c, "example.com", "test")
 	pass("Published", "192.0.2.1", "203.0.113.1")
 	client.ClearActions()
 	got := pass("Published", "192.0.2.1", "203.0.113.1")
@@ -73,9 +66,9 @@ func TestControllerOwnership(t *testing.T) {
 		}
 	}
 	change(got, "203.0.113.2")
-	failed = true
+	fillProvider(t, c, "example.com", "")
 	pass("CredentialUnavailable", "192.0.2.1", "203.0.113.1")
-	failed = false
+	fillProvider(t, c, "example.com", "test")
 	got = pass("Published", "192.0.2.1", "203.0.113.2")
 	delete(got.Object, "status")
 	change(got, "203.0.113.3")
@@ -84,11 +77,4 @@ func TestControllerOwnership(t *testing.T) {
 		t.Fatal(err)
 	}
 	pass("DomainUnavailable", "192.0.2.1", "203.0.113.2", "203.0.113.3")
-}
-
-func testSecret() *u.Unstructured {
-	return &u.Unstructured{Object: map[string]any{
-		"apiVersion": "v1", "kind": "Secret",
-		"metadata": map[string]any{"namespace": "system", "name": "dns-providers", "resourceVersion": "1"},
-	}}
 }
