@@ -101,3 +101,31 @@ test("find the Edge resource beside its installation guide", async ({
     article.getByRole("link", { name: "Edge", exact: true }),
   ).toHaveAttribute("href", "/docs/applications/edge/edge");
 });
+
+test("open DNS and find both CRDs in navigation and search", async ({
+  page,
+}) => {
+  await page.goto("/docs/applications");
+  const dns = page
+    .getByRole("navigation", { name: "Documentation" })
+    .getByRole("group", { name: "DNS", exact: true });
+  await dns.getByRole("link", { name: "DNS", exact: true }).click();
+  await expect(page).toHaveURL(/\/docs\/applications\/dns$/);
+  for (const [kind, slug] of [
+    ["Domain", "domain"],
+    ["DNSBinding", "dns-binding"],
+  ]) {
+    const url = "/docs/applications/dns/" + slug;
+    await expect(
+      dns.getByRole("link", { name: kind + " CRD" }),
+    ).toHaveAttribute("href", url);
+    await expect(page.locator("html")).toHaveClass(/paused/);
+    await page.getByRole("button", { name: /Search docs/ }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("searchbox").fill(kind + " CRD");
+    await expect(
+      dialog.getByRole("link", { name: new RegExp("^" + kind + " CRD") }),
+    ).toHaveAttribute("href", url);
+    await dialog.getByRole("button", { name: "Close" }).click();
+  }
+});

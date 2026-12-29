@@ -1,0 +1,66 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: dnsbindings.dns.chomage.dev
+spec:
+  group: dns.chomage.dev
+  scope: Cluster
+  names:
+    kind: DNSBinding
+    plural: dnsbindings
+    singular: dnsbinding
+  versions:
+    - name: v1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - {name: Host, type: string, jsonPath: .spec.name}
+        - {name: Domain, type: string, jsonPath: .status.domain}
+        - {name: Reason, type: string, jsonPath: .status.reason}
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          properties:
+            spec:
+              type: object
+              required: [name]
+              oneOf:
+                - required: [edge]
+                - required: [record]
+              properties:
+                name:
+                  type: string
+                  maxLength: 253
+                  pattern: '^(\*\.)?([a-zA-Z0-9_-]{1,63}\.)*[a-zA-Z0-9_-]{1,63}\.?$'
+                ttl: {type: integer, minimum: 1, maximum: 2147483647}
+                edge:
+                  type: string
+                  maxLength: 253
+                  pattern: '^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$'
+                record:
+                  type: object
+                  required: [type, value]
+                  properties:
+                    type: {type: string, enum: [A, AAAA, TXT, CNAME, MX, SRV, NS]}
+                    value: {type: string, minLength: 1}
+            status:
+              type: object
+              properties:
+                reason: {type: string}
+                domain: {type: string}
+                domainUID: {type: string}
+                domainGeneration: {type: integer, format: int64}
+                name: {type: string}
+                observedGeneration: {type: integer, format: int64}
+                records:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      type: {type: string}
+                      value: {type: string}
+                      machine: {type: string}
+                      owned: {type: boolean}

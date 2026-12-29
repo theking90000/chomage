@@ -40,6 +40,7 @@ const groups = {
     "docs/applications/git-editor.md",
     "docs/applications/auto-updater.md",
     application("edge"),
+    application("dns"),
   ],
   "Resource API": [
     "docs/resources/README.md",

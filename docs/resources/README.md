@@ -4,6 +4,9 @@ Each resource describes one part of your installation. Use the same name to refe
 
 [Edge](../applications/edge/edge.md) groups selected node addresses for consumers such as DNS.
 
+[Domain](../applications/dns/domain.md) selects an existing DNS zone and its provider.
+[DNSBinding](../applications/dns/dns-binding.md) publishes one value or follows an Edge.
+
 ## One server
 
 In the examples, `node01` is a server at home. Its [enrollment](talos.chomage.dev/talos-enrollment.md) brings together three choices.
