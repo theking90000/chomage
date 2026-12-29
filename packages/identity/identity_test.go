@@ -124,27 +124,6 @@ func TestIdentityScopeAndRotation(t *testing.T) {
 		t.Fatal("invalid mount did not block the child")
 	}
 
-	// A missing or malformed optional key grants no access. A later projection
-	// takes effect without restarting, and removal drops access on the next pass.
-	optional := OptionalMounted(path, &pod)
-	for _, value := range []string{"invalid", key.String(), ""} {
-		if value == "" {
-			check(os.Remove(path))
-		} else {
-			check(os.WriteFile(path, []byte(value), 0600))
-		}
-		pod.ctx = nil
-		result, err := optional.Reconcile(child.ctx)
-		check(err)
-		if pod.ctx == nil || result.State != base.Converged {
-			t.Fatal("optional mount blocked the child")
-		}
-		_, err = credentials.Resolve(pod.ctx, ref)
-		if (err == nil) != (value == key.String()) {
-			t.Fatal("unexpected access after mount change")
-		}
-	}
-
 	// A changed declaration cannot reuse the previous unlock.
 	obj.Object["spec"] = map[string]any{"encryptionMode": "passphrase", "identity": "invalid"}
 	obj, err = api.Resource(identities).Update(ctx, obj, metav1.UpdateOptions{})

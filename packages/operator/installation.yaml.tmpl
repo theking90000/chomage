@@ -59,7 +59,6 @@ spec:
         - name: identity
           secret:
             secretName: chomage-identity
-            optional: true
             items:
               - key: {{ printf "%q" .Identity }}
                 path: identity

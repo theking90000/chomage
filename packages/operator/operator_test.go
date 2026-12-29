@@ -75,10 +75,6 @@ func TestPublicationAndSelfUpdate(t *testing.T) {
 	if len(volumes) != 1 {
 		t.Fatal("missing identity mount")
 	}
-	optional, _, err := unstructured.NestedBool(volumes[0].(map[string]any), "secret", "optional")
-	if err != nil || !optional {
-		t.Fatal("missing identity Secret would prevent Pod startup")
-	}
 	tolerations, _, _ := unstructured.NestedSlice(deployment.Object, "spec", "template", "spec", "tolerations")
 	if len(tolerations) != 1 || tolerations[0].(map[string]any)["key"] != "node-role.kubernetes.io/control-plane" ||
 		tolerations[0].(map[string]any)["effect"] != "NoSchedule" {

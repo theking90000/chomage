@@ -39,7 +39,7 @@ func main() {
 		network.Resources(),
 		talosenrollment.Resources(),
 		flux.New(),
-		identity.OptionalMounted("/var/run/chomage/identity", gitsync.New()),
+		gitsync.New(),
 	})
 	if err := runner.RunContinuously(ctx, root, 30*time.Second, 5*time.Minute); err != nil && ctx.Err() == nil {
 		log.Fatal(err)
