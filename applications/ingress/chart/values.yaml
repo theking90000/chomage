@@ -1,0 +1,3 @@
+image: ""
+envoyImage: envoyproxy/envoy:v1.37.2
+concurrency: 2

@@ -17,6 +17,7 @@ var integrations = map[string]integration{
 	"certs":        {Add: addCerts, Doctor: doctorCerts},
 	"dns":          {Add: addDNS, Doctor: doctorDNS},
 	"edge":         {Add: addEdge, Doctor: doctorEdge},
+	"ingress":      {Add: addIngress, Doctor: doctorIngress},
 	"operator":     {NeedsIdentity: true, Add: addOperator, Doctor: doctorOperator},
 	"git-editor":   {NeedsIdentity: true, Add: addGitEditor, Doctor: doctorGitEditor},
 }

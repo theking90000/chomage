@@ -1,0 +1,240 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"slices"
+	"sync"
+
+	_ "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/router/v3"
+	_ "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/listener/tls_inspector/v3"
+	_ "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/network/http_connection_manager/v3"
+
+	cluster "github.com/envoyproxy/go-control-plane/envoy/config/cluster/v3"
+	listener "github.com/envoyproxy/go-control-plane/envoy/config/listener/v3"
+	transport "github.com/envoyproxy/go-control-plane/envoy/extensions/transport_sockets/tls/v3"
+	"github.com/envoyproxy/go-control-plane/pkg/cache/types"
+	cache "github.com/envoyproxy/go-control-plane/pkg/cache/v3"
+	xds "github.com/envoyproxy/go-control-plane/pkg/resource/v3"
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
+)
+
+// Real cluster names always include a namespace, service and port.
+// This name deliberately has no CDS entry so Envoy returns 500 for its share.
+const invalidBackend = "invalid-backend"
+
+type backend struct {
+	name    string
+	targets []object
+	local   map[string][]object
+}
+
+type rule struct {
+	path     string
+	exact    bool
+	backends []backend
+	weights  []int32
+}
+
+type site struct {
+	secret    string
+	host      string
+	rules     []rule
+	tls       bool
+	cert, key []byte
+}
+
+type machine map[string][]site // address -> virtual hosts
+
+func socket(ip string, port int32) object {
+	return object{"socket_address": object{"address": ip, "port_value": port}}
+}
+
+func (r rule) route() object {
+	match := object{}
+	switch {
+	case r.exact:
+		match["path"] = r.path
+	case r.path == "/":
+		match["prefix"] = "/"
+	default:
+		match["path_separated_prefix"] = r.path
+	}
+	var weighted []object
+	for i, b := range r.backends {
+		weighted = append(weighted, object{"name": b.name, "weight": r.weights[i]})
+	}
+	return object{"match": match, "route": object{"cluster_not_found_response_code": "INTERNAL_SERVER_ERROR", "weighted_clusters": object{"clusters": weighted}, "timeout": "0s"}}
+}
+
+func virtualHost(s site, redirect bool) object {
+	var routes []object
+	if redirect {
+		routes = []object{{"match": object{"prefix": "/"}, "redirect": object{"https_redirect": true, "response_code": "PERMANENT_REDIRECT"}}}
+	} else {
+		for _, r := range s.rules {
+			routes = append(routes, r.route())
+		}
+	}
+	return object{"name": s.host, "domains": []string{s.host}, "routes": routes}
+}
+
+const typePrefix = "type.googleapis.com/envoy.extensions."
+
+func chain(hosts []object) object {
+	hcm := object{
+		"@type":       typePrefix + "filters.network.http_connection_manager.v3.HttpConnectionManager",
+		"stat_prefix": "ingress", "use_remote_address": true, "normalize_path": true,
+		"route_config": object{"name": "http", "ignore_port_in_host_matching": true, "validate_clusters": false, "virtual_hosts": hosts},
+		"http_filters": []object{{"name": "envoy.filters.http.router", "typed_config": object{"@type": typePrefix + "filters.http.router.v3.Router"}}},
+	}
+	return object{"filters": []object{{"name": "envoy.filters.network.http_connection_manager", "typed_config": hcm}}}
+}
+
+func secureChain(s site) object {
+	c := chain([]object{virtualHost(s, false)})
+	c["filter_chain_match"] = object{"server_names": []string{s.host}}
+	c["transport_socket"] = object{"name": "envoy.transport_sockets.tls", "typed_config": object{
+		"@type": typePrefix + "transport_sockets.tls.v3.DownstreamTlsContext",
+		"common_tls_context": object{"alpn_protocols": []string{"h2", "http/1.1"},
+			"tls_certificate_sds_secret_configs": []object{{"name": s.secret, "sds_config": object{"ads": object{}, "resource_api_version": "V3"}}}},
+	}}
+	return c
+}
+
+// Encode the Envoy API's typed extension configs through its protobuf JSON
+// mapping. Validate before replacing a node's last usable snapshot.
+func (m machine) snapshot(node string) (*cache.Snapshot, error) {
+	resources := map[string][]types.Resource{xds.ClusterType: nil, xds.ListenerType: nil, xds.SecretType: nil}
+	hash := sha256.New()
+	add := func(kind string, config object, msg interface {
+		proto.Message
+		ValidateAll() error
+	}) error {
+		data, err := json.Marshal(config)
+		if err != nil {
+			return err
+		}
+		if err = protojson.Unmarshal(data, msg); err != nil {
+			return fmt.Errorf("decode %s: %w", kind, err)
+		}
+		if err = msg.ValidateAll(); err != nil {
+			return fmt.Errorf("invalid %s: %w", kind, err)
+		}
+		hash.Write(data)
+		resources[kind] = append(resources[kind], msg)
+		return nil
+	}
+	clusters := map[string]backend{}
+	keys := map[string]site{}
+	for _, ip := range slices.Sorted(maps.Keys(m)) {
+		var hosts, secure []object
+		for _, s := range m[ip] {
+			hosts = append(hosts, virtualHost(s, s.tls))
+			if s.tls {
+				if len(s.key) == 0 {
+					continue
+				}
+				secure = append(secure, secureChain(s))
+				keys[s.secret] = s
+			}
+			for _, r := range s.rules {
+				for _, b := range r.backends {
+					if b.name != invalidBackend {
+						clusters[b.name] = b
+					}
+				}
+			}
+		}
+		if err := add(xds.ListenerType, object{"name": ip + "/http", "address": socket(ip, 80), "filter_chains": []object{chain(hosts)}}, &listener.Listener{}); err != nil {
+			return nil, err
+		}
+		if len(secure) > 0 {
+			if err := add(xds.ListenerType, object{"name": ip + "/https", "address": socket(ip, 443), "filter_chains": secure,
+				"listener_filters": []object{{"name": "envoy.filters.listener.tls_inspector", "typed_config": object{"@type": typePrefix + "filters.listener.tls_inspector.v3.TlsInspector"}}}}, &listener.Listener{}); err != nil {
+				return nil, err
+			}
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(clusters)) {
+		targets := clusters[name].targets
+		if local := clusters[name].local; local != nil {
+			targets = local[node]
+		}
+		if err := add(xds.ClusterType, object{"name": name, "type": "STATIC", "connect_timeout": "5s", "load_assignment": object{
+			"cluster_name": name, "endpoints": []object{{"lb_endpoints": targets}},
+		}}, &cluster.Cluster{}); err != nil {
+			return nil, err
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(keys)) {
+		s := keys[name]
+		if err := add(xds.SecretType, object{"name": name, "tls_certificate": object{
+			"certificate_chain": object{"inline_bytes": s.cert}, "private_key": object{"inline_bytes": s.key},
+		}}, &transport.Secret{}); err != nil {
+			return nil, err
+		}
+	}
+	return cache.NewSnapshot(fmt.Sprintf("%x", hash.Sum(nil)), resources)
+}
+
+func (r *reconciler) publish(ctx context.Context, nodes map[string]machine) error {
+	// A connected node that lost its last route must receive explicit empty lists.
+	for _, name := range append(r.cache.GetStatusKeys(), r.previous...) {
+		if nodes[name] == nil {
+			nodes[name] = machine{}
+		}
+	}
+	r.previous = slices.Collect(maps.Keys(nodes))
+	for name, m := range nodes {
+		snapshot, err := m.snapshot(name)
+		if err != nil {
+			return err
+		}
+		old, _ := r.cache.GetSnapshot(name)
+		if old != nil && old.GetVersion(xds.ListenerType) == snapshot.GetVersion(xds.ListenerType) {
+			continue
+		}
+		if err = r.cache.SetSnapshot(ctx, name, snapshot); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Track ACKs only for the lifetime of the authenticated stream. A reconnect
+// must establish its own evidence that the node accepted the current version.
+type streamState struct {
+	node     string
+	versions map[string]string
+}
+
+type acknowledgements struct {
+	sync.Mutex
+	streams map[*streamState]bool
+}
+
+func (r *reconciler) programmed(node string) bool {
+	snap, err := r.cache.GetSnapshot(node)
+	if err != nil {
+		return false
+	}
+	r.acks.Lock()
+	defer r.acks.Unlock()
+	for stream := range r.acks.streams {
+		if stream.node != node {
+			continue
+		}
+		if stream.versions[xds.ListenerType] != snap.GetVersion(xds.ListenerType) || stream.versions[xds.ClusterType] != snap.GetVersion(xds.ClusterType) {
+			continue
+		}
+		if len(snap.GetResources(xds.SecretType)) == 0 || stream.versions[xds.SecretType] == snap.GetVersion(xds.SecretType) {
+			return true
+		}
+	}
+	return false
+}
