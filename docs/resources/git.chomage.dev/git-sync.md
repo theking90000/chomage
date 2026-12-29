@@ -6,12 +6,12 @@ Use GitSync to have Flux fetch a branch over SSH and apply manifests from the re
 apiVersion: git.chomage.dev/v1
 kind: GitSync
 metadata:
-  name: grove
+  name: prod-sync
 spec:
-  url: ssh://git@example.org/team/grove.git
+  url: ssh://git@example.org/team/prod.git
   branch: main
   interval: 5m
-  credentials: grove-read
+  credentials: prod-deploy
 ```
 
 ## spec
@@ -40,11 +40,11 @@ Include a `password` string for a passphrase-protected key. The operator decrypt
 
 ## Progress and retries
 
-The operator creates a Flux GitRepository and Kustomization named `grove` in `flux-system`. Check their conditions to see the fetched revision and any apply errors.
+The operator creates a Flux GitRepository and Kustomization named `prod-sync` in `flux-system`. Check their conditions to see the fetched revision and any apply errors.
 
 ```sh
-kubectl -n flux-system describe gitrepository grove
-kubectl -n flux-system describe kustomization grove
+kubectl -n flux-system describe gitrepository prod-sync
+kubectl -n flux-system describe kustomization prod-sync
 ```
 
 If a manifest needs a CRD that is missing, the application can fail. Flux retries at the configured interval while Chomage continues reconciling other resources. Ensure the missing CRD can be installed independently. Flux does not wait for workload health, force replacements or prune resources removed from Git.
