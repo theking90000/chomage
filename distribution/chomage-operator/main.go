@@ -12,6 +12,7 @@ import (
 	"github.com/theking90000/chomage/packages/credentials"
 	"github.com/theking90000/chomage/packages/etcd"
 	"github.com/theking90000/chomage/packages/flux"
+	"github.com/theking90000/chomage/packages/git-sync"
 	"github.com/theking90000/chomage/packages/identity"
 	"github.com/theking90000/chomage/packages/incluster"
 	"github.com/theking90000/chomage/packages/kubernetes"
@@ -38,6 +39,7 @@ func main() {
 		network.Resources(),
 		talosenrollment.Resources(),
 		flux.New(),
+		gitsync.New("/var/run/chomage/identity"),
 	})
 	if err := runner.RunContinuously(ctx, root, 30*time.Second, 5*time.Minute); err != nil && ctx.Err() == nil {
 		log.Fatal(err)
