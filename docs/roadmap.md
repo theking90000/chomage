@@ -1,12 +1,11 @@
 # Roadmap
 
-**Next up — Credential rotation and revocation.** The milestones below show the proposed build
+**Next up — Auto Updater.** The milestones below show the proposed build
 order. Independent work can move ahead in parallel.
 
 ## 1. Update an application from Git
 
 - [x] **[Git Editor](applications/git-editor.md)** — Review and publish changes to a GitSync branch using a separate writer Credential.
-- [ ] **Credential rotation and revocation** — Integrate with supported providers to issue replacement credentials and revoke credentials at the source.
 - [ ] **Auto Updater** — Use Flux to track a version, a semantic version range or a moving tag. Write the selected image digest to Git and let GitSync pick it up.
 
 ## 2. Make the application reachable
@@ -33,4 +32,7 @@ order. Independent work can move ahead in parallel.
 
 **Ongoing — Application integrations** — Add support for applications as the capabilities they need become available.
 
-**Much later**, introduce Always Auth to enforce access to cluster components.
+### Much later
+
+- [ ] **Always Auth** — Enforce access to cluster components.
+- [ ] **Credential rotation and revocation** — Integrate with supported providers to issue replacement credentials and revoke credentials at the source.
