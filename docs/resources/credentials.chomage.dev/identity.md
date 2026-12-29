@@ -19,15 +19,15 @@ spec:
 
 | Field | Type | Contract |
 | --- | --- | --- |
-| `encryptionMode` | `string` | Required. `passphrase` or `none`. |
-| `identity` | `string` | Required. One age private identity, protected according to `encryptionMode`. |
+| `encryptionMode` | `string` | Required. Declares the existing format of `spec.identity`. Changing this field never encrypts or rewrites the key. |
+| `identity` | `string` | Required. One age private identity in the declared format. |
 
 ## Encryption modes
 
 | Mode | Format of `spec.identity` |
 | --- | --- |
-| `passphrase` | ASCII-armored, passphrase-encrypted age file containing the identity. |
-| `none` | Plaintext age identity. Every reader of the resource or its history can use the key. |
+| `passphrase` | An ASCII-armored age file already encrypted with a passphrase using age’s scrypt recipient. Chomage uses the supplied passphrase to decrypt it. |
+| `none` | Chomage reads the age identity as plaintext. Every reader of the resource or its history can use the key. |
 
 ```text
 Identity/personal
