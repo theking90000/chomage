@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"regexp"
 	"strings"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -21,6 +22,7 @@ import (
 const namespace = "chomage-system"
 
 var (
+	chartDigest  = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
 	group        = schema.GroupVersion{Group: "packages.chomage.dev", Version: "v1"}
 	packages     = group.WithResource("packages")
 	repositories = group.WithResource("repositories")
@@ -105,6 +107,10 @@ func field(obj *unstructured.Unstructured, path ...string) string {
 
 func install(ctx context.Context, client dynamic.Interface, pkg *unstructured.Unstructured) (base.Result, error) {
 	name := pkg.GetName()
+	want := field(pkg, "spec", "digest")
+	if !chartDigest.MatchString(want) {
+		return base.Result{State: base.Blocked, Message: "Package/" + name + " requires a SHA-256 chart manifest digest"}, nil
+	}
 	ref := field(pkg, "spec", "repositoryRef", "name")
 	repo, err := client.Resource(repositories).Get(ctx, ref, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) || err == nil && repo.GetDeletionTimestamp() != nil {
@@ -117,7 +123,7 @@ func install(ctx context.Context, client dynamic.Interface, pkg *unstructured.Un
 	sourceSpec := map[string]any{
 		"interval":      "10m",
 		"url":           url,
-		"ref":           map[string]any{"tag": field(pkg, "spec", "version")},
+		"ref":           map[string]any{"digest": want},
 		"layerSelector": map[string]any{"mediaType": "application/vnd.cncf.helm.chart.content.v1.tar+gzip", "operation": "copy"},
 	}
 	if secret := pullSecret(repo); secret != "" {
@@ -142,14 +148,14 @@ func install(ctx context.Context, client dynamic.Interface, pkg *unstructured.Un
 	if err != nil || result.State != base.Converged {
 		return result, err
 	}
-	// A source tag or repository change need not change HelmRelease generation.
+	// A source digest or repository change need not change HelmRelease generation.
 	revision := field(source, "status", "artifact", "revision")
 	digest := revision
 	if _, suffix, ok := strings.Cut(revision, "@"); ok {
 		digest = suffix
 	}
-	if digest == "" || field(release, "status", "lastAttemptedRevisionDigest") != digest {
-		return waiting("HelmRelease/" + name + " is applying " + revision), nil
+	if digest != want || field(release, "status", "lastAttemptedRevisionDigest") != digest {
+		return waiting("HelmRelease/" + name + " is applying " + want), nil
 	}
 	return result, nil
 }

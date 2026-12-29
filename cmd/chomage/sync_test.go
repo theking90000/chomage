@@ -57,7 +57,7 @@ func TestAddSyncLater(t *testing.T) {
 	repo(t)
 	const pass = "test-password"
 	invoke(t, "init", "2", "", "", pass, pass, "", "n", "n", "y")
-	invoke(t, "operator add", "3", pass, "", "", "0.1.42", "n", "y")
+	invoke(t, "operator add", "3", pass, "", testRegistry(t), "main", "n", "y")
 	_, err := git(nil, "branch", "-m", "infra")
 	check(t, err)
 	_, err = git(nil, "remote", "add", "origin", "https://github.com/team/prod")

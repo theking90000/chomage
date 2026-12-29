@@ -1,6 +1,7 @@
 package chart
 
 import (
+	"strings"
 	"testing"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -16,6 +17,8 @@ func TestPackageLifecycle(t *testing.T) {
 	ctx := t.Context()
 	client := fake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{packages: "PackageList", repositories: "RepositoryList"})
 	const name = "chomage-operator"
+	one := "sha256:" + strings.Repeat("1", 64)
+	two := "sha256:" + strings.Repeat("2", 64)
 	create := func(gvr schema.GroupVersionResource, kind string, spec map[string]any) {
 		obj := &unstructured.Unstructured{Object: map[string]any{"spec": spec}}
 		obj.SetGroupVersionKind(group.WithKind(kind))
@@ -59,7 +62,7 @@ func TestPackageLifecycle(t *testing.T) {
 		}
 		t.Fatal("did not settle")
 	}
-	create(packages, "Package", map[string]any{"repositoryRef": map[string]any{"name": name}, "chart": name, "version": "1.0.0", "values": map[string]any{"identity": map[string]any{"credential": "key"}}})
+	create(packages, "Package", map[string]any{"repositoryRef": map[string]any{"name": name}, "chart": name, "digest": one, "values": map[string]any{"identity": map[string]any{"credential": "key"}}})
 	check(base.Blocked)
 	create(repositories, "Repository", map[string]any{"url": "oci://example.org/charts/", "secretRef": map[string]any{"name": "existing"}})
 	check(base.Unknown)
@@ -70,7 +73,7 @@ func TestPackageLifecycle(t *testing.T) {
 		}
 		obj.Object["status"] = map[string]any{"observedGeneration": obj.GetGeneration(), "conditions": []any{map[string]any{"type": "Ready", "status": "True"}}}
 		if gvr == sources {
-			unstructured.SetNestedField(obj.Object, "1.0.0@"+digest, "status", "artifact", "revision")
+			unstructured.SetNestedField(obj.Object, digest, "status", "artifact", "revision")
 		} else {
 			unstructured.SetNestedField(obj.Object, digest, "status", "lastAttemptedRevisionDigest")
 		}
@@ -79,13 +82,13 @@ func TestPackageLifecycle(t *testing.T) {
 	if field(get(sources), "spec", "secretRef", "name") != "existing" {
 		t.Fatal("missing external registry reference")
 	}
-	ready(sources, "sha256:one")
+	ready(sources, one)
 	check(base.Unknown)
 	release := get(releases)
 	if field(release, "spec", "values", "identity", "credential") != "key" || field(release, "spec", "chartRef", "name") != name {
 		t.Fatal(release)
 	}
-	ready(releases, "sha256:one")
+	ready(releases, one)
 	check(base.Converged)
 	client.ClearActions()
 	check(base.Converged)
@@ -100,7 +103,7 @@ func TestPackageLifecycle(t *testing.T) {
 	unstructured.SetNestedField(repo.Object, "encrypted", "spec", "credentialRef", "name")
 	update(repositories, repo)
 	pkg := get(packages)
-	unstructured.SetNestedField(pkg.Object, "2.0.0", "spec", "version")
+	unstructured.SetNestedField(pkg.Object, two, "spec", "digest")
 	unstructured.RemoveNestedField(pkg.Object, "spec", "values")
 	update(packages, pkg)
 	src := get(sources)
@@ -108,7 +111,7 @@ func TestPackageLifecycle(t *testing.T) {
 	update(sources, src)
 	check(base.Unknown)
 	src = get(sources)
-	if field(src, "spec", "url") != "oci://mirror.example.org/"+name || field(src, "spec", "ref", "tag") != "2.0.0" {
+	if field(src, "spec", "url") != "oci://mirror.example.org/"+name || field(src, "spec", "ref", "digest") != two || field(src, "spec", "ref", "tag") != "" {
 		t.Fatal(src)
 	}
 	auth := client.Resource(schema.GroupVersionResource{Version: "v1", Resource: "secrets"}).Namespace(namespace)
@@ -116,12 +119,14 @@ func TestPackageLifecycle(t *testing.T) {
 	if err != nil || secret.GetAnnotations()[registryAnnotation] != "encrypted" || !metav1.IsControlledBy(secret, repo) {
 		t.Fatal("missing registry credential request", err)
 	}
-	ready(sources, "sha256:two")
+	ready(sources, one)
+	check(base.Unknown)
+	ready(sources, two)
 	check(base.Unknown)
 	if field(get(releases), "spec", "values", "identity", "credential") != "" {
 		t.Fatal("stale values")
 	}
-	ready(releases, "sha256:two")
+	ready(releases, two)
 	check(base.Converged)
 	unstructured.RemoveNestedField(repo.Object, "spec", "credentialRef")
 	update(repositories, repo)

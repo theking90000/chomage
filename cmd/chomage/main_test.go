@@ -156,13 +156,14 @@ func TestSetup(t *testing.T) {
 	check(t, err)
 	known := "example.org " + string(ssh.MarshalAuthorizedKey(pub))
 	check(t, os.WriteFile(hosts, []byte(known), 0600))
-	s = invoke(t, "operator add", "4", pass, "", "", "0.1.42", "y", "ssh://git@example.org/owner/repo.git", "", "n", path, hosts, "y")
+	registry := testRegistry(t)
+	s = invoke(t, "operator add", "4", pass, "", registry, "main", "y", "ssh://git@example.org/owner/repo.git", "", "n", path, hosts, "y")
 	repo, err := s.Get(id("packages", "Repository", "official"))
 	check(t, err)
 	pkg, err := s.Get(id("packages", "Package", "chomage-operator"))
 	check(t, err)
 	fields := pkg.Spec()
-	if repo.Spec()["url"] != "oci://ghcr.io/theking90000/chomage" || fields["repositoryRef"].(spec)["name"] != "official" || fields["version"] != "0.1.42" || fields["chart"] != "chomage-operator" || fields["values"].(spec)["identity"].(spec)["credential"] != "prod-operator" {
+	if repo.Spec()["url"] != registry || fields["repositoryRef"].(spec)["name"] != "official" || fields["digest"] != testDigest || fields["version"] != nil || fields["chart"] != "chomage-operator" || fields["values"].(spec)["identity"].(spec)["credential"] != "prod-operator" {
 		t.Fatal("incorrect operator package")
 	}
 	sync, err := s.Get(id("git", "GitSync", "prod-sync"))
@@ -288,7 +289,7 @@ func TestGeneratedSSHKeys(t *testing.T) {
 	answers := []string{
 		"", "", pass, pass, "", "y",
 		"", "192.0.2.10", "", "y", "y", "",
-		"y", "", "", "0.1.42", "y", "ssh://git@example.org/owner/repo.git", "", "y", "y", "~/known_hosts", "y",
+		"y", "", testRegistry(t), "main", "y", "ssh://git@example.org/owner/repo.git", "", "y", "y", "~/known_hosts", "y",
 	}
 	var out bytes.Buffer
 	check(t, run("init", strings.NewReader(strings.Join(answers, "\n")+"\n"), &out))
