@@ -115,7 +115,7 @@ func (r *reconciler) observeTarget(ctx context.Context, t *target, boot *attempt
 		if o.Stage != "maintenance" {
 			return blocked("untrusted certificate on installed Talos API")
 		}
-		return r.installMaintenance(ctx, t, client, o, boot)
+		return r.installMaintenance(ctx, t, client, o)
 	}
 	if err = verifyBoot(o, boot); err != nil {
 		return err

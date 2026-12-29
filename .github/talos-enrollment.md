@@ -341,8 +341,8 @@ The [transfer](../packages/talosenrollment/internal/debian/boot.go) checks
 kernel and initramfs sizes and SHA-256 digests, then verifies the staged
 bytes and the inspected inventory under the guest's exclusive guard.
 Erasure requires typing the machine, disk and current boot ID after
-reviewing the SSH fingerprint, hardware UUID, uplink MAC, disk capacity
-and selected configuration. Changed evidence invalidates the action.
+reviewing the hardware UUID, uplink MAC, disk capacity and selected
+configuration. Changed observations invalidate the action.
 
 Before provisioning, Enrollment asks Network which published peer routes
 the target address. A direct peer has no dependency. An indirect peer
@@ -358,21 +358,18 @@ The guest’s WireGuard private key is in the boot image on the Debian disk.
 Keep the workstation key, cluster credentials and installation directives
 out of that image.
 
-The embedded-config extension carries an encrypted copy of the Debian
-inspection and the planned configuration digest in its extraInfo field.
-Enrollment derives the encryption key from the provisioning SSH credential
-and binds the record to the declared machine, enrollment and member keys.
-The record contains no erase approval. It survives a workstation restart
-as part of the observed boot, independent of temporary inventory UIDs.
-
 Talos checks the normal cluster certificate first. Only the Talos
 maintenance certificate name and the declared IP qualify for a pinned
-connection without client credentials over the trusted network. Confirm
-maintenance stage, then compare the running boot, hardware, uplink, disk
-and partitions with the inspection. Recheck the planned configuration
-and observed machine around a fresh erase approval.
+connection without client credentials over the trusted network.
 
-A lost reply can mean the handoff succeeded. Subsequent passes inspect
-the host and never replay an erase approval. A fresh process can resume
-the same maintenance boot from the declared inventory and guest evidence.
-Missing or mismatched evidence blocks installation.
+On every maintenance run, select the single writable, unlayered disk
+and check that Talos has no installed system disk or STATE partition.
+Use the active physical uplink, address configuration, gateway and
+resolvers to preserve DHCP or static IPv4. Render the installation
+configuration from those observations and the current declarations.
+
+After explicit erase approval, observe the same boot again. Changes to
+the selected disk, partition layout, uplink or installation plan stop
+the write. Never replay an approval after a lost response. A fresh
+process starts from current observations and asks for fresh approval.
+No inspection record or approval is stored in the GRUB image.

@@ -23,8 +23,12 @@ type attempt struct {
 	baseHash, installHash [32]byte
 	facts                 debian.Facts
 	submitted             bool
-	maintenanceID         string
 	expires               time.Time
+}
+
+func (t *target) attempt(f debian.Facts, payload []byte) *attempt {
+	return &attempt{request: t.request, machineRev: t.machineRev, networkRevision: t.node.Revision, accessFrom: t.accessFrom,
+		facts: f, baseHash: sha256.Sum256(t.config), installHash: sha256.Sum256(payload), expires: time.Now().Add(10 * time.Minute)}
 }
 
 func (a *attempt) expired() bool { return !time.Now().Before(a.expires) }
@@ -73,7 +77,7 @@ func (t *target) checkUplink(f debian.Facts) error {
 		}
 	}
 	if subnet.Overlaps(uplink) ||
-		subnet.Contains(netip.MustParseAddr(f.SSHPeerIPv4)) || subnet.Contains(netip.MustParseAddr(f.Link.Gateway)) {
+		(f.SSHPeerIPv4 != "" && subnet.Contains(netip.MustParseAddr(f.SSHPeerIPv4))) || subnet.Contains(netip.MustParseAddr(f.Link.Gateway)) {
 		return blocked("WireGuard subnet overlaps the Debian management network")
 	}
 	for _, ip := range f.Link.Resolvers {
@@ -149,16 +153,11 @@ func (r *reconciler) provision(ctx context.Context, t, relay *target) error {
 		return err
 	}
 	defer clear(payload)
-	a := t.attempt(f, sha256.Sum256(payload))
-	if err = t.approveBoot(ctx, f, ""); err != nil {
+	a := t.attempt(f, payload)
+	if err = t.approveBoot(ctx, f); err != nil {
 		return err
 	}
-	var evidence []byte
 	if f.UsesGRUB() {
-		evidence, err = t.sealInspection(keyHash, a)
-		if err != nil {
-			return err
-		}
 		payload, err = t.maintenanceConfig(ctx, f)
 		if err != nil {
 			return err
@@ -190,7 +189,7 @@ func (r *reconciler) provision(ctx context.Context, t, relay *target) error {
 	if err = check(); err != nil {
 		return err
 	}
-	transfer, err := guest.Stage(ctx, f, images, payload, evidence)
+	transfer, err := guest.Stage(ctx, f, images, payload)
 	if err != nil {
 		return blocked("stage verified Talos boot on Machine/%s: %v", t.Machine, err)
 	}

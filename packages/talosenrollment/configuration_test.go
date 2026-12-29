@@ -2,7 +2,6 @@ package talosenrollment
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
 	"fmt"
@@ -82,7 +81,6 @@ func TestEnrollmentConfiguration(t *testing.T) {
 	laptopKey, peer, err := temporaryKey()
 	check(err)
 	secret("laptop-key", laptopKey)
-	secret("ssh", []byte("test provisioning key"))
 	create("chomage.dev", "clusters", "Cluster", "harbor", object{"id": "2Q5PVnBhK8c9r3qWJv8E5cRXywOTKlLjjDQ8Zuwc7vU=", "secret": "secret", "trustdToken": "token", "talosCA": "ca", "accessFrom": "laptop"})
 	var target target
 	target.Machine, target.Configuration = "beacon", "worker"
@@ -160,50 +158,43 @@ func TestEnrollmentConfiguration(t *testing.T) {
 			Table: "main", Type: "unicast", Scope: "link", Protocol: "static", Priority: 1024}},
 	}
 	t.Run("restart in maintenance", func(t *testing.T) {
-		guest := target
-		sshKey := []byte("test provisioning key")
-		guest.provisioning = &machine.Provisioning{SSH: machine.SSH{Key: "ssh", Address: "192.0.2.3"}}
-		guest.from.PublicKey = peer
-		f := f
-		f.BootID = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
-		f.Identity.UUID = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
-		f.Identity.Bytes = 1 << 30
-		f.GuestAddress, f.Link.PrefixLength = "192.0.2.3", 24
-		before := guest.attempt(f, sha256.Sum256(data))
-		evidence, err := guest.sealInspection(sha256.Sum256(sshKey), before)
-		if err != nil {
-			t.Fatal(err)
-		}
-		info := base64.StdEncoding.EncodeToString(evidence)
-		guest.node.Revision = "new-publication"
-		guest.machineRev.uid = "fresh-inventory"
-		recovered, err := guest.recoverInspection(ctx, info)
-		if err != nil {
-			t.Fatal(err)
-		}
 		live := *o
+		live.Active = nil
 		live.BootID = "cccccccc-cccc-cccc-cccc-cccccccccccc"
-		live.Metal, live.Release, live.UUID, live.Stage = true, debian.Version, f.Identity.UUID, "maintenance"
-		live.Disks = []talos.Disk{{Path: f.Identity.Disk, Size: uint64(f.Identity.Bytes), Writable: true}}
-		live.Addresses = append(live.Addresses, talos.Address{Link: "eth0", Index: 1, Prefix: netip.MustParsePrefix("192.0.2.3/24")})
-		if !recovered.matches(&guest) || recovered.submitted || recovered.installHash != before.installHash {
-			t.Fatal("invalid recovery")
-		}
-		if err = recovered.maintenance(&live); err != nil {
+		live.Metal, live.Release, live.UUID, live.Stage = true, debian.Version, "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", "maintenance"
+		disk := talos.Disk{Path: "/dev/vda", Size: 1 << 30, Writable: true}
+		live.Disks = []talos.Disk{disk}
+		live.Addresses = append(live.Addresses, talos.Address{Link: "eth0", Index: 1, Prefix: netip.MustParsePrefix("192.0.2.3/24"), Scope: "global", Method: "dhcp"})
+		live.Routes = append(live.Routes, talos.Route{Link: "eth0", Table: "main", Gateway: netip.MustParseAddr("192.0.2.1")})
+		facts, err := target.maintenanceFacts(&live)
+		if err != nil {
 			t.Fatal(err)
 		}
-		live.Disks[0].Size++
-		if recovered.maintenance(&live) == nil {
-			t.Fatal("changed disk accepted")
+		restored, err := target.installConfig(ctx, facts)
+		defer clear(restored)
+		if err != nil || !bytes.Equal(restored, data) {
+			t.Fatalf("DHCP maintenance plan differs from install: %v", err)
 		}
-		evidence[0] ^= 1
-		if _, err = guest.recoverInspection(ctx, base64.StdEncoding.EncodeToString(evidence)); err == nil {
-			t.Fatal("tampered inspection accepted")
+		live.Addresses[1].Method = "static"
+		live.Resolvers = []netip.Addr{netip.MustParseAddr("192.0.2.53")}
+		facts, err = target.maintenanceFacts(&live)
+		if err != nil || !facts.Link.StaticIPv4 || facts.Link.Gateway != "192.0.2.1" || len(facts.Link.Resolvers) != 1 {
+			t.Fatalf("missing static uplink: %v", err)
 		}
-		guest.Machine = "another"
-		if _, err = guest.recoverInspection(ctx, info); err == nil {
-			t.Fatal("cross-machine evidence accepted")
+		live.Disks = append(live.Disks, talos.Disk{Path: "/dev/vdb", Writable: true, Size: disk.Size})
+		if _, err = target.maintenanceFacts(&live); err == nil {
+			t.Fatal("ambiguous disks accepted")
 		}
+		live.Disks = nil
+		if _, err = target.maintenanceFacts(&live); err == nil {
+			t.Fatal("missing disk accepted")
+		}
+		live.Disks = []talos.Disk{disk}
+		live.Partitions = []talos.Partition{{Label: "STATE"}}
+		if _, err = target.maintenanceFacts(&live); err == nil {
+			t.Fatal("existing STATE partition accepted")
+		}
+
 	})
 	change, err := target.compare(ctx, o)
 	check(err)

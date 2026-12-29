@@ -45,7 +45,9 @@ Direct and relayed machines use their permanent WireGuard identities and routes 
 
 **Trust the management network and any relay.** Maintenance accepts Talos API traffic from the management address. Protect the Debian disk and snapshots because the GRUB image contains the guest’s WireGuard private key.
 
-If Chomage stops during maintenance, rerun `chomage-k8s` with the same inventory and credentials. It reads the encrypted Debian inspection from the running boot image, verifies the hardware and planned configuration, and asks again before erasing the disk. Keep the provisioning SSH credential available until installation finishes. Older boot images without inspection evidence require a fresh handoff from Debian.
+If Chomage stops during maintenance, rerun `chomage-k8s`. It uses the current declarations and live Talos observations. No saved inspection or previous approval is needed.
+
+**Verify the disk shown in the erase prompt.** Chomage requires a single writable, unlayered disk and checks the boot, disk, partitions and uplink again after approval. It cannot compare that disk with a previous Debian inspection. Each installation attempt requires explicit approval.
 
 ## WireGuard updates
 

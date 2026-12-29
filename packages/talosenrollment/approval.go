@@ -48,7 +48,7 @@ func approve(ctx context.Context, description, phrase string) error {
 	return ctx.Err()
 }
 
-func (t *target) approveBoot(ctx context.Context, f debian.Facts, maintenanceID string) error {
+func (t *target) approveBoot(ctx context.Context, f debian.Facts) error {
 	pin, _, _, _, err := ssh.ParseAuthorizedKey([]byte(f.SSHHostKey))
 	if err != nil {
 		return blocked("invalid SSH host key")
@@ -59,17 +59,14 @@ func (t *target) approveBoot(ctx context.Context, f debian.Facts, maintenanceID 
 	if t.provisioning.SSH.HostKey == "" {
 		what += "\nFirst use. Verify the SSH fingerprint independently before approving."
 	}
-	if f.UsesGRUB() && maintenanceID == "" {
+	if f.UsesGRUB() {
 		return approve(ctx, what+"\nStage a one-shot GRUB image containing this node's WireGuard private key and reboot into Talos maintenance.",
 			"BOOT "+t.Machine+" "+f.BootID)
 	}
-	boot := f.BootID
-	if maintenanceID != "" {
-		what += "\nVerified maintenance boot " + maintenanceID
-		boot = maintenanceID
-	} else {
-		what += "\nStart the installer through kexec."
-	}
+	return approveErase(ctx, t.Machine, what+"\nStart the installer through kexec.", f)
+}
+
+func approveErase(ctx context.Context, machine, what string, f debian.Facts) error {
 	return approve(ctx, what+"\nInstalling Talos will permanently erase this disk.",
-		"ERASE "+t.Machine+" "+f.Identity.Disk+" "+boot)
+		"ERASE "+machine+" "+f.Identity.Disk+" "+f.BootID)
 }

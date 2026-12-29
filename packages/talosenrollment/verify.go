@@ -84,7 +84,7 @@ func verifyBoot(o *talos.Observation, boot *attempt) error {
 	}
 	if boot != nil {
 		f := boot.facts
-		if o.BootID == f.BootID || o.BootID == boot.maintenanceID || !strings.EqualFold(o.UUID, f.Identity.UUID) ||
+		if o.BootID == f.BootID || !strings.EqualFold(o.UUID, f.Identity.UUID) ||
 			o.Arch != f.Arch || o.SystemDisk != f.Identity.Disk || size != uint64(f.Identity.Bytes) || !uplinkMatches(o, f) {
 			return blocked("installed boot does not match the approved machine and disk")
 		}

@@ -36,7 +36,7 @@ type Observation struct {
 	Routes                             []Route
 	Active, Persistent                 []byte
 	ActiveVersion                      string
-	EmbeddedInfo                       string
+	Resolvers                          []netip.Addr
 }
 
 type Disk struct {
@@ -77,6 +77,7 @@ type Address struct {
 	Index        uint32
 	Prefix       netip.Prefix
 	Local        netip.Addr
+	Method       string
 	Scope, Flags string
 }
 
@@ -160,11 +161,6 @@ func (c *Client) observe(ctx context.Context, o *Observation) error {
 	o.Stage = stage.TypedSpec().Stage.String()
 	switch stage.TypedSpec().Stage {
 	case runtime.MachineStageMaintenance:
-		ext, err := safe.StateGetByID[*runtime.ExtensionStatus](ctx, st, "embedded-config")
-		if err != nil || ext.Metadata().Phase() != resource.PhaseRunning {
-			return readError("maintenance boot metadata", err)
-		}
-		o.EmbeddedInfo = ext.TypedSpec().Metadata.ExtraInfo
 		if err := c.maintenanceStorage(ctx, o); err != nil {
 			return err
 		}
@@ -324,10 +320,34 @@ func (c *Client) links(ctx context.Context, o *Observation) error {
 		if item.Metadata().Phase() != resource.PhaseRunning {
 			return readError("stable addresses", nil)
 		}
-		o.Addresses = append(o.Addresses, Address{a.LinkName, a.LinkIndex, a.Address, a.Local, a.Scope.String(), a.Flags.String()})
+		o.Addresses = append(o.Addresses, Address{Link: a.LinkName, Index: a.LinkIndex, Prefix: a.Address, Local: a.Local, Scope: a.Scope.String(), Flags: a.Flags.String()})
 	}
 	if o.Stage == "maintenance" {
-		return nil
+		specs, err := safe.StateListAll[*network.AddressSpec](ctx, c.api.COSI)
+		if err != nil {
+			return readError("address configuration", err)
+		}
+		for item := range specs.All() {
+			spec := item.TypedSpec()
+			for i, a := range o.Addresses {
+				if a.Link != spec.LinkName || a.Prefix != spec.Address {
+					continue
+				}
+				switch spec.ConfigLayer {
+				case network.ConfigOperator:
+					o.Addresses[i].Method = "dhcp"
+				case network.ConfigMachineConfiguration:
+					o.Addresses[i].Method = "static"
+				}
+			}
+		}
+		dns, err := safe.StateGetByID[*network.ResolverSpec](ctx, c.api.COSI, network.ResolverID)
+		if err != nil {
+			return readError("resolvers", err)
+		}
+		for _, ns := range dns.TypedSpec().NameServers {
+			o.Resolvers = append(o.Resolvers, ns.Addr)
+		}
 	}
 	routes, err := safe.StateListAll[*network.RouteStatus](ctx, c.api.COSI)
 	if err != nil {

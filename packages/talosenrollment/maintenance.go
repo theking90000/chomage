@@ -4,7 +4,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
+	"math"
+	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -27,74 +31,89 @@ func (t *target) maintenanceConfig(ctx context.Context, f debian.Facts) ([]byte,
 	return append(uplink(f.Link), docs...).build()
 }
 
-func (a *attempt) maintenance(o *talos.Observation) error {
-	f := a.facts
+// Derive the installation target anew on both sides of the erase prompt.
+// No Debian session or prior approval is required to observe maintenance.
+func (t *target) maintenanceFacts(o *talos.Observation) (debian.Facts, error) {
+	var f debian.Facts
 	if err := platform(o); err != nil {
-		return err
+		return f, err
 	}
-	if o.Stage != "maintenance" || o.BootID == f.BootID || a.maintenanceID != "" && a.maintenanceID != o.BootID ||
-		o.Arch != f.Arch || !strings.EqualFold(o.UUID, f.Identity.UUID) || !uplinkMatches(o, f) {
-		return blocked("maintenance boot does not match the inspected Debian guest")
+	if o.Stage != "maintenance" {
+		return f, blocked("expected Talos maintenance mode")
 	}
-	found := false
+	if err := checkLink(o, t.node, false); err != nil {
+		return f, err
+	}
+	f.Arch, f.BootID, f.Identity.UUID = o.Arch, o.BootID, o.UUID
 	for _, d := range o.Disks {
-		if d.Path == f.Identity.Disk {
-			if found || !d.Writable || d.Layered || d.Size != uint64(f.Identity.Bytes) {
-				return blocked("maintenance disk changed")
-			}
-			found = true
-		} else if d.Writable {
-			return blocked("unexpected writable disk in maintenance")
-		}
-	}
-	if !found {
-		return blocked("missing Debian root disk in maintenance")
-	}
-	want := map[string]debian.Partition{}
-	for _, p := range f.Partitions {
-		want[p.Path] = p
-	}
-	for _, p := range o.Partitions {
-		if p.Parent != f.Identity.Disk {
+		if !d.Writable {
 			continue
 		}
-		old, ok := want[p.Path]
-		if !ok || p.Offset != uint64(old.StartBytes) || p.Size != uint64(old.Bytes) ||
-			strings.EqualFold(p.Label, "STATE") || f.PartitionTable == "gpt" && !strings.EqualFold(old.UUID, p.UUID) {
-			return blocked("partition layout changed in maintenance")
+		if f.Identity.Disk != "" || d.Layered || d.Size == 0 || d.Size > math.MaxInt64 || !strings.HasPrefix(d.Path, "/dev/") {
+			return f, blocked("maintenance requires exactly one writable, unlayered disk")
 		}
-		delete(want, p.Path)
+		f.Identity.Disk, f.Identity.Bytes = d.Path, int64(d.Size)
 	}
-	if len(want) != 0 {
-		return blocked("incomplete Debian partition inventory in maintenance")
+	if f.Identity.Disk == "" {
+		return f, blocked("no writable installation disk")
 	}
-	a.maintenanceID = o.BootID
-	return nil
+	for _, p := range o.Partitions {
+		if strings.EqualFold(p.Label, "STATE") {
+			return f, blocked("existing Talos STATE partition in maintenance")
+		}
+	}
+	name, link, ok := physicalUplink(o)
+	if !ok {
+		return f, blocked("expected one active physical uplink in maintenance")
+	}
+	f.Identity.MAC, f.Link.MAC = link.MAC, link.MAC
+	for _, a := range o.Addresses {
+		if a.Link != name || a.Index != link.Index || !a.Prefix.Addr().Is4() || a.Scope != "global" {
+			continue
+		}
+		if f.GuestAddress != "" || a.Method != "dhcp" && a.Method != "static" {
+			return f, unknown("waiting for one configured uplink IPv4 address")
+		}
+		f.GuestAddress = a.Prefix.Addr().String()
+		f.Link.Address, f.Link.PrefixLength, f.Link.StaticIPv4 = f.GuestAddress, a.Prefix.Bits(), a.Method == "static"
+	}
+	for _, route := range o.Routes {
+		if route.Link != name || route.Table != "main" || route.Destination.Bits() > 0 || !route.Gateway.Is4() {
+			continue
+		}
+		if f.Link.Gateway != "" {
+			return f, blocked("ambiguous maintenance default route")
+		}
+		f.Link.Gateway = route.Gateway.String()
+	}
+	if f.GuestAddress == "" || f.Link.Gateway == "" {
+		return f, unknown("waiting for maintenance uplink and default gateway")
+	}
+	if f.Link.StaticIPv4 {
+		if len(o.Resolvers) == 0 {
+			return f, unknown("waiting for static uplink resolvers")
+		}
+		f.Link.Resolvers = o.Resolvers
+	}
+	return f, t.checkUplink(f)
 }
 
-func (r *reconciler) installMaintenance(ctx context.Context, t *target, client *talos.Client, o *talos.Observation, boot *attempt) error {
-	a, err := t.recoverInspection(ctx, o.EmbeddedInfo)
+func (r *reconciler) installMaintenance(ctx context.Context, t *target, client *talos.Client, o *talos.Observation) error {
+	f, err := t.maintenanceFacts(o)
 	if err != nil {
 		return err
 	}
-	if boot != nil && (boot.submitted || boot.facts.BootID != a.facts.BootID || boot.installHash != a.installHash) {
-		return blocked("unexpected maintenance handoff")
-	}
-	if err = a.maintenance(o); err != nil {
-		return err
-	}
-	if o.Links["wg0"].PublicKey != t.node.PublicKey {
-		return blocked("maintenance WireGuard identity changed")
-	}
-	if err = t.checkUplink(a.facts); err != nil {
-		return err
-	}
-	initial, err := a.check(ctx, t)
-	clear(initial)
+	payload, err := t.installConfig(ctx, f)
 	if err != nil {
 		return err
 	}
-	if err = t.approveBoot(ctx, a.facts, a.maintenanceID); err != nil {
+	defer clear(payload)
+	a := t.attempt(f, payload)
+	if err = t.recheck(ctx); err != nil {
+		return err
+	}
+	what := fmt.Sprintf("Machine/%s at %s, Talos %s %s, configuration %s\nMaintenance boot %s, hardware UUID %s, uplink %s\nDisk %s (%d bytes)", t.Machine, t.node.Address, debian.Version, f.Arch, t.Configuration, f.BootID, f.Identity.UUID, f.Identity.MAC, f.Identity.Disk, f.Identity.Bytes)
+	if err = approveErase(ctx, t.Machine, what, f); err != nil {
 		return err
 	}
 	read, cancel := context.WithTimeout(ctx, 20*time.Second)
@@ -105,14 +124,15 @@ func (r *reconciler) installMaintenance(ctx context.Context, t *target, client *
 	}
 	defer clear(latest.Active)
 	defer clear(latest.Persistent)
-	if latest.EmbeddedInfo != o.EmbeddedInfo || latest.Links["wg0"].PublicKey != t.node.PublicKey {
-		return blocked("maintenance identity changed during approval")
-	}
-	if err = a.maintenance(latest); err != nil {
+	current, err := t.maintenanceFacts(latest)
+	if err != nil {
 		return err
 	}
-	payload, err := a.check(ctx, t)
-	defer clear(payload)
+	if !reflect.DeepEqual(f, current) || !slices.Equal(o.Partitions, latest.Partitions) {
+		return blocked("boot, disk layout or uplink changed during erase approval")
+	}
+	checked, err := a.check(ctx, t)
+	defer clear(checked)
 	if err != nil {
 		return err
 	}
