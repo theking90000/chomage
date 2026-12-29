@@ -8,6 +8,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/go-git/go-git/v6/plumbing/object"
 
 	"github.com/theking90000/chomage/packages/git/editor"
 )
@@ -276,5 +279,42 @@ func TestRejectInvalidStream(t *testing.T) {
 		if _, err := editor.Open(string(r), r.commit(t)); err == nil || strings.Contains(err.Error(), "UNPRINTABLE") {
 			t.Fatalf("expected a safe error, got %v", err)
 		}
+	}
+}
+
+func TestPublishRequiresReviewedTip(t *testing.T) {
+	r := initRepo(t)
+	r.write(t, "message.yaml", welcome+"spec: {message: Hello}\n")
+	base := r.commit(t)
+	remote := repo(t.TempDir())
+	r.git(t, "clone", "--bare", string(r), string(remote))
+
+	edit := func(message string) (*editor.Branch, editor.Review) {
+		b, err := editor.OpenBranch(t.Context(), string(remote), "main")
+		must(t, err)
+		must(t, b.Patch(id, map[string]any{"message": message}))
+		review, err := b.Preview()
+		must(t, err)
+		return b, review
+	}
+	first, reviewed := edit("First")
+	second, stale := edit("Second")
+	author := object.Signature{Name: "Test", Email: "test@example.invalid", When: time.Now()}
+	hash, err := first.Publish(t.Context(), reviewed, "First", author)
+	must(t, err)
+	if _, err := second.Publish(t.Context(), stale, "Second", author); err == nil {
+		t.Fatal("published over a concurrent update")
+	}
+	if remote.git(t, "rev-parse", "main", "main^") != hash+"\n"+base+"\n" ||
+		!strings.Contains(remote.git(t, "show", "main:message.yaml"), "First") {
+		t.Fatal("expected only the first reviewed edit")
+	}
+
+	// A normal fast-forward push would silently undo a concurrent rewind.
+	third, beforeRewind := edit("Third")
+	remote.git(t, "update-ref", "refs/heads/main", base, hash)
+	if _, err := third.Publish(t.Context(), beforeRewind, "Third", author); err == nil ||
+		remote.git(t, "rev-parse", "main") != base+"\n" {
+		t.Fatal("published over a branch rewind")
 	}
 }
