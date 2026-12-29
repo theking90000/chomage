@@ -19,7 +19,9 @@ on:
 permissions:
   contents: read
 
-concurrency: chomage-operator-main
+concurrency:
+  group: chomage-operator-main
+  cancel-in-progress: ${{ github.run_attempt == 1 }}
 
 jobs:
   ci:
@@ -33,6 +35,9 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v5
+        with:
+          path: out
       - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4
         with:
@@ -42,28 +47,37 @@ jobs:
       - uses: docker/build-push-action@v7
         id: image
         with:
-          context: .
+          context: out
+          build-args: SOURCE=prebuilt
           file: distribution/chomage-operator/Dockerfile
           platforms: linux/amd64,linux/arm64
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
           push: true
           labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-          tags: |
-            ghcr.io/${{ github.repository }}/operator:main
-            ghcr.io/${{ github.repository }}/operator:sha-${{ github.sha }}
+          tags: ghcr.io/${{ github.repository }}/operator:sha-${{ github.sha }}
       - run: echo 'ghcr.io/${{ github.repository }}/operator@${{ steps.image.outputs.digest }}' >> "$GITHUB_STEP_SUMMARY"
       - uses: azure/setup-helm@v4
         with:
           version: v3.19.0
+      - uses: oras-project/setup-oras@22ce207df3b08e061f537244349aac6ae1d214f6 # v1
       - name: Publish chart pinned to this image
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           IMAGE: ghcr.io/${{ github.repository }}/operator@${{ steps.image.outputs.digest }}
         run: |
-          echo "$GH_TOKEN" | helm registry login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          version="0.1.$GITHUB_RUN_NUMBER"
+          version="0.0.0-sha.$GITHUB_SHA"
           sed -i "s|^image: .*|image: $IMAGE|" distribution/chomage-operator/chart/values.yaml
           helm package distribution/chomage-operator/chart --version "$version"
-          helm push "chomage-operator-$version.tgz" "oci://ghcr.io/$GITHUB_REPOSITORY"
-          echo "chomage-operator chart $version" >> "$GITHUB_STEP_SUMMARY"
+          archive="chomage-operator-$version.tgz"
+          chart="ghcr.io/$GITHUB_REPOSITORY/chomage-operator"
+          # Helm push would also create a registry tag for the internal SemVer.
+          helm show chart "$archive" | yq -o=json > config.json
+          oras push "$chart:sha-$GITHUB_SHA" \
+            --config config.json:application/vnd.cncf.helm.config.v1+json \
+            "$archive:application/vnd.cncf.helm.chart.content.v1.tar+gzip"
+          digest=$(oras resolve "$chart:sha-$GITHUB_SHA")
+          echo "Chart $chart:sha-$GITHUB_SHA ($digest)" >> "$GITHUB_STEP_SUMMARY"
+          # A rerun of an older commit must never roll back the floating tag.
+          if [[ "$GITHUB_RUN_ATTEMPT" == 1 || "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" == "$GITHUB_SHA" ]]; then
+            oras tag "$chart@$digest" main
+            echo "Updated $chart:main" >> "$GITHUB_STEP_SUMMARY"
+          fi

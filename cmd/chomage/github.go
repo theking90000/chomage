@@ -32,12 +32,7 @@ func (w *wizard) chartVersion(repo editor.ID) string {
 	if err != nil || r.Spec()["url"] != official {
 		return ""
 	}
-	// The publish workflow tags the official chart 0.1.<run number>.
-	n, err := gh("api", "repos/theking90000/chomage/actions/workflows/operator.yml/runs?branch=main&status=success&per_page=1", "--jq", ".workflow_runs[0].run_number")
-	if err != nil || !regexp.MustCompile("^[0-9]+$").MatchString(n) {
-		return ""
-	}
-	return "0.1." + n
+	return "main"
 }
 
 func (w *wizard) githubLogin() string {
