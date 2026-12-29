@@ -26,21 +26,24 @@ for the IPv4 listeners it sends to Envoy. The [operator](../../distributions.md#
 applies these rules to Talos. Check that the API is installed with
 `kubectl get crd firewallrules.networking.chomage.dev`.
 
-Automatic access is off by default. To allow public IPv4 traffic, add
-`firewallSources` to the existing Ingress Package's `spec.values` and push
-the change.
+**Ingress allows public IPv4 traffic by default.** Omitting
+`spec.values.firewallSources` uses `["0.0.0.0/0"]` on new installs and
+upgrades. This opens the selected ports on all IPv4 addresses of every
+serving machine.
+
+For private access, set the allowed networks in the Ingress Package before
+installing or upgrading. For example, to allow clients in `10.0.0.0/8` only,
+use the following values.
 
 ```yaml
 spec:
   values:
     firewallSources:
-      - 0.0.0.0/0
+      - 10.0.0.0/8
 ```
 
-**This opens the selected ports on all IPv4 addresses of each serving
-machine.** The source list applies to every Edge. For private access, use
-your clients' IPv4 networks, for example `["10.0.0.0/8"]`. For different
-policies per machine or IPv6, manage separate FirewallRules yourself.
+The source list applies to every Edge. Set `firewallSources: []` to disable
+automatic rules and manage access separately.
 
 Ingress combines all Edges on a machine into one rule, such as
 `ingress-freak1` for `freak1`. It allows TCP 80 for HTTP, including

@@ -14,10 +14,10 @@ of the same name in `chomage-ingress`, using GatewayClass `chomage`.
 
 ## Talos firewall
 
-Set `spec.values.firewallSources` on the Ingress Package to an array of
-IPv4 CIDRs to manage one FirewallRule per serving machine. For example,
-`["0.0.0.0/0"]` exposes HTTP and, when configured, HTTPS on all IPv4
-addresses of every serving machine. The default `[]` withdraws automatic
+By default, Ingress uses `firewallSources: ["0.0.0.0/0"]` to allow public
+HTTP and, when configured, HTTPS on all IPv4 addresses of each serving
+machine. Set `spec.values.firewallSources` on the Ingress Package to
+narrower IPv4 CIDRs for private access or `[]` to withdraw automatic
 rules. The operator owns Talos access and cleanup. See the
 [setup and verification guide](../../docs/applications/ingress/README.md#allow-traffic-on-talos).
 
