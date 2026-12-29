@@ -7,7 +7,6 @@ import (
 	"maps"
 	"net/netip"
 	"reflect"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,14 +18,8 @@ import (
 	"github.com/theking90000/chomage/packages/talosenrollment/internal/debian"
 )
 
-var uuid = regexp.MustCompile("^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
-
-func validID(s string) bool {
-	return uuid.MatchString(strings.ToLower(s)) && s != "00000000-0000-0000-0000-000000000000" && !strings.EqualFold(s, "ffffffff-ffff-ffff-ffff-ffffffffffff")
-}
-
 func platform(o *talos.Observation) error {
-	if !validID(o.BootID) || !validID(o.UUID) {
+	if !talos.ValidUUID(o.BootID) || !talos.ValidUUID(o.UUID) {
 		return unknown("invalid Talos hardware or boot identity")
 	}
 	if o.Release != debian.Version || !o.Metal || images[o.Arch] == "" {

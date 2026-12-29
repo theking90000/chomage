@@ -6,15 +6,16 @@ import (
 	"errors"
 	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/siderolabs/talos/pkg/machinery/config/configloader"
 	"github.com/siderolabs/talos/pkg/machinery/config/types/network"
 	"github.com/siderolabs/talos/pkg/machinery/nethelpers"
 )
 
-// MachineConfiguration returns the current configuration only when it is safe
+// MachineConfiguration returns the current configuration and hardware UUID only when it is safe
 // to edit. The caller must clear the returned bytes, which contain private keys.
-func (c *Client) MachineConfiguration(ctx context.Context, machine string) ([]byte, error) {
+func (c *Client) MachineConfiguration(ctx context.Context, machine string) ([]byte, string, error) {
 	var o Observation
 	err := c.configurations(ctx, &o)
 	defer clear(o.Persistent)
@@ -26,11 +27,15 @@ func (c *Client) MachineConfiguration(ctx context.Context, machine string) ([]by
 	if err == nil && (len(o.Persistent) == 0 && o.ActiveVersion != "1" || len(o.Persistent) > 0 && !bytes.Equal(o.Active, o.Persistent)) {
 		err = errors.New("Talos configuration has pending changes")
 	}
+	var id string
+	if err == nil {
+		id, err = c.hardwareUUID(ctx)
+	}
 	if err != nil {
 		clear(o.Active)
-		return nil, err
+		return nil, "", err
 	}
-	return o.Active, nil
+	return o.Active, strings.ToLower(id), nil
 }
 
 // EditNetworkRule returns nil for a matching configuration. A nil desired

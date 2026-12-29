@@ -55,6 +55,7 @@ spec:
             status:
               type: object
               properties:
+                hardwareUUID: {type: string}
                 observedGeneration: {type: integer, format: int64}
                 ready: {type: boolean}
                 message: {type: string}

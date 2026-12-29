@@ -77,21 +77,26 @@ func TestAdmission(t *testing.T) {
 	}
 }
 
+const originalID = "12345678-1234-1234-1234-123456789abc"
+const replacementID = "abcd0000-1234-1234-1234-123456789abc"
+
 type machine struct {
+	replaceOnPreview bool
+	id               string
 	data             []byte
 	writes, previews int
 	fail, drift      bool
 }
 
-func (m *machine) MachineConfiguration(ctx context.Context, name string) ([]byte, error) {
+func (m *machine) MachineConfiguration(ctx context.Context, name string) ([]byte, string, error) {
 	md, _ := metadata.FromOutgoingContext(ctx)
 	if name != "freak1" || !slices.Equal(md.Get("node"), []string{"10.68.0.3"}) {
-		return nil, errors.New("wrong machine")
+		return nil, "", errors.New("wrong machine")
 	}
 	if m.fail {
-		return nil, errors.New("unavailable")
+		return nil, "", errors.New("unavailable")
 	}
-	return bytes.Clone(m.data), nil
+	return bytes.Clone(m.data), m.id, nil
 }
 func (m *machine) Apply(ctx context.Context, data []byte, mode talos.ApplyMode, dry bool) error {
 	md, _ := metadata.FromOutgoingContext(ctx)
@@ -100,6 +105,9 @@ func (m *machine) Apply(ctx context.Context, data []byte, mode talos.ApplyMode, 
 	}
 	if dry {
 		m.previews++
+		if m.replaceOnPreview {
+			m.id = replacementID
+		}
 		if m.drift {
 			m.data = append(m.data, '\n')
 		}
@@ -124,7 +132,7 @@ ingress: [{subnet: 10.68.0.2/32}]
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := &machine{data: bytes.Clone(baseline)}
+	m := &machine{id: originalID, data: bytes.Clone(baseline)}
 	node := &unstructured.Unstructured{Object: object{"apiVersion": "v1", "kind": "Node", "metadata": object{"name": "freak1"},
 		"status": object{"addresses": []any{object{"type": "ExternalIP", "address": "192.0.2.1"}, object{"type": "InternalIP", "address": "10.68.0.3"}}}}}
 	obj := example()
@@ -134,6 +142,12 @@ ingress: [{subnet: 10.68.0.2/32}]
 	step := func(state base.State, writes int, fail bool) {
 		t.Helper()
 		result, err := syncRule(t.Context(), k, m, obj, time.Now().Add(time.Minute))
+		var getErr error
+		obj, getErr = k.Resource(rules).Get(t.Context(), "ingress-office", metav1.GetOptions{})
+		if getErr != nil {
+			t.Fatal(getErr)
+		}
+
 		if (err != nil) != fail || result.State != state || m.writes != writes {
 			t.Fatalf("%+v writes=%d error=%v", result, m.writes, err)
 		}
@@ -181,6 +195,63 @@ ingress: [{subnet: 10.68.0.2/32}]
 	}
 }
 
+func TestRuleHardwareReplacement(t *testing.T) {
+	ctx := t.Context()
+	baseline, err := talos.Build([]byte("apiVersion: v1alpha1\nkind: NetworkDefaultActionConfig\ningress: block\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := &machine{id: originalID, data: bytes.Clone(baseline)}
+	replacement := &machine{id: replacementID, data: bytes.Clone(baseline)}
+	node := &unstructured.Unstructured{Object: object{"apiVersion": "v1", "kind": "Node", "metadata": object{"name": "freak1"},
+		"status": object{"addresses": []any{object{"type": "InternalIP", "address": "10.68.0.3"}}}}}
+	obj := example()
+	obj.SetUID("unique")
+	k := fake.NewSimpleDynamicClient(runtime.NewScheme(), node, obj)
+	resource := k.Resource(rules)
+	step := func(m *machine, want base.State) {
+		t.Helper()
+		result, err := syncRule(ctx, k, m, obj, time.Now().Add(time.Minute))
+		if err != nil || result.State != want {
+			t.Fatalf("expected %v, got %+v: %v", want, result, err)
+		}
+		saved, err := resource.Get(ctx, obj.GetName(), metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		obj = saved
+		id, _, _ := unstructured.NestedString(obj.Object, "status", "hardwareUUID")
+		if id != originalID || !slices.Contains(obj.GetFinalizers(), finalizer) {
+			t.Fatal("lost original machine identity or finalizer")
+		}
+	}
+	step(original, base.Pending)
+	original.replaceOnPreview = true
+	step(original, base.Blocked)
+	if original.writes != 0 {
+		t.Fatal("applied after hardware changed during preview")
+	}
+	original.id, original.replaceOnPreview = originalID, false
+	step(original, base.Pending)
+	step(original, base.Converged)
+
+	// Same Node, hostname and internal IP, but Talos now reports new hardware.
+	step(replacement, base.Blocked)
+	now := metav1.Now()
+	obj.SetDeletionTimestamp(&now)
+	if _, err := resource.Update(ctx, obj, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	step(replacement, base.Blocked)
+	if replacement.previews != 0 || replacement.writes != 0 || !bytes.Contains(original.data, []byte("chomage-firewall-unique")) {
+		t.Fatal("replacement was used to manage the original rule")
+	}
+	step(original, base.Pending)
+	if !bytes.Equal(original.data, baseline) {
+		t.Fatal("cleanup failed when original machine returned")
+	}
+}
+
 func TestRequiresDefaultBlock(t *testing.T) {
 	data, err := talos.Build([]byte("apiVersion: v1alpha1\nkind: NetworkDefaultActionConfig\ningress: accept\n"))
 	if err != nil {
@@ -200,13 +271,13 @@ type unreachable struct {
 	calls int
 }
 
-func (m *unreachable) MachineConfiguration(ctx context.Context, name string) ([]byte, error) {
+func (m *unreachable) MachineConfiguration(ctx context.Context, name string) ([]byte, string, error) {
 	if name == "freak1" {
 		return m.machine.MachineConfiguration(ctx, name)
 	}
 	m.calls++
 	<-ctx.Done()
-	return nil, ctx.Err()
+	return nil, "", ctx.Err()
 }
 
 func TestUnreachableMachineSharesTimeout(t *testing.T) {
@@ -233,13 +304,14 @@ func TestUnreachableMachineSharesTimeout(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		api := &unreachable{machine: &machine{data: data}}
+		api := &unreachable{machine: &machine{id: originalID, data: data}}
 		start := time.Now()
 		_, err = syncRules(t.Context(), k, api, items)
 		if !errors.Is(err, context.DeadlineExceeded) || api.calls != 1 || time.Since(start) > 15*time.Second {
 			t.Fatalf("unreachable machine consumed %v over %d attempts: %v", time.Since(start), api.calls, err)
 		}
-		if !slices.Contains(items[20].GetFinalizers(), finalizer) {
+		healthy, err := k.Resource(rules).Get(t.Context(), items[20].GetName(), metav1.GetOptions{})
+		if err != nil || !slices.Contains(healthy.GetFinalizers(), finalizer) {
 			t.Fatal("healthy machine starved")
 		}
 	})

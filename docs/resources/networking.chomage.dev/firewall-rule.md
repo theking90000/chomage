@@ -35,5 +35,10 @@ During a rolling upgrade, only the operator holding the `chomage-firewall`
 Lease in `chomage-system` reconciles rules. The replacement may wait for
 the 45-second Lease to expire. Firewall timeouts do not delay Flux reconciliation.
 
-Delete the rule while the machine is reachable. The operator waits for
+Before the first write, the operator records the Talos hardware UUID in
+`status.hardwareUUID`. If another machine takes the same name and IP, the
+operator blocks changes and keeps the finalizer. A rule with a finalizer
+and no recorded UUID also stays blocked.
+
+Delete the rule while the original machine is reachable. The operator waits for
 Talos to confirm removal of its rule before completing deletion.

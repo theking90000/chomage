@@ -37,6 +37,8 @@ var definitions embed.FS
 var rules = schema.GroupVersionResource{Group: "networking.chomage.dev", Version: "v1", Resource: "firewallrules"}
 var nodes = schema.GroupVersionResource{Version: "v1", Resource: "nodes"}
 
+var errIdentity = errors.New("Talos hardware UUID missing, invalid or different from the original machine")
+
 const finalizer = "networking.chomage.dev/firewall"
 
 func New() base.Reconciler {
@@ -44,7 +46,7 @@ func New() base.Reconciler {
 }
 
 type machineAPI interface {
-	MachineConfiguration(context.Context, string) ([]byte, error)
+	MachineConfiguration(context.Context, string) ([]byte, string, error)
 	Apply(context.Context, []byte, talos.ApplyMode, bool) error
 }
 
@@ -104,9 +106,22 @@ func syncRule(ctx context.Context, k dynamic.Interface, api machineAPI, obj *uns
 	}
 	// Keep the outer context available to report a machine timeout.
 	target, cancel := context.WithDeadline(ctx, deadline)
-	changed, err := configure(target, k, api, obj)
+	bound, _, _ := unstructured.NestedString(obj.Object, "status", "hardwareUUID")
+	changed, id, err := configure(target, k, api, obj, bound)
 	cancel()
 	if err == nil && !owned {
+		// Persist identity before claiming cleanup or making a Talos write.
+		if bound == "" {
+			obj.Object["status"] = map[string]any{"hardwareUUID": id, "ready": false}
+			saved, err := resource.UpdateStatus(ctx, obj, metav1.UpdateOptions{})
+			if err != nil {
+				return base.Result{}, err
+			}
+			if recorded, _, _ := unstructured.NestedString(saved.Object, "status", "hardwareUUID"); recorded != id {
+				return base.Result{}, errIdentity
+			}
+			obj = saved
+		}
 		obj.SetFinalizers(append(obj.GetFinalizers(), finalizer))
 		_, err = resource.Update(ctx, obj, metav1.UpdateOptions{})
 		return base.Result{State: base.Pending}, err
@@ -117,7 +132,11 @@ func syncRule(ctx context.Context, k dynamic.Interface, api machineAPI, obj *uns
 		return base.Result{State: base.Pending}, err
 	}
 	result := base.Result{State: base.Converged}
-	if err != nil {
+	if errors.Is(err, errIdentity) {
+		result.State = base.Blocked
+		result.Message = err.Error()
+		err = nil
+	} else if err != nil {
 		result.State = base.Unknown
 		result.Message = err.Error()
 	} else if changed {
@@ -125,6 +144,9 @@ func syncRule(ctx context.Context, k dynamic.Interface, api machineAPI, obj *uns
 		result.Message = "Waiting for Talos configuration readback"
 	}
 	status := map[string]any{"ready": result.State == base.Converged, "message": result.Message, "observedGeneration": obj.GetGeneration()}
+	if bound != "" {
+		status["hardwareUUID"] = bound
+	}
 	if !reflect.DeepEqual(obj.Object["status"], status) {
 		obj.Object["status"] = status
 		_, writeErr := resource.UpdateStatus(ctx, obj, metav1.UpdateOptions{})
@@ -170,66 +192,73 @@ func (s spec) rule(name string) (*network.RuleConfigV1Alpha1, error) {
 	return rule, nil
 }
 
-func configure(ctx context.Context, k dynamic.Interface, api machineAPI, obj *unstructured.Unstructured) (bool, error) {
+func configure(ctx context.Context, k dynamic.Interface, api machineAPI, obj *unstructured.Unstructured, bound string) (bool, string, error) {
 	if err := ctx.Err(); err != nil {
-		return false, err
+		return false, "", err
 	}
 	var s spec
 	raw, _, err := unstructured.NestedMap(obj.Object, "spec")
 	if err != nil || runtime.DefaultUnstructuredConverter.FromUnstructured(raw, &s) != nil || s.Machine == "" || obj.GetUID() == "" {
-		return false, errors.New("invalid FirewallRule")
+		return false, "", errors.New("invalid FirewallRule")
 	}
 	name := "chomage-firewall-" + string(obj.GetUID())
 	var desired *network.RuleConfigV1Alpha1
 	if obj.GetDeletionTimestamp() == nil {
 		desired, err = s.rule(name)
 		if err != nil {
-			return false, err
+			return false, "", err
 		}
 	}
 	ip, err := internalIP(ctx, k, s.Machine)
 	if err != nil {
-		return false, err
+		return false, "", err
 	}
 	ctx = client.WithNode(ctx, ip)
-	current, err := api.MachineConfiguration(ctx, s.Machine)
+	current, id, err := api.MachineConfiguration(ctx, s.Machine)
 	if err != nil {
-		return false, err
+		return false, "", err
 	}
 	defer clear(current)
+	owned := slices.Contains(obj.GetFinalizers(), finalizer)
+	if !talos.ValidUUID(id) || (owned || bound != "") && id != bound {
+		return false, "", errIdentity
+	}
 	change, err := talos.EditNetworkRule(current, name, desired)
 	if err != nil || change == nil {
-		return false, err
+		return false, id, err
 	}
 	defer clear(change)
 	// Talos accepts a full configuration. Recheck the baseline after preview
 	// to avoid reverting a concurrent enrollment or another rule.
 	if err := api.Apply(ctx, change, talos.NoReboot, true); err != nil {
-		return false, err
+		return false, "", err
 	}
 	// Only claim cleanup after a valid preview on a reachable machine.
-	if !slices.Contains(obj.GetFinalizers(), finalizer) {
-		return false, nil
+	if !owned {
+		return false, id, nil
 	}
 	live, err := k.Resource(rules).Get(ctx, obj.GetName(), metav1.GetOptions{})
 	if err != nil {
-		return false, err
+		return false, "", err
 	}
 	if live.GetResourceVersion() != obj.GetResourceVersion() || live.GetUID() != obj.GetUID() {
-		return false, errors.New("FirewallRule changed during preview")
+		return false, "", errors.New("FirewallRule changed during preview")
 	}
-	latest, err := api.MachineConfiguration(ctx, s.Machine)
+	latest, latestID, err := api.MachineConfiguration(ctx, s.Machine)
 	if err != nil {
-		return false, err
+		return false, "", err
 	}
 	defer clear(latest)
+	if latestID != bound {
+		return false, "", errIdentity
+	}
 	if !bytes.Equal(current, latest) {
-		return false, errors.New("Talos configuration changed during preview")
+		return false, "", errors.New("Talos configuration changed during preview")
 	}
 	if err := api.Apply(ctx, change, talos.NoReboot, false); err != nil {
-		return false, err
+		return false, "", err
 	}
-	return true, nil
+	return true, id, nil
 }
 
 func internalIP(ctx context.Context, k dynamic.Interface, machine string) (string, error) {

@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io/fs"
 	"net/netip"
+	"regexp"
+	"strings"
 	"time"
 
 	"github.com/cosi-project/runtime/pkg/resource"
@@ -138,6 +140,21 @@ func (c *Client) Observe(ctx context.Context) (*Observation, error) {
 	return o, nil
 }
 
+var uuid = regexp.MustCompile("^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
+
+// ValidUUID rejects malformed and placeholder Talos hardware or boot IDs.
+func ValidUUID(s string) bool {
+	return uuid.MatchString(strings.ToLower(s)) && s != "00000000-0000-0000-0000-000000000000" && !strings.EqualFold(s, "ffffffff-ffff-ffff-ffff-ffffffffffff")
+}
+
+func (c *Client) hardwareUUID(ctx context.Context) (string, error) {
+	info, err := safe.StateGetByID[*hardware.SystemInformation](ctx, c.api.COSI, hardware.SystemInformationID)
+	if err != nil || info.Metadata().Phase() != resource.PhaseRunning {
+		return "", readError("hardware UUID", err)
+	}
+	return info.TypedSpec().UUID, nil
+}
+
 func (c *Client) observe(ctx context.Context, o *Observation) error {
 	st := c.api.COSI
 	reply, err := c.api.Version(ctx)
@@ -149,11 +166,10 @@ func (c *Client) observe(ctx context.Context, o *Observation) error {
 	o.Release, o.Arch = m.GetVersion().GetTag(), m.GetVersion().GetArch()
 	o.Metal = m.GetVersion().GetOs() == "linux" && m.GetPlatform().GetName() == "metal" && m.GetPlatform().GetMode() == "metal"
 	o.RBAC = m.GetFeatures().GetRbac()
-	info, err := safe.StateGetByID[*hardware.SystemInformation](ctx, st, hardware.SystemInformationID)
-	if err != nil || info.Metadata().Phase() != resource.PhaseRunning {
-		return readError("hardware UUID", err)
+	o.UUID, err = c.hardwareUUID(ctx)
+	if err != nil {
+		return err
 	}
-	o.UUID = info.TypedSpec().UUID
 	stage, err := safe.StateGetByID[*runtime.MachineStatus](ctx, st, runtime.MachineStatusID)
 	if err != nil || stage.Metadata().Phase() != resource.PhaseRunning {
 		return readError("machine status", err)
