@@ -15,6 +15,8 @@ Helm keeps existing definitions. Check their compatibility if you already
 use another Gateway implementation.
 
 Reserve TCP ports 80 and 443 on the addresses you plan to expose.
+On Talos, allow these ports on each serving machine with a
+[FirewallRule](../../resources/networking.chomage.dev/firewall-rule.md).
 Restrict HTTPRoute writers to operators trusted to publish names and
 request certificates for all managed zones. Protect the privileged
 `chomage-ingress` namespace and its service accounts.

@@ -12,6 +12,7 @@ import (
 	"github.com/theking90000/chomage/packages/compose"
 	"github.com/theking90000/chomage/packages/credentials"
 	"github.com/theking90000/chomage/packages/etcd"
+	"github.com/theking90000/chomage/packages/firewall"
 	"github.com/theking90000/chomage/packages/flux"
 	"github.com/theking90000/chomage/packages/git-sync"
 	"github.com/theking90000/chomage/packages/identity"
@@ -43,6 +44,7 @@ func main() {
 		talos.New(),
 		network.Resources(),
 		talosenrollment.Resources(),
+		firewall.New(),
 		flux.New(),
 		consumers,
 	})

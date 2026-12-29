@@ -1,0 +1,192 @@
+package firewall
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"slices"
+	"testing"
+
+	"google.golang.org/grpc/metadata"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/dynamic/fake"
+
+	"github.com/theking90000/chomage/base"
+	"github.com/theking90000/chomage/packages/compose"
+	"github.com/theking90000/chomage/packages/resources"
+	"github.com/theking90000/chomage/packages/resources/server"
+	"github.com/theking90000/chomage/packages/talos"
+)
+
+type object = map[string]any
+
+func example() *unstructured.Unstructured {
+	return &unstructured.Unstructured{Object: object{
+		"apiVersion": "networking.chomage.dev/v1", "kind": "FirewallRule", "metadata": object{"name": "ingress-office"},
+		"spec": object{"machine": "freak1", "protocol": "tcp", "ports": []any{int64(80), int64(443)}, "sources": []any{"0.0.0.0/0"}},
+	}}
+}
+
+type inventory struct{ ctx context.Context }
+
+func (i *inventory) Reconcile(ctx context.Context) (base.Result, error) {
+	i.ctx = ctx
+	return base.Result{State: base.Converged}, nil
+}
+
+func TestAdmission(t *testing.T) {
+	if testing.Short() {
+		t.Skip("embedded API")
+	}
+	var host server.Reconciler
+	defer host.Destroy()
+	var inv inventory
+	ctx := server.WithChild(t.Context(), compose.Group{resources.Definitions(definitions), &inv})
+	if result, err := host.Reconcile(ctx); err != nil || result.State != base.Pending {
+		t.Fatalf("%+v %v", result, err)
+	}
+	if result, err := host.Reconcile(ctx); err != nil || result.State != base.Converged {
+		t.Fatalf("%+v %v", result, err)
+	}
+	k, err := resources.ClientFromContext(inv.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	api := k.Resource(rules)
+	for field, value := range (object{"protocol": "icmp", "sources": []any{"10.0.0.5/24"}, "ports": []any{int64(80), int64(50000)}}) {
+		obj := example()
+		obj.Object["spec"].(object)[field] = value
+		if _, err := api.Create(ctx, obj, metav1.CreateOptions{}); !apierrors.IsInvalid(err) {
+			t.Fatalf("%s: %v", field, err)
+		}
+	}
+	obj, err := api.Create(ctx, example(), metav1.CreateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	obj.Object["spec"].(object)["machine"] = "other"
+	if _, err := api.Update(ctx, obj, metav1.UpdateOptions{}); !apierrors.IsInvalid(err) {
+		t.Fatalf("machine changed: %v", err)
+	}
+}
+
+type machine struct {
+	data             []byte
+	writes, previews int
+	fail, drift      bool
+}
+
+func (m *machine) MachineConfiguration(ctx context.Context, name string) ([]byte, error) {
+	md, _ := metadata.FromOutgoingContext(ctx)
+	if name != "freak1" || !slices.Equal(md.Get("node"), []string{"10.68.0.3"}) {
+		return nil, errors.New("wrong machine")
+	}
+	if m.fail {
+		return nil, errors.New("unavailable")
+	}
+	return bytes.Clone(m.data), nil
+}
+func (m *machine) Apply(ctx context.Context, data []byte, mode talos.ApplyMode, dry bool) error {
+	md, _ := metadata.FromOutgoingContext(ctx)
+	if mode != talos.NoReboot || !slices.Equal(md.Get("node"), []string{"10.68.0.3"}) {
+		return errors.New("wrong destination or mode")
+	}
+	if dry {
+		m.previews++
+		if m.drift {
+			m.data = append(m.data, '\n')
+		}
+	} else {
+		m.writes++
+		m.data = bytes.Clone(data)
+	}
+	return nil
+}
+
+func TestRuleLifecycle(t *testing.T) {
+	baseline, err := talos.Build([]byte(`apiVersion: v1alpha1
+kind: NetworkDefaultActionConfig
+ingress: block
+---
+apiVersion: v1alpha1
+kind: NetworkRuleConfig
+name: chomage-talos
+portSelector: {protocol: tcp, ports: [50000]}
+ingress: [{subnet: 10.68.0.2/32}]
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &machine{data: bytes.Clone(baseline)}
+	node := &unstructured.Unstructured{Object: object{"apiVersion": "v1", "kind": "Node", "metadata": object{"name": "freak1"},
+		"status": object{"addresses": []any{object{"type": "ExternalIP", "address": "192.0.2.1"}, object{"type": "InternalIP", "address": "10.68.0.3"}}}}}
+	obj := example()
+	obj.SetUID("unique")
+	obj.SetFinalizers([]string{"other.example/keep"})
+	k := fake.NewSimpleDynamicClient(runtime.NewScheme(), node, obj)
+	step := func(state base.State, writes int, fail bool) {
+		t.Helper()
+		result, err := syncRule(t.Context(), k, m, obj)
+		if (err != nil) != fail || result.State != state || m.writes != writes {
+			t.Fatalf("%+v writes=%d error=%v", result, m.writes, err)
+		}
+	}
+	m.fail = true
+	step(base.Unknown, 0, true)
+	if slices.Contains(obj.GetFinalizers(), finalizer) {
+		t.Fatal("unreachable target would prevent deletion")
+	}
+	m.fail = false
+	step(base.Pending, 0, false)
+	if !slices.Contains(obj.GetFinalizers(), finalizer) {
+		t.Fatal("missing cleanup guard")
+	}
+	m.drift = true
+	step(base.Unknown, 0, true)
+	m.drift = false
+	step(base.Pending, 1, false)
+	if !bytes.Contains(m.data, []byte("chomage-firewall-unique")) || !bytes.Contains(m.data, []byte("0.0.0.0/0")) {
+		t.Fatal("missing rule")
+	}
+	step(base.Converged, 1, false)
+	if ready, _, _ := unstructured.NestedBool(obj.Object, "status", "ready"); !ready {
+		t.Fatal("missing confirmation")
+	}
+	obj.Object["spec"].(object)["protocol"] = "udp"
+	obj.Object["spec"].(object)["sources"] = []any{"2001:db8::/32"}
+	step(base.Pending, 2, false)
+	step(base.Converged, 2, false)
+	if !bytes.Contains(m.data, []byte("protocol: udp")) || bytes.Contains(m.data, []byte("0.0.0.0/0")) {
+		t.Fatal("stale rule")
+	}
+	now := metav1.Now()
+	obj.SetDeletionTimestamp(&now)
+	m.fail = true
+	step(base.Unknown, 2, true)
+	m.fail = false
+	step(base.Pending, 3, false)
+	if !slices.Contains(obj.GetFinalizers(), finalizer) {
+		t.Fatal("released before cleanup confirmed")
+	}
+	step(base.Pending, 3, false)
+	if !slices.Equal(obj.GetFinalizers(), []string{"other.example/keep"}) || !bytes.Equal(m.data, baseline) || m.previews != 5 {
+		t.Fatal("cleanup failed or unrelated configuration changed")
+	}
+}
+
+func TestRequiresDefaultBlock(t *testing.T) {
+	data, err := talos.Build([]byte("apiVersion: v1alpha1\nkind: NetworkDefaultActionConfig\ningress: accept\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	desired, err := (spec{Protocol: "tcp", Ports: []int64{80}, Sources: []string{"0.0.0.0/0"}}).rule("test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if change, err := talos.EditNetworkRule(data, "test", desired); err == nil || change != nil {
+		t.Fatal("applied allow rule on default accept machine")
+	}
+}

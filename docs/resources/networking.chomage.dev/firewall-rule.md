@@ -1,0 +1,35 @@
+# FirewallRule
+
+A FirewallRule allows inbound traffic to host ports on one Talos machine.
+For example, this rule exposes HTTP and HTTPS on **all IPv4 addresses** of
+`freak1` to any IPv4 source. Use narrower source networks for private services.
+
+```yaml
+apiVersion: networking.chomage.dev/v1
+kind: FirewallRule
+metadata:
+  name: ingress-office
+spec:
+  machine: freak1
+  protocol: tcp
+  ports: [80, 443]
+  sources:
+    - 0.0.0.0/0
+```
+
+Apply the resource through Flux or with `kubectl apply -f firewall.yaml`.
+It is cluster-scoped. The [operator](../packages.chomage.dev/package.md)
+needs Talos API access and a machine with the default ingress action set
+to `block`. Restrict write access to trusted administrators.
+
+- `machine` must match the Kubernetes Node name and Talos hostname. Delete and recreate the rule to change machines.
+- `protocol` accepts `tcp` or `udp`. List individual ports from 1 to 65535. Enrollment reserves TCP 2379, 2380, 6443, 10250, 50000 and 50001 and UDP 4789.
+- `sources` accepts IPv4 and IPv6 network prefixes. Each source can reach every listed port. Other rules can independently allow the same traffic.
+
+Check `kubectl get firewallrule ingress-office -o yaml`. When
+`status.observedGeneration` matches `metadata.generation`, `ready: true`
+means the operator read back the requested Talos configuration. Check the
+listener and any upstream firewalls separately.
+
+Delete the rule while the machine is reachable. The operator waits for
+Talos to confirm removal of its rule before completing deletion.
