@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"io"
 	"net/netip"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -36,15 +35,14 @@ import (
 )
 
 const exportUsage = `Read committed HEAD offline. Unlock the Git identities when prompted.
-  chomage export wireguard [--member NAME] [--output FILE]
-  chomage export kubeconfig [--duration 7d] [--output FILE]
+  chomage export wireguard [--member NAME]
+  chomage export kubeconfig [--duration 7d]
 
 WireGuard defaults to the cluster's accessFrom member. Kubeconfig grants
 cluster admin access via the lowest declared control-plane WireGuard IP.
 Duration accepts whole days or Go durations such as 12h or 30m.
 The certificate expires no later than its CA.
-Both exports contain private keys. Use --output to create a new owner-only
-file outside Git, or omit it to write the configuration to stdout.`
+Both commands write only the configuration to stdout. It contains a private key.`
 
 func exportConfig(args []string, out io.Writer) error {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" {
@@ -53,7 +51,6 @@ func exportConfig(args []string, out io.Writer) error {
 	}
 	flags := flag.NewFlagSet("chomage export "+args[0], flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
-	path := flags.String("output", "", "")
 	var job configExport
 	var duration string
 	switch args[0] {
@@ -77,32 +74,12 @@ func exportConfig(args []string, out io.Writer) error {
 		}
 		job.lifetime = d
 	}
-	// Fail before prompting for credentials if the destination is occupied.
-	// O_EXCL below remains authoritative if it appears during export.
-	if *path != "" {
-		if _, err := os.Lstat(*path); err == nil {
-			return fmt.Errorf("%s: %w", *path, os.ErrExist)
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-	}
 	defer func() { clear(job.data) }()
 	if err := job.load(); err != nil {
 		return err
 	}
-	if *path == "" {
-		_, err := out.Write(job.data)
-		return err
-	}
-	f, err := os.OpenFile(*path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil {
-		return err
-	}
-	_, writeErr := f.Write(job.data)
-	if err := errors.Join(writeErr, f.Close()); err != nil {
-		return errors.Join(err, os.Remove(*path))
-	}
-	return nil
+	_, err := out.Write(job.data)
+	return err
 }
 
 func certificateDuration(s string) (time.Duration, error) {
