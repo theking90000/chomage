@@ -26,7 +26,7 @@ spec:
               properties:
                 members:
                   type: array
-                  maxItems: 4096
+                  maxItems: 256
                   x-kubernetes-list-type: map
                   x-kubernetes-list-map-keys: [machine]
                   items:

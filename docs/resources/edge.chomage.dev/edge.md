@@ -15,7 +15,7 @@ spec:
 ```
 
 Both member lists use the Kubernetes node name in `machine` as a unique key.
-Supply `spec.members` (up to 4096 entries) and one selector per member.
+Supply `spec.members` (up to 256 entries) and one selector per member.
 
 | Fields | Match |
 | --- | --- |

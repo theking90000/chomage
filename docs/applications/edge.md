@@ -11,7 +11,7 @@ DNS records or tests reachability.
 1. In your infrastructure checkout, run `chomage add edge`. Select the
    chart repository and tag. Review and push the commit.
 2. Wait for `kubectl wait --for=condition=Established crd/edges.edge.chomage.dev`
-   and `kubectl -n chomage-system rollout status daemonset/edge`.
+   and `kubectl -n chomage-edge rollout status daemonset/edge`.
 3. Run `chomage add edge` again. Enter the Edge name, the node name shown
    by `kubectl get nodes`, and the selector. Repeat for additional members.
    Check the commit with `git show`, run `chomage doctor` and push.
@@ -51,12 +51,15 @@ observation for each declared machine. For `NoMatch`, check the interface
 is up and the address is assigned locally. For `Ambiguous`, narrow the
 subnet or specify an exact address. For missing or expired observations,
 check pod placement, node names, clock synchronization and logs with
-`kubectl -n chomage-system get pods -l app.kubernetes.io/instance=edge -o wide`
-and `kubectl -n chomage-system logs <pod>`.
+`kubectl -n chomage-edge get pods -l app.kubernetes.io/instance=edge -o wide`
+and `kubectl -n chomage-edge logs <pod>`.
 
 ## Access and removal
 
-Install once in a trusted cluster. The namespace must allow host networking.
+Install once in a trusted cluster. The chart creates the dedicated
+`chomage-edge` namespace with privileged Pod Security enforcement to allow
+host networking. Restrict workload creation there to trusted administrators.
+Helm removes this namespace on uninstall, so keep unrelated workloads out.
 Each Linux pod can reach host network services and uses its ServiceAccount
 to list Edges and patch Edge status. It needs no Talos access or Linux
 capabilities. All pods share that authority. Kubernetes field ownership

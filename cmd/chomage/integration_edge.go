@@ -68,7 +68,7 @@ func validateMembers(members []topology.Member) error {
 	if members == nil {
 		return errors.New("missing members")
 	}
-	if len(members) > 4096 {
+	if len(members) > 256 {
 		return errors.New("too many Edge members")
 	}
 	seen := map[string]bool{}
