@@ -21,19 +21,22 @@ func approve(ctx context.Context, description, phrase string) error {
 		return blocked("interactive approval required on a controlling terminal")
 	}
 	defer f.Close()
-	if !term.IsTerminal(int(f.Fd())) {
+	fd := int(f.Fd())
+	if fd >= unix.FD_SETSIZE || !term.IsTerminal(fd) {
 		return blocked("interactive terminal unavailable")
 	}
 	if _, err = fmt.Fprintf(f, "\n%s\nType %q to proceed or press Enter to decline.\n> ", description, phrase); err != nil {
 		return blocked("cannot display approval request")
 	}
-	p := []unix.PollFd{{Fd: int32(f.Fd()), Events: unix.POLLIN}}
+	// macOS can report POLLNVAL for /dev/tty with poll. Use select instead.
 	for ctx.Err() == nil {
-		n, err := unix.Poll(p, 250)
+		var read unix.FdSet
+		read.Set(fd)
+		n, err := unix.Select(fd+1, &read, nil, nil, &unix.Timeval{Usec: 250000})
 		if err == unix.EINTR || err == nil && n == 0 {
 			continue
 		}
-		if err != nil || p[0].Revents != unix.POLLIN {
+		if err != nil {
 			return blocked("approval terminal unavailable")
 		}
 		line, err := bufio.NewReaderSize(f, 1024).ReadSlice('\n')

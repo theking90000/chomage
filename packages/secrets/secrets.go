@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -36,6 +37,12 @@ func reconcile(ctx context.Context, client dynamic.Interface) (base.Result, erro
 	for {
 		list, err := api.List(ctx, opts)
 		if err != nil {
+			// Preserve transport failures for the Kubernetes reconciler.
+			// Keep API response bodies out of diagnostics.
+			var request *url.Error
+			if errors.As(err, &request) {
+				return base.Result{}, fmt.Errorf("list Secrets: %w", err)
+			}
 			return base.Result{}, fmt.Errorf("list Secrets: %s", apierrors.ReasonForError(err))
 		}
 		for i := range list.Items {
