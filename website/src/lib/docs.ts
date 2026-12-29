@@ -41,6 +41,7 @@ const groups = {
     "docs/applications/auto-updater.md",
     application("edge"),
     application("dns"),
+    application("certs"),
   ],
   "Resource API": [
     "docs/resources/README.md",

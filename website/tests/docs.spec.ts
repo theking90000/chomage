@@ -129,3 +129,23 @@ test("open DNS and find both CRDs in navigation and search", async ({
     await dialog.getByRole("button", { name: "Close" }).click();
   }
 });
+
+test("open Certs and find the Certificate CRD", async ({ page }) => {
+  await page.goto("/docs/applications");
+  const certs = page
+    .getByRole("navigation", { name: "Documentation" })
+    .getByRole("group", { name: "Certs", exact: true });
+  await certs.getByRole("link", { name: "Certs", exact: true }).click();
+  await expect(page).toHaveURL(/\/docs\/applications\/certs$/);
+  const url = "/docs/applications/certs/certificate";
+  await expect(
+    certs.getByRole("link", { name: "Certificate CRD" }),
+  ).toHaveAttribute("href", url);
+  await expect(page.locator("html")).toHaveClass(/paused/);
+  await page.getByRole("button", { name: /Search docs/ }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("searchbox").fill("Certificate CRD");
+  await expect(
+    dialog.getByRole("link", { name: /^Certificate CRD/ }),
+  ).toHaveAttribute("href", url, { timeout: 15000 });
+});

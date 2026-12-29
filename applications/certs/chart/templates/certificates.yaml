@@ -1,0 +1,52 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    helm.sh/resource-policy: keep
+  name: certificates.certs.chomage.dev
+spec:
+  group: certs.chomage.dev
+  scope: Namespaced
+  names:
+    kind: Certificate
+    plural: certificates
+    singular: certificate
+  versions:
+    - name: v1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - {name: Secret, type: string, jsonPath: .spec.secretName}
+        - {name: Reason, type: string, jsonPath: .status.reason}
+        - {name: Expires, type: date, jsonPath: .status.notAfter}
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          properties:
+            spec:
+              type: object
+              required: [secretName, dnsNames]
+              properties:
+                secretName:
+                  type: string
+                  maxLength: 253
+                  pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$'
+                dnsNames:
+                  type: array
+                  minItems: 1
+                  maxItems: 100
+                  x-kubernetes-list-type: set
+                  items:
+                    type: string
+                    maxLength: 239
+                    pattern: '^(\*\.)?[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?(\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*$'
+            status:
+              type: object
+              properties:
+                observedGeneration: {type: integer, format: int64}
+                reason: {type: string}
+                issuerReason: {type: string}
+                notAfter: {type: string, format: date-time}

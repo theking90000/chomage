@@ -1,0 +1,91 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: chomage-certs-controller
+rules:
+  - apiGroups: ["apiregistration.k8s.io"]
+    resources: ["apiservices"]
+    resourceNames: ["v1alpha1.acme.chomage.dev"]
+    verbs: ["get"]
+  - apiGroups: ["cert-manager.io"]
+    resources: ["clusterissuers"]
+    verbs: ["create"]
+  - apiGroups: ["cert-manager.io"]
+    resources: ["clusterissuers"]
+    resourceNames: ["chomage-certs"]
+    verbs: ["get", "update"]
+  - apiGroups: ["certs.chomage.dev"]
+    resources: ["certificates"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["certs.chomage.dev"]
+    resources: ["certificates/status"]
+    verbs: ["update"]
+  - apiGroups: ["cert-manager.io"]
+    resources: ["certificates"]
+    verbs: ["get", "list", "watch", "create", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: chomage-certs-solver
+rules:
+  - apiGroups: ["dns.chomage.dev"]
+    resources: ["dnsbindings"]
+    verbs: ["get", "create", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: chomage-certs-present
+rules:
+  - apiGroups: ["acme.chomage.dev"]
+    resources: ["dnsbinding"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: chomage-certs-present
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: chomage-certs-present}
+subjects:
+  - {kind: ServiceAccount, name: cert-manager, namespace: cert-manager}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: chomage-certs-auth-reader
+  namespace: kube-system
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: extension-apiserver-authentication-reader}
+subjects:
+  - {kind: ServiceAccount, name: chomage-certs-solver, namespace: {{ .Release.Namespace }}}
+{{- range $role := list "chomage-certs-controller" "chomage-certs-solver" "system:auth-delegator" }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ if eq $role "system:auth-delegator" }}chomage-certs-auth-delegator{{ else }}{{ $role }}{{ end }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ $role | quote }}}
+subjects:
+  - kind: ServiceAccount
+    name: {{ if eq $role "chomage-certs-controller" }}chomage-certs-controller{{ else }}chomage-certs-solver{{ end }}
+    namespace: {{ $.Release.Namespace }}
+{{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: chomage-certs-issuers
+  namespace: {{ .Release.Namespace }}
+rules:
+  - apiGroups: ["cert-manager.io"]
+    resources: ["issuers"]
+    verbs: ["get", "create", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: chomage-certs-issuers
+  namespace: {{ .Release.Namespace }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: chomage-certs-issuers}
+subjects:
+  - {kind: ServiceAccount, name: chomage-certs-controller, namespace: {{ .Release.Namespace }}}
