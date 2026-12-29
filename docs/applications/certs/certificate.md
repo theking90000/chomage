@@ -48,7 +48,8 @@ During issuance, check `issuerReason` and cert-manager events.
 - For `NameConflict`, choose another Certificate name.
 - For `SecretConflict`, check both Chomage and cert-manager Certificates
   in the namespace. Give each request a dedicated Secret name. The same
-  Secret name can be used in different namespaces.
+  Secret name can be used in different namespaces. To swap two names, move
+  one request to a temporary Secret first and wait for each change to apply.
 - For `ReconcileFailed`, check controller permissions and cert-manager
   admission errors.
 
@@ -57,4 +58,4 @@ To stop renewal, delete the Chomage Certificate. Kubernetes garbage collects
 its owned cert-manager Certificate. Secret retention follows cert-manager's
 owner reference configuration.
 
-[API definition](../../../applications/certs/chart/crds/certificates.yaml)
+[API definition](../../../applications/certs/chart/templates/certificates.yaml)

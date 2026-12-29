@@ -40,8 +40,30 @@ func TestSolver(t *testing.T) {
 	api := client.Resource(bindings)
 	s := solver{api}
 	req := &wh.ChallengeRequest{ResolvedFQDN: "_acme-challenge.Example.com.", Key: "first"}
-	for _, key := range []string{"first", "first", "second"} {
+	if s.Present(req) == nil || len(client.Actions()) != 0 {
+		t.Fatal("accepted request without ambient credential permission")
+	}
+	req.AllowAmbientCredentials = true
+	req.ResourceNamespace = "cert-manager"
+	for _, key := range []string{"first", "second"} {
 		req.Key = key
+		if s.Present(req) == nil {
+			t.Fatal("acknowledged an unpublished record")
+		}
+		pending, err := api.List(t.Context(), metav1.ListOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := range pending.Items {
+			b := &pending.Items[i]
+			if b.GetAnnotations()["dns.chomage.dev/cleanup"] != "true" {
+				t.Fatal("missing cleanup request")
+			}
+			b.Object["status"] = map[string]any{"reason": "Published", "observedGeneration": b.GetGeneration()}
+			if _, err := api.UpdateStatus(t.Context(), b, metav1.UpdateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+		}
 		if err := s.Present(req); err != nil {
 			t.Fatal(err)
 		}
@@ -249,5 +271,25 @@ func TestSecretConflict(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+func TestMissingDNSAPIWithdrawsReadiness(t *testing.T) {
+	client, c := fixture()
+	ctx := t.Context()
+	api := client.Resource(certificates).Namespace("prod")
+	c.Object["status"] = map[string]any{"reason": "Ready", "notAfter": "2030-01-02T03:04:05Z"}
+	if _, err := api.UpdateStatus(ctx, c, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	client.PrependReactor("list", "domains", func(ktesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewNotFound(domains.GroupResource(), "")
+	})
+	if _, err := (reconciler{client}).Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got, err := api.Get(ctx, "site", metav1.GetOptions{})
+	if err != nil || field(got, "status", "reason") != "DomainUnavailable" || field(got, "status", "notAfter") != "" {
+		t.Fatal(got, err)
 	}
 }

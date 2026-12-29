@@ -80,3 +80,55 @@ func TestControllerOwnership(t *testing.T) {
 	}
 	pass("DomainUnavailable", "192.0.2.1", "203.0.113.2", "203.0.113.3")
 }
+
+func TestTemporaryTXTCleanup(t *testing.T) {
+	ctx := t.Context()
+	const host = "_acme-challenge.example.com"
+	domain := &u.Unstructured{Object: map[string]any{
+		"apiVersion": "dns.chomage.dev/v1", "kind": "Domain",
+		"metadata": map[string]any{"name": "example.com", "uid": "domain", "generation": int64(1)},
+	}}
+	obj := &u.Unstructured{Object: map[string]any{
+		"apiVersion": "dns.chomage.dev/v1", "kind": "DNSBinding",
+		"metadata": map[string]any{"name": "temporary", "generation": int64(1)},
+		"spec":     map[string]any{"name": host, "record": map[string]any{"type": "TXT", "value": "challenge"}},
+	}}
+	obj.SetAnnotations(map[string]string{cleanup: "true"})
+	client := fake.NewSimpleDynamicClient(runtime.NewScheme(), domain, obj)
+	api := client.Resource(bindings)
+	p := &fakeDNS{records: []*endpoint.Endpoint{endpoint.NewEndpoint(host, "TXT", "outside")}}
+	c := reconciler{client, func(ctx context.Context, z zone) string { return reconcile(ctx, p, z) }}
+	pass := func() *u.Unstructured {
+		t.Helper()
+		if _, err := c.Reconcile(ctx); err != nil {
+			t.Fatal(err)
+		}
+		b, err := api.Get(ctx, "temporary", metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	if b := pass(); !slices.Contains(b.GetFinalizers(), cleanup) || p.writes != 0 {
+		t.Fatal("must finalize before publishing", b)
+	}
+	b := pass()
+	if field(b, "status", "reason") != "Published" || len(p.records[0].Targets) != 2 {
+		t.Fatal(b, p.records)
+	}
+	now := metav1.Now()
+	b.SetDeletionTimestamp(&now)
+	b.SetFinalizers(append(b.GetFinalizers(), "example.org/other"))
+	if _, err := api.Update(ctx, b, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	p.ignore = true
+	if b := pass(); !slices.Contains(b.GetFinalizers(), cleanup) || field(b, "status", "reason") != "VerifyFailed" {
+		t.Fatal(b)
+	}
+	p.ignore = false
+	b = pass()
+	if !slices.Equal(b.GetFinalizers(), []string{"example.org/other"}) || len(p.records) != 1 || !slices.Equal(p.records[0].Targets, []string{"outside"}) {
+		t.Fatal(b, p.records)
+	}
+}

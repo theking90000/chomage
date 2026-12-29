@@ -35,7 +35,11 @@ func main() {
 	cfg := controller.Config{Interval: time.Minute, Timeout: 5 * time.Minute, Watches: []controller.Watch{
 		{Resource: certificates, GenerationOnly: true}, {Resource: domains, GenerationOnly: true}, {Resource: managed},
 	}}
-	if err := cfg.Run(ctx, reconciler{client}, watches); err != nil && ctx.Err() == nil {
+	root, err := bootstrap(client, os.Getenv("CERTS_BOOTSTRAP"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err := cfg.Run(ctx, append(root, reconciler{client}), watches); err != nil && ctx.Err() == nil {
 		log.Fatal(err)
 	}
 }

@@ -6,28 +6,11 @@ without Edge, Ingress or an open HTTP port.
 
 ## Install
 
-1. Install [DNS](../dns/README.md) and verify your public
-   [Domain](../dns/domain.md). Allow time for TXT propagation.
-2. Install [cert-manager](https://cert-manager.io/docs/installation/helm/)
-   once with its CRDs, webhook and CA injector. Use the standard controller
-   ServiceAccount `cert-manager` in namespace `cert-manager`. For example:
-
-   ```sh
-   helm install cert-manager oci://quay.io/jetstack/charts/cert-manager \
-     --version v1.21.1 --namespace cert-manager --create-namespace \
-     --set crds.enabled=true --wait
-   ```
-
-3. Run `chomage add certs`. Choose the chart repository and tag, enter the
-   account email and accept the default server or enter an HTTPS ACME
-   directory URL. Review and push the commit. Install once per cluster.
-4. Check the issuer and solver, then commit a namespaced
-   [Certificate](certificate.md) in a separate sync.
-
-```sh
-kubectl wait --for=condition=Available apiservice/v1alpha1.acme.chomage.dev --timeout=180s
-kubectl wait --for=condition=Ready clusterissuer/chomage-certs --timeout=180s
-```
+Declare one `Package/certs` per cluster. Run `chomage add certs` to
+choose the chart and ACME account, then review and push the commit.
+The Package installs and manages cert-manager, the issuer, the Certs
+controller and the DNS-01 solver. A cluster with an existing independent
+cert-manager installation needs a migration before enabling this Package.
 
 ## Package values
 
@@ -52,6 +35,13 @@ Secret per directory. Changing the server does not force existing certificates
 to renew. Use a separate test Certificate and Secret for staging. Staging
 certificates are untrusted.
 
+## Request a certificate
+
+Declare a public [Domain](../dns/domain.md) managed by [DNS](../dns/README.md)
+and a namespaced [Certificate](certificate.md). During issuance, Certs
+requests a TXT record through DNS and cert-manager checks propagation
+before asking the ACME server to validate the name.
+
 ## Access and troubleshooting
 
 Use a trusted cluster. Restrict permission to request Certificates or use
@@ -62,6 +52,14 @@ can create and update cert-manager Certificates across namespaces. Only
 the solver needs DNSBinding write access. Neither needs provider credentials
 or API access to read Secrets.
 
+The Package includes cert-manager. To check the installation, run
+
+```sh
+kubectl -n cert-manager get deployments
+kubectl get apiservice v1alpha1.acme.chomage.dev
+kubectl get clusterissuer chomage-certs
+```
+
 For a missing solver, check the APIService conditions, control plane access
 to the solver on TCP 8443, CA injection and the solver Deployment. For an
 unready issuer, inspect `kubectl describe clusterissuer chomage-certs`.
@@ -69,16 +67,15 @@ For pending validation, inspect cert-manager Challenges and the generated
 [DNSBindings](../dns/dns-binding.md). Check public TXT visibility with
 `dig +short TXT _acme-challenge.example.com`.
 
-The solver deletes its temporary DNSBinding on cleanup. The current DNS
-release retains published records on deletion. Check for stale challenge
-values at the provider and remove only completed challenge values. Preserve
-other TXT values at the same name.
+The solver marks temporary TXT bindings for [cleanup](../dns/dns-binding.md#ownership).
+Use a DNS release that supports `dns.chomage.dev/cleanup`. Older versions
+retain TXT values after deletion.
 
 ## Removal
 
-Delete Chomage Certificates explicitly and wait for pending Challenges to
-finish cleanup before removing the Package. Removing YAML from Git alone
-does not delete live resources. Check retained TLS and account Secrets
-before deleting them. Helm retains the Chomage CRD. Apply schema upgrades
-separately, and remove the CRD only after all declarations can be discarded.
-Keep shared cert-manager and DNS installations while other users need them.
+Delete Chomage Certificates and wait for pending Challenges and temporary
+DNSBindings to finish cleanup. Removing `Package/certs` also uninstalls
+the bundled cert-manager workloads. Check for other consumers first. Follow the
+[Package removal guide](../../resources/packages.chomage.dev/package.md#flux).
+Removing YAML from Git alone does not delete live resources. Helm retains
+the CRDs and the cert-manager namespace. Check retained TLS and account Secrets before deleting them.

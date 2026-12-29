@@ -21,7 +21,10 @@ type reconciler struct{ client dynamic.Interface }
 
 func (r reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 	ds, err := r.client.Resource(domains).List(ctx, metav1.ListOptions{})
-	if err != nil {
+	if apierrors.IsNotFound(err) {
+		// DNS is required for issuance, not for installing the Certs package.
+		ds = &u.UnstructuredList{}
+	} else if err != nil {
 		return base.Result{}, err
 	}
 	zones := map[string]bool{}

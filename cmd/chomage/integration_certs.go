@@ -34,7 +34,7 @@ func addCerts(w *wizard) error {
 		return err
 	}
 	fields["values"] = values
-	fmt.Fprintln(w.out, "Install cert-manager and DNS before syncing. Declare Certificates in YAML with an explicit namespace.")
+	fmt.Fprintln(w.out, "Package/certs manages cert-manager. Declare a DNS Domain and namespaced Certificates for issuance.")
 	return w.add(key, fields)
 }
 

@@ -3,6 +3,17 @@ kind: ClusterRole
 metadata:
   name: chomage-certs-controller
 rules:
+  - apiGroups: ["apiregistration.k8s.io"]
+    resources: ["apiservices"]
+    resourceNames: ["v1alpha1.acme.chomage.dev"]
+    verbs: ["get"]
+  - apiGroups: ["cert-manager.io"]
+    resources: ["clusterissuers"]
+    verbs: ["create"]
+  - apiGroups: ["cert-manager.io"]
+    resources: ["clusterissuers"]
+    resourceNames: ["chomage-certs"]
+    verbs: ["get", "update"]
   - apiGroups: ["dns.chomage.dev"]
     resources: ["domains"]
     verbs: ["list", "watch"]
@@ -62,3 +73,22 @@ subjects:
     name: {{ if eq $role "chomage-certs-controller" }}chomage-certs-controller{{ else }}chomage-certs-solver{{ end }}
     namespace: {{ $.Release.Namespace }}
 {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: chomage-certs-issuers
+  namespace: {{ .Release.Namespace }}
+rules:
+  - apiGroups: ["cert-manager.io"]
+    resources: ["issuers"]
+    verbs: ["get", "create", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: chomage-certs-issuers
+  namespace: {{ .Release.Namespace }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: chomage-certs-issuers}
+subjects:
+  - {kind: ServiceAccount, name: chomage-certs-controller, namespace: {{ .Release.Namespace }}}

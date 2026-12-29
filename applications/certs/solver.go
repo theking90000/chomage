@@ -27,6 +27,13 @@ func (s solver) CleanUp(req *wh.ChallengeRequest) error       { return s.apply(r
 const manager = "certs.chomage.dev/solver"
 
 func (s solver) apply(req *wh.ChallengeRequest, present bool) error {
+	if !req.AllowAmbientCredentials || req.ResourceNamespace != "cert-manager" {
+		if !present {
+			// A refused presentation has nothing to withdraw.
+			return nil
+		}
+		return fmt.Errorf("shared DNS credentials require the cert-manager cluster resource namespace and ambient credential permission")
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	fqdn := names.Canonical(req.ResolvedFQDN)
@@ -45,6 +52,7 @@ func (s solver) apply(req *wh.ChallengeRequest, present bool) error {
 		obj = &u.Unstructured{Object: map[string]any{"apiVersion": "dns.chomage.dev/v1", "kind": "DNSBinding", "spec": spec}}
 		obj.SetName(name)
 		obj.SetLabels(map[string]string{manager: "dnsbinding"})
+		obj.SetAnnotations(map[string]string{"dns.chomage.dev/cleanup": "true"})
 		_, err = s.api.Create(ctx, obj, metav1.CreateOptions{})
 		if err != nil && !apierrors.IsAlreadyExists(err) {
 			return err
@@ -60,6 +68,13 @@ func (s solver) apply(req *wh.ChallengeRequest, present bool) error {
 	if present {
 		if obj.GetDeletionTimestamp() != nil {
 			return fmt.Errorf("DNSBinding/%s terminating", name)
+		}
+		// cert-manager stops calling Present after success. Keep retries active
+		// until DNS has verified publication for this exact generation.
+		generation, ok, _ := u.NestedInt64(obj.Object, "status", "observedGeneration")
+		reason, _, _ := u.NestedString(obj.Object, "status", "reason")
+		if !ok || generation != obj.GetGeneration() || reason != "Published" {
+			return fmt.Errorf("waiting for DNSBinding/%s publication (%s)", name, reason)
 		}
 		return nil
 	}

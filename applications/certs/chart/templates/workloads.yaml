@@ -33,8 +33,12 @@ spec:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities: {drop: ["ALL"]}
-          {{- if eq $component "solver" }}
           env:
+          {{- if eq $component "controller" }}
+            - name: CERTS_BOOTSTRAP
+              value: |-
+                {{- include "certs.bootstrap" $ | nindent 16 }}
+          {{- else }}
             - {name: CERTS_SOLVER, value: "true"}
           args:
             - --secure-port=8443

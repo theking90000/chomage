@@ -56,9 +56,16 @@ spec:
 DNS preserves unrelated values when updating a record set. It records
 verified contributions in `status.records`. An existing matching value
 satisfies a binding without granting ownership. Updates can replace owned
-values. Deleting a binding leaves records intact. Changing hostnames,
+values. By default, deleting a binding leaves records intact. Changing hostnames,
 replacing a Domain or losing status can leave old values for manual cleanup.
 A failure between a provider write and a status update can do the same.
+
+Temporary TXT bindings can opt into cleanup with the annotation
+`dns.chomage.dev/cleanup: "true"`. DNS adds a finalizer before publishing.
+On deletion it withdraws only verified owned values that no other binding
+requires. Keep the Domain and DNS controller available until deletion
+finishes. If ownership can no longer be verified after a Domain change,
+check `OwnershipUnknown` and the provider records before intervening.
 
 Avoid simultaneous writes to the same record set. Some providers replace
 the whole set, so a concurrent external change between the read and the
