@@ -19,6 +19,10 @@ on:
       - .github/workflows/operator.yml
   workflow_call:
 
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
@@ -34,20 +38,49 @@ jobs:
         with:
           version: v3.19.0
       - run: helm lint distribution/chomage-operator/chart --strict
-      - run: make build
-      - run: go vet ./...
-      - run: go test ./...
+      - name: Build, vet and test
+        run: |
+          go test ./... &
+          tests=$!
+          make build
+          go vet ./...
+          wait "$tests"
 
   image:
-    if: github.event_name == 'pull_request'
+    strategy:
+      matrix:
+        arch: [amd64, arm64]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: docker/setup-buildx-action@v4
-      - uses: docker/build-push-action@v7
+      - uses: actions/setup-go@v7
         with:
-          context: .
-          file: distribution/chomage-operator/Dockerfile
-          platforms: linux/amd64,linux/arm64
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: operator-${{ matrix.arch }}-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: operator-${{ matrix.arch }}-
+      - name: Compile operator
+        env:
+          GOARCH: ${{ matrix.arch }}
+          CGO_ENABLED: '0'
+        run: |
+          go build -mod=readonly -buildvcs=false -trimpath -ldflags="-s -w" \
+            -o "out/$GOARCH/operator" ./distribution/chomage-operator
+      - if: github.event_name == 'pull_request'
+        run: |
+          docker buildx build --platform linux/${{ matrix.arch }} --build-arg SOURCE=prebuilt \
+            -f distribution/chomage-operator/Dockerfile out
+      - if: github.event_name == 'push'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.arch }}
+          path: out/${{ matrix.arch }}/operator
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 1
+          overwrite: true
