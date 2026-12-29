@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 
 	"golang.org/x/term"
@@ -195,8 +197,11 @@ func (w *wizard) run(action string, in io.Reader, out io.Writer) error {
 		return err
 	}
 	w.section("Review  /  local commit")
-	for _, id := range w.created {
+	for _, id := range w.changed {
 		fmt.Fprintf(out, "  •  %s/%s\n", id.Kind, id.Name)
+	}
+	for _, key := range slices.SortedFunc(maps.Keys(w.updates), func(a, b editor.ID) int { return strings.Compare(a.Name, b.Name) }) {
+		fmt.Fprintf(out, "  •  Package/%s → policy %s\n", key.Name, w.updates[key])
 	}
 	if !w.yes("Commit these declarations?", true) {
 		if w.err != nil {
@@ -212,9 +217,15 @@ func (w *wizard) run(action string, in io.Reader, out io.Writer) error {
 	if now != head {
 		return errors.New("HEAD changed during setup, start again")
 	}
-	subject := w.created[len(w.created)-1].Name
+	subject := w.changed[len(w.changed)-1].Name
 	if action == "init" {
 		subject, err = w.cluster()
+		if err != nil {
+			return err
+		}
+	}
+	if len(w.updates) > 0 {
+		patch, err = policyPatch(head, patch, w.updates)
 		if err != nil {
 			return err
 		}
