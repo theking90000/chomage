@@ -1,6 +1,6 @@
 # Certs
 
-Certs issues and renews TLS certificates for names in a managed DNS zone.
+Certs issues and renews TLS certificates across DNS zones.
 Applications read a Kubernetes TLS Secret in their namespace. DNS-01 works
 without Edge, Ingress or an open HTTP port.
 
@@ -37,17 +37,17 @@ certificates are untrusted.
 
 ## Request a certificate
 
-Declare a public [Domain](../dns/domain.md) managed by [DNS](../dns/README.md)
-and a namespaced [Certificate](certificate.md). During issuance, Certs
-requests a TXT record through DNS and cert-manager checks propagation
-before asking the ACME server to validate the name.
+Declare a namespaced [Certificate](certificate.md) with the names you need.
+Certs creates a [DNSBinding](../dns/dns-binding.md) for each DNS-01 challenge.
+[DNS](../dns/README.md) selects the zone and publishes the TXT value.
+cert-manager checks propagation before requesting ACME validation.
 
 ## Access and troubleshooting
 
 Use a trusted cluster. Restrict permission to request Certificates or use
 the ClusterIssuer to principals allowed to obtain certificates for **all**
-managed zones. Restrict write access to Domains, DNSBindings and the solver
-API too. The zone check does not enforce tenant isolation. The controller
+managed zones. Restrict write access to DNSBindings and the solver API.
+The controller
 can create and update cert-manager Certificates across namespaces. Only
 the solver needs DNSBinding write access. Neither needs provider credentials
 or API access to read Secrets.

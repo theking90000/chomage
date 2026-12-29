@@ -9,7 +9,6 @@ import (
 	"time"
 
 	wh "github.com/cert-manager/cert-manager/pkg/acme/webhook/apis/acme/v1alpha1"
-	"github.com/theking90000/chomage/applications/dns/names"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	u "k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -36,7 +35,7 @@ func (s solver) apply(req *wh.ChallengeRequest, present bool) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	fqdn := names.Canonical(req.ResolvedFQDN)
+	fqdn := strings.ToLower(strings.TrimSuffix(req.ResolvedFQDN, "."))
 	if !strings.HasPrefix(fqdn, "_acme-challenge.") || req.Key == "" {
 		return fmt.Errorf("invalid DNS-01 challenge")
 	}

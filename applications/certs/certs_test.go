@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"slices"
 	"testing"
 
 	wh "github.com/cert-manager/cert-manager/pkg/acme/webhook/apis/acme/v1alpha1"
@@ -16,21 +17,10 @@ import (
 	ktesting "k8s.io/client-go/testing"
 )
 
-func TestZone(t *testing.T) {
-	zones := map[string]bool{"example.com": true, "apps.example.com": true}
-	for _, tc := range []struct {
-		hosts        []string
-		zone, reason string
-	}{
-		{[]string{"example.com", "*.example.com"}, "example.com", ""},
-		{[]string{"api.apps.example.com"}, "apps.example.com", ""},
-		{[]string{"apps.example.com", "example.com"}, "", "MultipleZones"},
-		{[]string{"badexample.com"}, "", "DomainUnavailable"},
-		{[]string{"x.*.example.com"}, "", "InvalidCertificate"},
-		{[]string{"example.com", "example.com"}, "", "InvalidCertificate"},
-	} {
-		if zone, reason := request.Zone("tls", tc.hosts, zones); zone != tc.zone || reason != tc.reason {
-			t.Errorf("%v: %s %s", tc.hosts, zone, reason)
+func TestInvalidNames(t *testing.T) {
+	for _, hosts := range [][]string{{"x.*.example.com"}, {"example.com", "example.com"}} {
+		if request.Valid("tls", hosts) {
+			t.Errorf("accepted %v", hosts)
 		}
 	}
 }
@@ -95,11 +85,10 @@ func field(obj *u.Unstructured, path ...string) string {
 }
 
 func fixture() (*fake.FakeDynamicClient, *u.Unstructured) {
-	domain := &u.Unstructured{Object: map[string]any{"apiVersion": "dns.chomage.dev/v1", "kind": "Domain", "metadata": map[string]any{"name": "example.com"}}}
 	c := &u.Unstructured{Object: map[string]any{"apiVersion": "certs.chomage.dev/v1", "kind": "Certificate", "metadata": map[string]any{"name": "site", "namespace": "prod", "uid": "original", "generation": int64(1)}, "spec": map[string]any{"secretName": "site-tls", "dnsNames": []any{"example.com", "*.example.com"}}}}
 	return fake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
-		managed: "CertificateList", certificates: "CertificateList", domains: "DomainList",
-	}, c, domain), c
+		managed: "CertificateList", certificates: "CertificateList",
+	}, c), c
 }
 
 func TestReconcile(t *testing.T) {
@@ -199,29 +188,31 @@ func TestFailureAndRecovery(t *testing.T) {
 	}
 }
 
-func TestMultipleZonesBlockCreation(t *testing.T) {
+func TestMultipleZonesWithoutDomainAccess(t *testing.T) {
 	client, c := fixture()
 	ctx := t.Context()
-	nested := &u.Unstructured{Object: map[string]any{"apiVersion": "dns.chomage.dev/v1", "kind": "Domain", "metadata": map[string]any{"name": "apps.example.com"}}}
-	if _, err := client.Resource(domains).Create(ctx, nested, metav1.CreateOptions{}); err != nil {
+	hosts := []string{"example.com", "*.apps.example.com", "example.org"}
+	if err := u.SetNestedStringSlice(c.Object, hosts, "spec", "dnsNames"); err != nil {
 		t.Fatal(err)
 	}
-	api := client.Resource(certificates).Namespace("prod")
-	if err := u.SetNestedStringSlice(c.Object, []string{"example.com", "*.apps.example.com"}, "spec", "dnsNames"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := api.Update(ctx, c, metav1.UpdateOptions{}); err != nil {
+	if _, err := client.Resource(certificates).Namespace("prod").Update(ctx, c, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := (reconciler{client}).Reconcile(ctx); err != nil {
 		t.Fatal(err)
 	}
-	got, err := api.Get(ctx, "site", metav1.GetOptions{})
-	if err != nil || field(got, "status", "reason") != "MultipleZones" {
+	child, err := client.Resource(managed).Namespace("prod").Get(ctx, "site", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _, err := u.NestedStringSlice(child.Object, "spec", "dnsNames")
+	if err != nil || !slices.Equal(got, hosts) {
 		t.Fatal(got, err)
 	}
-	if _, err := client.Resource(managed).Namespace("prod").Get(ctx, "site", metav1.GetOptions{}); !apierrors.IsNotFound(err) {
-		t.Fatal(err)
+	for _, a := range client.Actions() {
+		if a.GetResource().Group == "dns.chomage.dev" {
+			t.Fatal("unexpected DNS access by certificate controller", a)
+		}
 	}
 }
 
@@ -268,25 +259,5 @@ func TestSecretConflict(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
-	}
-}
-
-func TestMissingDNSAPIWithdrawsReadiness(t *testing.T) {
-	client, c := fixture()
-	ctx := t.Context()
-	api := client.Resource(certificates).Namespace("prod")
-	c.Object["status"] = map[string]any{"reason": "Ready", "notAfter": "2030-01-02T03:04:05Z"}
-	if _, err := api.UpdateStatus(ctx, c, metav1.UpdateOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	client.PrependReactor("list", "domains", func(ktesting.Action) (bool, runtime.Object, error) {
-		return true, nil, apierrors.NewNotFound(domains.GroupResource(), "")
-	})
-	if _, err := (reconciler{client}).Reconcile(ctx); err != nil {
-		t.Fatal(err)
-	}
-	got, err := api.Get(ctx, "site", metav1.GetOptions{})
-	if err != nil || field(got, "status", "reason") != "DomainUnavailable" || field(got, "status", "notAfter") != "" {
-		t.Fatal(got, err)
 	}
 }

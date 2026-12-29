@@ -20,18 +20,6 @@ import (
 type reconciler struct{ client dynamic.Interface }
 
 func (r reconciler) Reconcile(ctx context.Context) (base.Result, error) {
-	ds, err := r.client.Resource(domains).List(ctx, metav1.ListOptions{})
-	if apierrors.IsNotFound(err) {
-		// DNS is required for issuance, not for installing the Certs package.
-		ds = &u.UnstructuredList{}
-	} else if err != nil {
-		return base.Result{}, err
-	}
-	zones := map[string]bool{}
-	for i := range ds.Items {
-		d := &ds.Items[i]
-		zones[d.GetName()] = d.GetDeletionTimestamp() == nil
-	}
 	list, err := r.client.Resource(certificates).List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return base.Result{}, err
@@ -65,7 +53,7 @@ func (r reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 		if c.GetDeletionTimestamp() != nil {
 			continue
 		}
-		res, err := r.sync(ctx, c, zones, owners)
+		res, err := r.sync(ctx, c, owners)
 		if err != nil {
 			failures = append(failures, fmt.Errorf("Certificate %s/%s: %w", c.GetNamespace(), c.GetName(), err))
 		}
@@ -74,19 +62,19 @@ func (r reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 	return compose.Merge(results...), errors.Join(failures...)
 }
 
-func (r reconciler) sync(ctx context.Context, c *u.Unstructured, zones map[string]bool, owners map[types.NamespacedName]string) (base.Result, error) {
+func (r reconciler) sync(ctx context.Context, c *u.Unstructured, owners map[types.NamespacedName]string) (base.Result, error) {
 	secret, _, _ := u.NestedString(c.Object, "spec", "secretName")
 	hosts, _, _ := u.NestedStringSlice(c.Object, "spec", "dnsNames")
-	zone, reason := request.Zone(secret, hosts, zones)
 	status := map[string]any{"observedGeneration": c.GetGeneration()}
+	var reason string
 	var err error
-	if reason == "" {
-		status["domain"] = zone
-		if owners[types.NamespacedName{Namespace: c.GetNamespace(), Name: secret}] != c.GetName() {
-			reason = "SecretConflict"
-		} else {
-			reason, err = r.ensure(ctx, c, secret, hosts, status)
-		}
+	switch {
+	case !request.Valid(secret, hosts):
+		reason = "InvalidCertificate"
+	case owners[types.NamespacedName{Namespace: c.GetNamespace(), Name: secret}] != c.GetName():
+		reason = "SecretConflict"
+	default:
+		reason, err = r.ensure(ctx, c, secret, hosts, status)
 		if err != nil {
 			reason = "ReconcileFailed"
 		}

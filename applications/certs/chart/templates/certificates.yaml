@@ -19,7 +19,6 @@ spec:
         status: {}
       additionalPrinterColumns:
         - {name: Secret, type: string, jsonPath: .spec.secretName}
-        - {name: Domain, type: string, jsonPath: .status.domain}
         - {name: Reason, type: string, jsonPath: .status.reason}
         - {name: Expires, type: date, jsonPath: .status.notAfter}
       schema:
@@ -49,6 +48,5 @@ spec:
               properties:
                 observedGeneration: {type: integer, format: int64}
                 reason: {type: string}
-                domain: {type: string}
                 issuerReason: {type: string}
                 notAfter: {type: string, format: date-time}

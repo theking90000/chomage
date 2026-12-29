@@ -34,7 +34,7 @@ func addCerts(w *wizard) error {
 		return err
 	}
 	fields["values"] = values
-	fmt.Fprintln(w.out, "Package/certs manages cert-manager. Declare a DNS Domain and namespaced Certificates for issuance.")
+	fmt.Fprintln(w.out, "Package/certs manages cert-manager. Declare namespaced Certificates for issuance.")
 	return w.add(key, fields)
 }
 
@@ -59,7 +59,6 @@ func doctorCerts(w *wizard) error {
 	if err != nil {
 		return err
 	}
-	zones := map[string]bool{}
 	installed := false
 	targets := map[string]string{}
 	for _, r := range list {
@@ -69,8 +68,7 @@ func doctorCerts(w *wizard) error {
 			secret, _ := r.Spec()["secretName"].(string)
 			targets[ns+"/"+secret] = r.ID().Name
 		}
-		switch r.ID() {
-		case id("packages", "Package", "certs"):
+		if r.ID() == id("packages", "Package", "certs") {
 			if r.Spec()["chart"] != "certs" {
 				return errors.New("unexpected Package/certs chart")
 			}
@@ -79,8 +77,6 @@ func doctorCerts(w *wizard) error {
 				return err
 			}
 			installed = true
-		case id("dns", "Domain", r.ID().Name):
-			zones[r.ID().Name] = true
 		}
 	}
 	for _, r := range list {
@@ -107,8 +103,8 @@ func doctorCerts(w *wizard) error {
 			host, _ := v.(string)
 			hosts = append(hosts, host)
 		}
-		if _, reason := request.Zone(secret, hosts, zones); reason != "" {
-			return fmt.Errorf("Certificate/%s: %s", r.ID().Name, reason)
+		if !request.Valid(secret, hosts) {
+			return fmt.Errorf("Certificate/%s: InvalidCertificate", r.ID().Name)
 		}
 	}
 	return nil

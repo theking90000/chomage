@@ -14,13 +14,14 @@ spec:
   dnsNames:
     - example.com
     - "*.example.com"
+    - example.org
 ```
 
 Both fields are required. Supply 1 to 100 distinct lowercase DNS names,
 without a trailing dot. A wildcard is allowed only as the first label.
 Leave room for the `_acme-challenge.` prefix within 253 characters.
-The longest declared Domain suffix wins for each name. Split requests
-across Certificates and Secrets when names select different zones.
+One Certificate can cover names in multiple DNS zones. DNS selects the
+zone and provider for each challenge independently.
 
 The controller maintains a cert-manager Certificate of the same name
 in the same namespace. cert-manager writes `tls.crt` and `tls.key` into
@@ -43,8 +44,8 @@ and the expiry in `status.notAfter`. Certs omits the expiry until cert-manager
 reports a Ready condition for the current generation of its Certificate.
 During issuance, check `issuerReason` and cert-manager events.
 
-- For `DomainUnavailable`, verify the declared zone.
-- For `MultipleZones`, check nested Domains too.
+- For pending DNS validation, check the [DNSBindings](../dns/dns-binding.md)
+  for each challenge name.
 - For `NameConflict`, choose another Certificate name.
 - For `SecretConflict`, check both Chomage and cert-manager Certificates
   in the namespace. Give each request a dedicated Secret name. The same

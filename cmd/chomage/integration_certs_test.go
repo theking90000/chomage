@@ -51,15 +51,10 @@ kind: Package
 metadata: {name: certs}
 spec: {chart: certs, values: {email: admin@example.com}}
 ---
-apiVersion: dns.chomage.dev/v1
-kind: Domain
-metadata: {name: example.com}
-spec: {provider: cloudflare, credentials: dns}
----
 apiVersion: certs.chomage.dev/v1
 kind: Certificate
 metadata: {name: one, namespace: prod}
-spec: {secretName: tls, dnsNames: [one.example.com]}
+spec: {secretName: tls, dnsNames: [one.example.com, example.org]}
 ---
 apiVersion: certs.chomage.dev/v1
 kind: Certificate

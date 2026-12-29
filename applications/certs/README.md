@@ -2,7 +2,7 @@
 
 See [installation and permissions](../../docs/applications/certs/README.md)
 and the [Certificate API](../../docs/applications/certs/certificate.md).
-The controller watches requests, Domains and cert-manager Certificates.
+The controller watches requests and cert-manager Certificates.
 Every minute it also reads fresh state to recover from missed events.
 The same image runs the upstream cert-manager webhook server in a separate
 Deployment. It creates one DNSBinding per normalized TXT name and value,
@@ -21,7 +21,7 @@ errors. The solver APIService owns these resources for garbage collection.
 From the repository root:
 
 ```sh
-go test ./applications/certs/... ./applications/dns/... ./cmd/chomage
+go test ./applications/certs/... ./cmd/chomage
 docker build -t certs:test -f applications/certs/Dockerfile .
 helm lint applications/certs/chart --strict --set image=certs:test,email=admin@example.com
 helm template certs applications/certs/chart \

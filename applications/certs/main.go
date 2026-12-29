@@ -17,7 +17,6 @@ import (
 var (
 	certificates = schema.GroupVersionResource{Group: "certs.chomage.dev", Version: "v1", Resource: "certificates"}
 	managed      = schema.GroupVersionResource{Group: "cert-manager.io", Version: "v1", Resource: "certificates"}
-	domains      = schema.GroupVersionResource{Group: "dns.chomage.dev", Version: "v1", Resource: "domains"}
 	bindings     = schema.GroupVersionResource{Group: "dns.chomage.dev", Version: "v1", Resource: "dnsbindings"}
 )
 
@@ -33,7 +32,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	cfg := controller.Config{Interval: time.Minute, Timeout: 5 * time.Minute, Watches: []controller.Watch{
-		{Resource: certificates, GenerationOnly: true}, {Resource: domains, GenerationOnly: true}, {Resource: managed},
+		{Resource: certificates, GenerationOnly: true}, {Resource: managed},
 	}}
 	root, err := bootstrap(client, os.Getenv("CERTS_BOOTSTRAP"))
 	if err != nil {
