@@ -120,7 +120,12 @@ func (w *wizard) repository(name string) (string, bool, error) {
 
 func (w *wizard) finish(head string) error {
 	p := w.syncPlan
-	if p != nil {
+	if p != nil && p.writer {
+		fmt.Fprintf(w.out, "Git Editor writer for %s · %s\n", p.url, p.branch)
+		if w.tty == nil {
+			w.manualKey()
+		}
+	} else if p != nil {
 		fmt.Fprintf(w.out, "GitSync %s · %s (apply the operator and GitSync declarations for first use)\n", p.url, p.branch)
 	}
 	if w.tty == nil {
@@ -168,7 +173,7 @@ func (w *wizard) finish(head string) error {
 }
 
 func (w *wizard) manualKey() {
-	fmt.Fprintf(w.out, "Verify or register this read-only deploy key manually:\n%s %s\n", w.syncPlan.public, w.syncPlan.title)
+	fmt.Fprintf(w.out, "Verify or register this %s deploy key manually:\n%s %s\n", w.syncPlan.access(), w.syncPlan.public, w.syncPlan.title)
 }
 
 func pushMatches(name, remote string) bool {

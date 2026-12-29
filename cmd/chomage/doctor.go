@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -78,34 +79,11 @@ func doctor(in io.Reader, out io.Writer) error {
 		fmt.Fprintln(out, "Run chomage init to set up a cluster.")
 		return nil
 	}
-	pkg, err := w.Get(id("packages", "Package", "chomage-operator"))
-	if err != nil {
-		fmt.Fprintln(out, "Run chomage operator add to configure the operator.")
-		return nil
+	var failures []error
+	for _, name := range integrationNames() {
+		if err := integrations[name].Doctor(&w); err != nil {
+			failures = append(failures, fmt.Errorf("%s: %w", name, err))
+		}
 	}
-	sync, err := w.Get(id("git", "GitSync", cluster+"-sync"))
-	if err != nil {
-		fmt.Fprintln(out, "Run chomage git sync to configure GitSync.")
-		return nil
-	}
-	fields := sync.Spec()
-	if fields["url"] != remote || fields["branch"] != branch {
-		fmt.Fprintln(out, "! GitSync differs from local branch or remote")
-	}
-	fmt.Fprintln(out, "Operator and GitSync declared. Cluster installation not checked.")
-	if w.tty == nil || !w.yes("Unlock credentials to verify the deploy key and SSH host entry?", false) {
-		return nil
-	}
-	if err = w.unlock(); err != nil {
-		return err
-	}
-	if err = w.loadSync(cluster, pkg.Spec()); err != nil {
-		return err
-	}
-	p := w.syncPlan
-	fmt.Fprintln(out, "✓ Deploy credential readable and SSH host entry present")
-	if repo := githubRepo(p.url); repo != "" {
-		return w.register(repo, p)
-	}
-	return nil
+	return errors.Join(failures...)
 }

@@ -72,7 +72,14 @@ func visibility(repo string) (string, error) {
 	return gh("api", "repos/"+repo, "--jq", ".visibility")
 }
 
-func keyStatus(repo, public string) (bool, error) {
+func (p *syncPlan) access() string {
+	if p.writer {
+		return "write-enabled"
+	}
+	return "read-only"
+}
+
+func keyStatus(repo string, p *syncPlan) (bool, error) {
 	out, err := gh("api", "repos/"+repo+"/keys", "--paginate", "--jq", ".[] | [.key, .read_only] | @tsv")
 	if err != nil {
 		return false, fmt.Errorf("cannot list deploy keys for %s, check repository administration access", repo)
@@ -82,8 +89,11 @@ func keyStatus(repo, public string) (bool, error) {
 		if len(fields) < 3 {
 			return false, errors.New("invalid GitHub deploy key response")
 		}
-		if strings.Join(fields[:2], " ") == public {
-			if fields[len(fields)-1] != "true" {
+		if strings.Join(fields[:2], " ") == p.public {
+			if p.writer && fields[len(fields)-1] != "false" {
+				return false, fmt.Errorf("expected a write-enabled Git Editor key on %s", repo)
+			}
+			if !p.writer && fields[len(fields)-1] != "true" {
 				return false, fmt.Errorf("deploy key on %s has write access, review it in GitHub", repo)
 			}
 			return true, nil
@@ -93,23 +103,23 @@ func keyStatus(repo, public string) (bool, error) {
 }
 
 func (w *wizard) register(repo string, p *syncPlan) error {
-	found, err := keyStatus(repo, p.public)
+	found, err := keyStatus(repo, p)
 	if err != nil {
 		return err
 	}
 	if !found {
-		if !w.yes("Register the read-only deploy key on github.com/"+repo+"?", false) {
+		if !w.yes("Register the "+p.access()+" deploy key on github.com/"+repo+"?", false) {
 			w.manualKey()
 			return nil
 		}
 		// Re-observe after approval, including after an ambiguous API failure.
-		found, err = keyStatus(repo, p.public)
+		found, err = keyStatus(repo, p)
 		if err != nil {
 			return err
 		}
 		if !found {
-			_, _ = gh("api", "repos/"+repo+"/keys", "-f", "title="+p.title, "-f", "key="+p.public, "-F", "read_only=true")
-			found, err = keyStatus(repo, p.public)
+			_, _ = gh("api", "repos/"+repo+"/keys", "-f", "title="+p.title, "-f", "key="+p.public, "-F", fmt.Sprintf("read_only=%t", !p.writer))
+			found, err = keyStatus(repo, p)
 			if err != nil {
 				return err
 			}
@@ -118,7 +128,7 @@ func (w *wizard) register(repo string, p *syncPlan) error {
 			}
 		}
 	}
-	fmt.Fprintln(w.out, "✓ Read-only deploy key verified on", repo)
+	fmt.Fprintln(w.out, "✓ "+p.access()+" deploy key verified on", repo)
 	return nil
 }
 
@@ -137,7 +147,7 @@ func (w *wizard) setupAccess(repo string, p *syncPlan, noRemote bool) error {
 	if err == nil && p.create {
 		return fmt.Errorf("github.com/%s already exists, review it before rerunning chomage git sync", repo)
 	}
-	if err != nil && noRemote && (p.create || w.yes("Cannot verify "+repo+". Try creating it as a private GitHub repository?", false)) {
+	if err != nil && !p.writer && noRemote && (p.create || w.yes("Cannot verify "+repo+". Try creating it as a private GitHub repository?", false)) {
 		if _, err := gh("repo", "create", repo, "--private"); err != nil {
 			return fmt.Errorf("creation of %s unconfirmed, check GitHub and rerun chomage git sync", repo)
 		}

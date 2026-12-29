@@ -116,6 +116,9 @@ case "$*" in
  test "$8" = read_only=true
  echo add >> writes
  printf '%s\ttrue\n' "${6#key=}" > key;;
+ 'api repos/team/prod/keys -f title=chomage-prod-write -f key=ssh-ed25519 '*)
+ test "$8" = read_only=false
+ printf '%s\tfalse\n' "${6#key=}" > key;;
  'config get git_protocol --host github.com') echo ssh;;
  *) exit 1;;
 esac
@@ -156,6 +159,20 @@ esac
 	if err = w.finish(head); err == nil || !strings.Contains(err.Error(), "write access") {
 		t.Fatal("failed to report writer key", err)
 	}
+	writer := &syncPlan{title: "chomage-prod-write", public: "ssh-ed25519 writer", writer: true}
+	w.syncPlan = writer
+	w.in = bufio.NewReader(strings.NewReader("y\n"))
+	check(t, w.register("team/prod", writer))
+	found, err := keyStatus("team/prod", writer)
+	check(t, err)
+	if !found {
+		t.Fatal("writer key missing")
+	}
+	check(t, os.WriteFile(filepath.Join(dir, "key"), []byte(writer.public+"\ttrue\n"), 0600))
+	if _, err := keyStatus("team/prod", writer); err == nil {
+		t.Fatal("accepted read-only writer")
+	}
+
 }
 
 func TestReuseHostEntry(t *testing.T) {
