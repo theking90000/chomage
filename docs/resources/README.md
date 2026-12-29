@@ -8,6 +8,13 @@ Each resource describes one part of your installation. Use the same name to refe
 [DNSBinding](../applications/dns/dns-binding.md) publishes one value or follows an Edge.
 [Certificate](../applications/certs/certificate.md) requests a TLS Secret in its namespace.
 
+[Ingress](../applications/ingress/README.md) uses four Gateway API resources.
+
+- [GatewayClass](../applications/ingress/gateway-class.md) identifies the Ingress controller.
+- [Gateway](../applications/ingress/gateway.md) exposes listeners for an Edge.
+- [HTTPRoute](../applications/ingress/http-route.md) maps hostnames and paths to Services.
+- [ReferenceGrant](../applications/ingress/reference-grant.md) authorizes cross-namespace Secret references.
+
 ## One server
 
 In the examples, `node01` is a server at home. Its [enrollment](talos.chomage.dev/talos-enrollment.md) brings together three choices.

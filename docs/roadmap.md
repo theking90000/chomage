@@ -13,7 +13,7 @@ order. Independent work can move ahead in parallel.
 - [x] **[Edge topology](applications/edge/README.md)** — Track selected addresses on Kubernetes nodes independently of ingress.
 - [x] **[DNS](applications/dns/README.md)** — Manage records through ExternalDNS. Optionally publish A and AAAA records that follow Edge addresses.
 - [x] **[ACME certificates](applications/certs/README.md)** — Issue and renew certificates using DNS-01 through DNSBinding.
-- [ ] **Ingress** — Route traffic from Edge to the application, with optional DNS and HTTPS. Start with HTTP, then decide which other protocols and TLS modes to support.
+- [x] **[Ingress](applications/ingress/README.md)** — Route HTTP and HTTPS from Edge addresses to Services with HTTPRoutes.
 - [ ] **Git webhooks** — Once a receiver is reachable, use Flux to trigger sync on push.
 
 ## 3. Run applications that need persistent data
