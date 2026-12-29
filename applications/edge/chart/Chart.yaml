@@ -1,0 +1,4 @@
+apiVersion: v2
+name: edge
+description: Observe selected host addresses on Kubernetes nodes
+version: 0.1.0

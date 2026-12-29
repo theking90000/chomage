@@ -10,7 +10,7 @@ order. Independent work can move ahead in parallel.
 
 ## 2. Make the application reachable
 
-- [ ] **Edge topology** — Choose the machines and addresses where traffic enters. Adapt the [earlier Edge design](https://github.com/theking90000/chomage/blob/f8ecd2704a35f497ba2ff8f2eb282b6c8c30b297/.github/application-design/edge.md) so Edge works without ingress.
+- [x] **[Edge topology](applications/edge.md)** — Track selected addresses on Kubernetes nodes independently of ingress.
 - [ ] **DNS** — Manage records through ExternalDNS. Optionally publish A and AAAA records that follow Edge addresses.
 - [ ] **ACME certificates** — Automate issuance and renewal. Explore using the DNS integration for DNS-01 challenges.
 - [ ] **Ingress** — Route traffic from Edge to the application, with optional DNS and HTTPS. Start with HTTP, then decide which other protocols and TLS modes to support.
