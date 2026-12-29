@@ -210,6 +210,10 @@ func (p *pass) run() (base.Result, error) {
 		return blocked, fmt.Errorf("GatewayClass/chomage is terminating or belongs to another controller")
 	}
 	p.class = class
+	// Disabling automation withdraws all our rules, even if Edge is offline.
+	if len(p.firewallSources) == 0 {
+		p.retry = p.prune(firewallRules)
+	}
 	if err = p.status(classes, class, accepted(class)); err != nil {
 		return blocked, err
 	}
@@ -290,6 +294,12 @@ func (p *pass) run() (base.Result, error) {
 	}
 	if err := p.publish(p, nodes); err != nil {
 		return blocked, err
+	}
+	// A partial Gateway inventory cannot establish that a shared port is unused.
+	if gatewaysComplete && len(p.firewallSources) > 0 {
+		if err := p.firewall(nodes); err != nil {
+			p.retry = errors.Join(p.retry, fmt.Errorf("reconcile FirewallRules: %w", err))
+		}
 	}
 	for edge, gateway := range managed {
 		status := accepted(gateway)

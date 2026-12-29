@@ -38,25 +38,27 @@ func resource(group, name string) schema.GroupVersionResource {
 }
 
 var (
-	edges        = resource("edge.chomage.dev", "edges")
-	classes      = resource(group, "gatewayclasses")
-	gateways     = resource(group, "gateways")
-	routes       = resource(group, "httproutes")
-	bindings     = resource("dns.chomage.dev", "dnsbindings")
-	certificates = resource("certs.chomage.dev", "certificates")
-	grants       = resource(group, "referencegrants")
-	services     = resource("", "services")
-	secrets      = resource("", "secrets")
-	endpoints    = resource("discovery.k8s.io", "endpointslices")
-	reviews      = resource("authentication.k8s.io", "tokenreviews")
+	firewallRules = resource("networking.chomage.dev", "firewallrules")
+	edges         = resource("edge.chomage.dev", "edges")
+	classes       = resource(group, "gatewayclasses")
+	gateways      = resource(group, "gateways")
+	routes        = resource(group, "httproutes")
+	bindings      = resource("dns.chomage.dev", "dnsbindings")
+	certificates  = resource("certs.chomage.dev", "certificates")
+	grants        = resource(group, "referencegrants")
+	services      = resource("", "services")
+	secrets       = resource("", "secrets")
+	endpoints     = resource("discovery.k8s.io", "endpointslices")
+	reviews       = resource("authentication.k8s.io", "tokenreviews")
 )
 
 type object = map[string]any
 type reconciler struct {
-	client   dynamic.Interface
-	cache    cache.SnapshotCache
-	previous []string
-	acks     acknowledgements
+	firewallSources []any
+	client          dynamic.Interface
+	cache           cache.SnapshotCache
+	previous        []string
+	acks            acknowledgements
 }
 
 // Serve only state-of-the-world ADS. Bind every request, including requests
@@ -132,7 +134,11 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	r := &reconciler{client: client, cache: cache.NewSnapshotCache(false, cache.IDHash{}, nil)}
+	sources, err := parseFirewallSources(os.Getenv("INGRESS_FIREWALL_SOURCES"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	r := &reconciler{firewallSources: sources, client: client, cache: cache.NewSnapshotCache(false, cache.IDHash{}, nil)}
 	creds, err := credentials.NewServerTLSFromFile("/tls/tls.crt", "/tls/tls.key")
 	if err != nil {
 		log.Fatal(err)
@@ -153,6 +159,9 @@ func main() {
 		{Resource: edges}, {Resource: routes, GenerationOnly: true}, {Resource: services}, {Resource: endpoints},
 		{Resource: bindings}, {Resource: certificates}, {Resource: grants}, {Resource: gateways, Namespace: ns, GenerationOnly: true},
 	}}
+	if len(sources) > 0 {
+		cfg.Watches = append(cfg.Watches, controller.Watch{Resource: firewallRules, GenerationOnly: true})
+	}
 	if err := cfg.Run(ctx, r, watches); err != nil && ctx.Err() == nil {
 		log.Fatal(err)
 	}

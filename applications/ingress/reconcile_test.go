@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"reflect"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -37,7 +38,7 @@ func gatewayClass() *u.Unstructured {
 
 func client() *fake.FakeDynamicClient {
 	return fake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
-		edges: "EdgeList", classes: "GatewayClassList", gateways: "GatewayList", routes: "HTTPRouteList", services: "ServiceList", endpoints: "EndpointSliceList", grants: "ReferenceGrantList", certificates: "CertificateList", bindings: "DNSBindingList", secrets: "SecretList",
+		firewallRules: "FirewallRuleList", edges: "EdgeList", classes: "GatewayClassList", gateways: "GatewayList", routes: "HTTPRouteList", services: "ServiceList", endpoints: "EndpointSliceList", grants: "ReferenceGrantList", certificates: "CertificateList", bindings: "DNSBindingList", secrets: "SecretList",
 	}, gatewayClass())
 }
 
@@ -51,7 +52,7 @@ func TestLateAPIsAndOverlappingEdges(t *testing.T) {
 		}
 		return false, nil, nil
 	})
-	r := reconciler{client: c, cache: cache.NewSnapshotCache(false, cache.IDHash{}, nil)}
+	r := reconciler{firewallSources: []any{"0.0.0.0/0"}, client: c, cache: cache.NewSnapshotCache(false, cache.IDHash{}, nil)}
 	run := func() { t.Helper(); _, err := r.Reconcile(ctx); check(t, err) }
 	run() // Record GatewayClass acceptance.
 	if result, err := r.Reconcile(ctx); err != nil || result.State != base.Blocked {
@@ -103,6 +104,25 @@ func TestLateAPIsAndOverlappingEdges(t *testing.T) {
 		}
 	}
 	verify("storage", 1, 0, 0)
+	verifyRules := func(want map[string][]any) {
+		t.Helper()
+		list, err := c.Resource(firewallRules).List(ctx, meta.ListOptions{})
+		check(t, err)
+		if len(list.Items) != len(want) {
+			t.Fatalf("expected rules %v, got %v", want, list.Items)
+		}
+		for i := range list.Items {
+			item := &list.Items[i]
+			node, _, _ := u.NestedString(item.Object, "spec", "machine")
+			spec := object{"machine": node, "protocol": "tcp", "ports": want[node], "sources": r.firewallSources}
+			if !meta.IsControlledBy(item, gatewayClass()) || item.GetName() != "ingress-"+node || !reflect.DeepEqual(item.Object["spec"], spec) {
+				t.Fatalf("unexpected firewall rule: %v", item)
+			}
+		}
+	}
+	http := []any{int64(80)}
+	both := []any{int64(80), int64(443)}
+	verifyRules(map[string][]any{"storage": http, "vps": http})
 	delete(missing, "dnsbindings")
 	run()
 	dns, err := c.Resource(bindings).List(ctx, meta.ListOptions{})
@@ -128,6 +148,7 @@ func TestLateAPIsAndOverlappingEdges(t *testing.T) {
 	run()
 	verify("storage", 2, 2, 2)
 	verify("vps", 2, 1, 1)
+	verifyRules(map[string][]any{"storage": both, "vps": both})
 	for _, g := range []schema.GroupVersionResource{gateways, bindings, certificates} {
 		items, err := (&pass{reconciler: &r}).api(g).List(ctx, meta.ListOptions{})
 		check(t, err)
@@ -150,11 +171,13 @@ func TestLateAPIsAndOverlappingEdges(t *testing.T) {
 	missing["edges"] = true
 	run()
 	verify("vps", 2, 1, 1)
+	verifyRules(map[string][]any{"storage": both, "vps": both})
 	delete(missing, "edges")
 	check(t, c.Resource(edges).Delete(ctx, "internet", meta.DeleteOptions{}))
 	run()
 	verify("vps", 0, 0, 0)
 	verify("storage", 2, 1, 1)
+	verifyRules(map[string][]any{"storage": both})
 
 	// The Gateway status limit must not constrain the xDS inventory.
 	edge, err := c.Resource(edges).Get(ctx, "fast", meta.GetOptions{})
@@ -178,6 +201,9 @@ func TestLateAPIsAndOverlappingEdges(t *testing.T) {
 	if len(addresses) != 16 || len(conditions) != 3 || conditions[2].(object)["type"] != "AddressesTruncated" {
 		t.Fatal(gateway.Object["status"])
 	}
+	check(t, c.Resource(routes).Namespace("apps").Delete(ctx, "fast", meta.DeleteOptions{}))
+	run()
+	verifyRules(nil)
 }
 
 func observation(node, ip string) object {

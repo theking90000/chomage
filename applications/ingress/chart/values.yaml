@@ -1,3 +1,6 @@
 image: ""
 envoyImage: envoyproxy/envoy:v1.37.2
 concurrency: 2
+# IPv4 source CIDRs allowed on all addresses of machines serving Ingress.
+# Set to ["0.0.0.0/0"] for public IPv4 access.
+firewallSources: []
