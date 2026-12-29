@@ -8,10 +8,14 @@ import (
 	"syscall"
 	"time"
 
+	coordination "k8s.io/client-go/kubernetes/typed/coordination/v1"
+	"k8s.io/client-go/rest"
+
 	"github.com/theking90000/chomage/packages/chart"
 	"github.com/theking90000/chomage/packages/compose"
 	"github.com/theking90000/chomage/packages/credentials"
 	"github.com/theking90000/chomage/packages/etcd"
+	"github.com/theking90000/chomage/packages/firewall"
 	"github.com/theking90000/chomage/packages/flux"
 	"github.com/theking90000/chomage/packages/git-sync"
 	"github.com/theking90000/chomage/packages/identity"
@@ -29,6 +33,14 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	cfg, err := rest.InClusterConfig()
+	if err != nil {
+		log.Fatal(err)
+	}
+	leases, err := coordination.NewForConfig(cfg)
+	if err != nil {
+		log.Fatal(err)
+	}
 	consumers := gitsync.New()
 	if path := os.Getenv("CHOMAGE_IDENTITY_FILE"); path != "" {
 		consumers = identity.Mounted(path, compose.Group{consumers, secrets.New()})
@@ -46,6 +58,9 @@ func main() {
 		flux.New(),
 		consumers,
 	})
+	if err := firewall.Start(ctx, leases, incluster.New(firewall.New())); err != nil {
+		log.Fatal(err)
+	}
 	if err := runner.RunContinuously(ctx, root, 30*time.Second, 5*time.Minute); err != nil && ctx.Err() == nil {
 		log.Fatal(err)
 	}

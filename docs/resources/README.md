@@ -81,6 +81,7 @@ Choose a resource below for its fields, examples and constraints. The group name
 
 - [Network](networking.chomage.dev/network.md) sets the address range for your private network.
 - [NetworkMember](networking.chomage.dev/network-member.md) gives one participant an address and a key on that network.
+- [FirewallRule](networking.chomage.dev/firewall-rule.md) allows traffic to host ports on one Talos machine.
 
 ### packages.chomage.dev
 
