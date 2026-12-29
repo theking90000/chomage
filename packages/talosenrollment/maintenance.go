@@ -71,8 +71,11 @@ func (t *target) maintenanceFacts(o *talos.Observation) (debian.Facts, error) {
 		if a.Link != name || a.Index != link.Index || !a.Prefix.Addr().Is4() || a.Scope != "global" {
 			continue
 		}
-		if f.GuestAddress != "" || a.Method != "dhcp" && a.Method != "static" {
-			return f, unknown("waiting for one configured uplink IPv4 address")
+		if f.GuestAddress != "" {
+			return f, unknown("multiple global IPv4 addresses on uplink %s", name)
+		}
+		if a.Method != "dhcp" && a.Method != "static" {
+			return f, unknown("waiting for DHCP or static address configuration on uplink %s (alias %s)", name, link.Alias)
 		}
 		f.GuestAddress = a.Prefix.Addr().String()
 		f.Link.Address, f.Link.PrefixLength, f.Link.StaticIPv4 = f.GuestAddress, a.Prefix.Bits(), a.Method == "static"
