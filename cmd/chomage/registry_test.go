@@ -13,7 +13,7 @@ func testRegistry(t *testing.T) string {
 	t.Helper()
 	t.Setenv("DOCKER_CONFIG", t.TempDir())
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != "HEAD" || r.URL.Path != "/v2/charts/chomage-operator/manifests/main" {
+		if r.Method != "HEAD" || r.URL.Path != "/v2/charts/operator/manifests/main" {
 			http.NotFound(w, r)
 			return
 		}

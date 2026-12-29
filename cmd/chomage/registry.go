@@ -11,13 +11,15 @@ import (
 	"oras.land/oras-go/v2/registry/remote/credentials"
 )
 
+const operatorChart = "operator"
+
 // Resolve on the workstation so a later tag change cannot affect a Git checkout.
 func operatorDigest(url, tag string) (string, error) {
 	path, ok := strings.CutPrefix(url, "oci://")
 	if !ok {
 		return "", fmt.Errorf("expected an OCI repository")
 	}
-	repo, err := remote.NewRepository(strings.TrimSuffix(path, "/") + "/chomage-operator")
+	repo, err := remote.NewRepository(strings.TrimSuffix(path, "/") + "/" + operatorChart)
 	if err != nil {
 		return "", err
 	}

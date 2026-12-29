@@ -14,7 +14,7 @@ preview changes and publish reviewed edits to a Git branch over HTTP.
 
 1. Choose a [Repository](../resources/packages.chomage.dev/package.md) for
    the Helm chart. The official Chomage charts live at
-   `oci://ghcr.io/theking90000/chomage`.
+   `oci://ghcr.io/theking90000/chomage/charts`.
 2. Select a chart and pin its OCI manifest digest in `Package.spec.digest`.
    The chart selects the container image. Each application guide describes
    its settings under `spec.values`.

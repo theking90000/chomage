@@ -7,7 +7,7 @@ A command without a Dockerfile participates in builds, tests and vet.
 
 ## Add a deployable application
 
-The planned [Git Editor](../git.md#git-editor) illustrates the file layout.
+The [Git Editor](../git.md#git-editor) illustrates the file layout.
 
 - `applications/git-editor/main.go` with its Go imports and embedded assets.
 - `applications/git-editor/Dockerfile` accepting `SOURCE=prebuilt`. CI supplies
@@ -15,9 +15,10 @@ The planned [Git Editor](../git.md#git-editor) illustrates the file layout.
   binary for `TARGETARCH` with executable permissions, as in the
   [operator Dockerfile](../../distribution/chomage-operator/Dockerfile).
 - Optionally, `applications/git-editor/chart/Chart.yaml` naming the chart
-  `chomage-git-editor`. The chart reads its digest-pinned image from the
-  top-level `image` value. The image name is the directory name with any
-  leading `chomage-` removed. Chart names use the `chomage-` prefix.
+  `git-editor`. The chart reads its digest-pinned image from the
+  top-level `image` value. Both artifacts use the directory name with any
+  leading `chomage-` removed. CI publishes them under `charts/` and `images/`
+  respectively.
 
 A pull request checks the selected images on both Linux architectures.
 A push to main publishes them after checks pass. The workflow pins each

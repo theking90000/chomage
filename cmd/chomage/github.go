@@ -13,7 +13,7 @@ import (
 	"github.com/theking90000/chomage/packages/git/editor"
 )
 
-const official = "oci://ghcr.io/theking90000/chomage"
+const official = "oci://ghcr.io/theking90000/chomage/charts"
 
 func gh(args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)

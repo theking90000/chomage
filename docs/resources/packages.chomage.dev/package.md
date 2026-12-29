@@ -8,7 +8,7 @@ kind: Repository
 metadata:
   name: official
 spec:
-  url: oci://ghcr.io/theking90000/chomage
+  url: oci://ghcr.io/theking90000/chomage/charts
 ---
 apiVersion: packages.chomage.dev/v1
 kind: Package
@@ -17,16 +17,26 @@ metadata:
 spec:
   repositoryRef:
     name: official
-  chart: chomage-operator
+  chart: operator
   digest: sha256:1111111111111111111111111111111111111111111111111111111111111111
   values:
     identity:
       credential: operator
 ```
 
-Replace the example digest with the chart digest from the workflow summary. To migrate an existing Package, replace `spec.version` with `spec.digest` using the output of `oras resolve ghcr.io/theking90000/chomage/chomage-operator:<tag>`. Use the chart manifest digest, distinct from the container image digest.
+Replace the example digest with the chart digest from the workflow summary. To migrate an existing Package, replace `spec.version` with `spec.digest` using the output of `oras resolve ghcr.io/theking90000/chomage/charts/operator:<tag>`. Use the chart manifest digest, distinct from the container image digest.
 
 Omit `values` to run the operator without an age key. The operator chart grants its ServiceAccount cluster-admin. Use only trusted charts, repositories and declarations. The chart release workflow pins the image digest. Set `values.image` to override it.
+
+## Registry names
+
+GitHub Packages lists two artifacts per release under `ghcr.io/theking90000/chomage/`.
+The Package selects the chart. The published chart pins its container image.
+
+| Application | Helm chart | Container image |
+| --- | --- | --- |
+| Operator | `charts/operator` | `images/operator` |
+| [Git Editor](../../applications/git-editor.md) | `charts/git-editor` | `images/git-editor` |
 
 ## Private registries
 
@@ -80,6 +90,14 @@ The workstation unlocks its local identities, resolves the operator Credential t
 Removing an annotation releases that key without erasing it. Disabling the operator identity removes the chart-managed Secret and mount. Keep the workstation identity available for recovery.
 
 ## Migration
+
+To move an existing installation, keep its Package name. Create a Repository
+pointing to `oci://ghcr.io/theking90000/chomage/charts` and update
+`repositoryRef.name`, `chart` and `digest` together. Change `chomage-operator`
+to `operator` or `chomage-git-editor` to `git-editor` in `spec.chart`.
+Resolve the new chart digest before committing. A chart name change can
+cause Flux to uninstall and reinstall the release. Plan for interruption and
+keep the old Repository until all its consumers have moved.
 
 Replace legacy Operator declarations with the two resources above. Retire the old self-managing Deployment before switching controllers. The new installer does not adopt or delete existing legacy resources. Retain recovery credentials before retiring the old Secret.
 
