@@ -2,10 +2,10 @@
 
 Each resource describes one part of your installation. Use the same name to refer to it wherever you need it.
 
-[Edge](edge.chomage.dev/edge.md) groups selected node addresses for consumers such as DNS.
+[Edge](../applications/edge/edge.md) groups selected node addresses for consumers such as DNS.
 
-[Domain](dns.chomage.dev/domain.md) selects an existing DNS zone and its provider.
-[DNSBinding](dns.chomage.dev/dns-binding.md) publishes one value or follows an Edge.
+[Domain](../applications/dns/domain.md) selects an existing DNS zone and its provider.
+[DNSBinding](../applications/dns/dns-binding.md) publishes one value or follows an Edge.
 
 ## One server
 

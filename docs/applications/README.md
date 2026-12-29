@@ -13,9 +13,10 @@ preview changes and publish reviewed edits to a Git branch over HTTP.
 [Auto Updater](auto-updater.md) tracks chart tags or SemVer ranges and
 commits selected digests through Git Editor.
 
-[Edge](edge.md) tracks the addresses you select on Kubernetes nodes.
+[Edge](edge/README.md) tracks the addresses you select on Kubernetes nodes.
+See the [Edge resource](edge/edge.md) for member selectors and status.
 
-[DNS](dns.md) publishes records and follows Edge addresses.
+[DNS](dns/README.md) publishes records and follows Edge addresses.
 
 ## Install an application
 

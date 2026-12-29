@@ -131,8 +131,16 @@
     border-width: 0 2px 2px 0;
     transform: rotate(-45deg);
   }
-  & nav details[open] summary::after {
+  & nav details[open] > summary::after {
     transform: rotate(45deg);
+  }
+  & nav .app-resources {
+    margin: 2px 0 0 24px;
+    padding-left: 8px;
+    border-left: 1px solid var(--line);
+  }
+  & nav .app-resources a {
+    padding-left: 10px;
   }
   & nav details strong {
     display: block;
@@ -331,6 +339,9 @@
     }
     & summary {
       cursor: pointer;
+    }
+    & nav a {
+      padding-block: 12px;
     }
     & nav {
       padding-top: 18px;

@@ -1,10 +1,12 @@
 # Edge
 
-See the [installation guide](../../docs/applications/edge.md) and
-[member contract](../../docs/resources/edge.chomage.dev/edge.md).
+See the [installation guide](../../docs/applications/edge/README.md) and
+[member contract](../../docs/applications/edge/edge.md).
 
 Each DaemonSet pod reads its node name from the Downward API and polls
 cluster-scoped Edge declarations and the host network every ten seconds.
+It also watches Edge declarations to pick up spec changes sooner. The timer
+continues to catch local network changes and missed events.
 It applies only its keyed observation to the status subresource. A stable
 field manager per node allows replacement pods to resume ownership. The UID
 guards against recreation and the observed generation guards consumers

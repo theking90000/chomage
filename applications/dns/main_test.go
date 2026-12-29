@@ -26,7 +26,7 @@ func TestControllerOwnership(t *testing.T) {
 	client := fake.NewSimpleDynamicClient(runtime.NewScheme(), domain, obj)
 	p := &fakeDNS{records: []*endpoint.Endpoint{endpoint.NewEndpoint("www.example.com", "A", "192.0.2.1")}}
 	failed := false
-	c := controller{client, func(ctx context.Context, z zone) string {
+	c := reconciler{client, func(ctx context.Context, z zone) string {
 		if z.Name != "example.com" || z.Credential != "example-dns" || z.Provider != "ovh" {
 			t.Fatal(z)
 		}

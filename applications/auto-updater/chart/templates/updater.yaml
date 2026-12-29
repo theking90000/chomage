@@ -13,10 +13,10 @@ metadata:
 rules:
   - apiGroups: ["packages.chomage.dev"]
     resources: ["packages"]
-    verbs: ["list"]
+    verbs: ["list", "watch"]
   - apiGroups: ["packages.chomage.dev"]
     resources: ["repositories"]
-    verbs: ["get"]
+    verbs: ["get", "watch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -39,7 +39,7 @@ metadata:
 rules:
   - apiGroups: ["image.toolkit.fluxcd.io"]
     resources: ["imagerepositories", "imagepolicies"]
-    verbs: ["get", "create", "update", "delete"]
+    verbs: ["get", "create", "update", "delete", "watch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

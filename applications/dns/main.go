@@ -15,12 +15,11 @@ import (
 
 	"github.com/theking90000/chomage/applications/dns/names"
 	"github.com/theking90000/chomage/base"
-	"github.com/theking90000/chomage/runner"
+	"github.com/theking90000/chomage/packages/controller"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	u "k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
-	"k8s.io/client-go/rest"
 )
 
 var (
@@ -36,21 +35,27 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	cfg, err := rest.InClusterConfig()
+	client, watches, err := controller.InCluster(30 * time.Second)
 	if err != nil {
 		log.Fatal(err)
 	}
-	cfg.Timeout = 30 * time.Second
-	client, err := dynamic.NewForConfig(cfg)
-	if err != nil {
-		log.Fatal(err)
-	}
-	if err := runner.RunContinuously(ctx, controller{client, runProvider}, 30*time.Second, 10*time.Minute); err != nil && ctx.Err() == nil {
+	if err := dnsController.Run(ctx, reconciler{client, runProvider}, watches); err != nil && ctx.Err() == nil {
 		log.Fatal(err)
 	}
 }
 
-type controller struct {
+var dnsController = controller.Config{
+	Interval: 30 * time.Second,
+	Timeout:  10 * time.Minute,
+	Watches: []controller.Watch{
+		{Resource: domains, GenerationOnly: true},
+		{Resource: bindings, GenerationOnly: true},
+		// The addresses we publish change in Edge status, independently of spec.
+		{Resource: edges},
+	},
+}
+
+type reconciler struct {
 	client dynamic.Interface
 	run    func(context.Context, zone) string
 }
@@ -80,7 +85,7 @@ func field(obj *u.Unstructured, path ...string) string {
 	return s
 }
 
-func (c controller) Reconcile(ctx context.Context) (base.Result, error) {
+func (c reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 	ds, err := c.client.Resource(domains).List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return base.Result{}, err
@@ -138,7 +143,7 @@ func hostname(obj *u.Unstructured) string {
 }
 
 // Preserve the last verified contributions across failed reads and writes.
-func (c controller) status(ctx context.Context, gvr schema.GroupVersionResource, obj *u.Unstructured, reason string, verified map[string]any) error {
+func (c reconciler) status(ctx context.Context, gvr schema.GroupVersionResource, obj *u.Unstructured, reason string, verified map[string]any) error {
 	old, _, _ := u.NestedMap(obj.Object, "status")
 	if verified == nil {
 		verified, _, _ = u.NestedMap(obj.Object, "status")
@@ -158,7 +163,7 @@ func (c controller) status(ctx context.Context, gvr schema.GroupVersionResource,
 	return nil
 }
 
-func (c controller) syncDomain(ctx context.Context, d *u.Unstructured, objects []*u.Unstructured) error {
+func (c reconciler) syncDomain(ctx context.Context, d *u.Unstructured, objects []*u.Unstructured) error {
 	var failures []error
 	name := d.GetName()
 	z := zone{Name: name, Provider: field(d, "spec", "provider"), Credential: field(d, "spec", "credentials")}

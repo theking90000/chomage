@@ -14,13 +14,13 @@ metadata:
 rules:
   - apiGroups: ["dns.chomage.dev"]
     resources: ["domains", "dnsbindings"]
-    verbs: ["list"]
+    verbs: ["list", "watch"]
   - apiGroups: ["dns.chomage.dev"]
     resources: ["domains/status", "dnsbindings/status"]
     verbs: ["update"]
   - apiGroups: ["edge.chomage.dev"]
     resources: ["edges"]
-    verbs: ["get"]
+    verbs: ["get", "watch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

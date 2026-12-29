@@ -1,8 +1,11 @@
 # Auto Updater
 
 See the [operator guide](../../docs/applications/auto-updater.md) for setup,
-policy examples and verification. The application polls Kubernetes once a
-minute and uses the Git Editor HTTP API only for candidate changes.
+policy examples and verification. Auto Updater reconciles at startup and waits
+up to a minute between runs. It watches Packages, Repositories and its own
+Flux ImageRepositories and ImagePolicies. A change wakes the updater early.
+Each run reads current Kubernetes state, so missed events are safe. The
+updater uses the Git Editor HTTP API only for candidate changes.
 
 Run from the repository root with Go, Docker and Helm installed.
 
