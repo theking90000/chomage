@@ -23,16 +23,16 @@ type spec = map[string]any
 
 type wizard struct {
 	*editor.Session
-	stem      string
-	beside    *editor.ID
-	in        *bufio.Reader
-	out       io.Writer
-	tty       *os.File
-	err       error // Stop prompting after an interrupted read.
-	recipient age.Recipient
-	personal  age.Identity
-	syncPlan  *syncPlan
-	created   []editor.ID
+	stem     string
+	beside   *editor.ID
+	in       *bufio.Reader
+	out      io.Writer
+	tty      *os.File
+	err      error // Stop prompting after an interrupted read.
+	personal *age.HybridIdentity
+	op       *age.HybridIdentity
+	syncPlan *syncPlan
+	created  []editor.ID
 }
 
 func (w *wizard) section(title string) {
@@ -183,7 +183,7 @@ func (w *wizard) identity() error {
 	if err = writer.Close(); err != nil {
 		return err
 	}
-	w.recipient = key.Recipient()
+	w.personal = key
 	return w.add(id("credentials", "Identity", name), spec{"encryptionMode": "passphrase", "identity": buf.String()})
 }
 
@@ -234,14 +234,76 @@ func (w *wizard) unlock() error {
 		return errors.New("expected a hybrid age identity")
 	}
 	w.personal = key
-	w.recipient = key.Recipient()
 	return nil
 }
 
-func (w *wizard) credential(name string, data []byte) error {
-	sealed, err := cryptography.Encrypt(data, w.recipient)
+func (w *wizard) credential(name string, data []byte, recipients ...age.Recipient) error {
+	sealed, err := cryptography.Encrypt(data, recipients...)
 	if err != nil {
 		return err
 	}
 	return w.add(id("credentials", "Credential", name), spec{"encrypted": base64.StdEncoding.EncodeToString(sealed)})
+}
+
+func (w *wizard) createOperatorKey(name string) error {
+	op, err := age.GenerateHybridIdentity()
+	if err != nil {
+		return err
+	}
+	raw := []byte(op.String())
+	defer clear(raw)
+	if err := w.credential(name+"-operator", raw, w.personal.Recipient()); err != nil {
+		return err
+	}
+	w.op = op
+	return nil
+}
+
+func (w *wizard) loadOperatorKey(name string) error {
+	if w.op != nil {
+		return nil
+	}
+	raw, err := w.decrypt(name+"-operator", w.personal)
+	if err != nil {
+		return fmt.Errorf("unlock Credential/%s-operator: %w", name, err)
+	}
+	defer clear(raw)
+	op, err := age.ParseHybridIdentity(string(raw))
+	if err != nil || op.Recipient().String() == w.personal.Recipient().String() {
+		return errors.New("invalid or non-independent operator identity")
+	}
+	w.op = op
+	return nil
+}
+
+func (w *wizard) shared() []age.Recipient {
+	return []age.Recipient{w.personal.Recipient(), w.op.Recipient()}
+}
+
+func (w *wizard) addCredential(name string, data []byte) error {
+	defer clear(data)
+	cluster, err := w.cluster()
+	if err != nil {
+		return err
+	}
+	if cluster != "" && w.yes("Also share with the cluster operator?", true) {
+		if err := w.loadOperatorKey(cluster); err != nil {
+			return err
+		}
+		return w.credential(name, data, w.shared()...)
+	}
+	return w.credential(name, data, w.personal.Recipient())
+}
+
+func (w *wizard) decrypt(name string, key age.Identity) ([]byte, error) {
+	r, err := w.Get(id("credentials", "Credential", name))
+	if err != nil {
+		return nil, fmt.Errorf("Credential/%s: %w", name, err)
+	}
+	encoded, _ := r.Spec()["encrypted"].(string)
+	data, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		return nil, errors.New("invalid encrypted credential")
+	}
+	return cryptography.Decrypt(data, key)
 }

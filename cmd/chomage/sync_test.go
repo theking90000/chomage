@@ -56,13 +56,26 @@ func hostFile(t *testing.T, host string) string {
 func TestAddSyncLater(t *testing.T) {
 	repo(t)
 	const pass = "test-password"
-	invoke(t, "init", "2", "", "", pass, pass, "", "n", "n", "y")
-	invoke(t, "operator add", "3", pass, "", "", "0.1.42", "n", "y")
-	_, err := git(nil, "branch", "-m", "infra")
+	initial := invoke(t, "init", "2", "", "", pass, pass, "", "n", "n", "y")
+	identity := id("credentials", "Credential", "prod-operator")
+	before, err := initial.Get(identity)
+	check(t, err)
+	configured := invoke(t, "operator add", "3", pass, "", "", "0.1.42", "n", "y")
+	pkg, err := configured.Get(id("packages", "Package", "chomage-operator"))
+	check(t, err)
+	if operatorIdentity(pkg.Spec()) != "prod-operator" {
+		t.Fatal("missing operator identity without GitSync")
+	}
+	_, err = git(nil, "branch", "-m", "infra")
 	check(t, err)
 	_, err = git(nil, "remote", "add", "origin", "https://github.com/team/prod")
 	check(t, err)
 	s := invoke(t, "git sync", "4", pass, "", "", "y", "y", hostFile(t, "github.com"), "y")
+	after, err := s.Get(identity)
+	check(t, err)
+	if before.Spec()["encrypted"] != after.Spec()["encrypted"] {
+		t.Fatal("GitSync replaced the original cluster identity")
+	}
 	sync, err := s.Get(id("git", "GitSync", "prod-sync"))
 	check(t, err)
 	if sync.Spec()["branch"] != "infra" || sync.Spec()["url"] != "ssh://git@github.com/team/prod.git" {

@@ -23,7 +23,7 @@ const usage = `chomage · Manage one cluster in a local Git repository
 
   chomage init              Start a repository and configure the cluster
   chomage identity create   Generate a separate passphrase-protected identity
-  chomage credential add    Encrypt a file for an identity
+  chomage credential add    Encrypt a file and optionally share it with the cluster
   chomage machine add       Declare a control plane or worker in Git
   chomage operator add      Configure the operator and optional Git sync
   chomage git sync          Set up or repair read-only Flux access
@@ -151,7 +151,7 @@ func run(action string, in io.Reader, out io.Writer) error {
 			if readErr != nil {
 				return readErr
 			}
-			err = w.credential(name, data)
+			err = w.addCredential(name, data)
 		}
 	}
 	if w.err != nil {

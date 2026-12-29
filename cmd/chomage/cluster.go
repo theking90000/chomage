@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strings"
 
+	"filippo.io/age"
 	"github.com/siderolabs/talos/pkg/machinery/config"
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
 	"github.com/siderolabs/talos/pkg/machinery/constants"
@@ -54,6 +55,9 @@ func (w *wizard) setup() error {
 	if err = w.identity(); err != nil {
 		return err
 	}
+	if err = w.configure(name); err != nil {
+		return err
+	}
 	w.stem, w.beside = "network", nil
 	w.section("Private network  /  workstation")
 	subnet, err := netip.ParsePrefix(w.ask("WireGuard subnet", "10.68.0.0/24"))
@@ -65,9 +69,6 @@ func (w *wizard) setup() error {
 		return err
 	}
 	if err = w.member("workstation", name+"-net", subnet.Addr().Next(), ""); err != nil {
-		return err
-	}
-	if err = w.configure(name); err != nil {
 		return err
 	}
 	if w.yes("Add the first control plane now?", true) {
@@ -83,6 +84,10 @@ func (w *wizard) setup() error {
 
 func (w *wizard) configure(name string) error {
 	w.stem, w.beside = "cluster", nil
+	fmt.Fprintln(w.out, "The cluster identity can decrypt the cluster secret, trust token and all WireGuard keys, including the workstation key. CA credentials stay personal.")
+	if err := w.createOperatorKey(name); err != nil {
+		return err
+	}
 	b, err := secrets.NewBundle(secrets.NewClock(), config.TalosVersion1_15, secrets.WithECDSAServiceAccountKey())
 	if err != nil {
 		return err
@@ -98,7 +103,11 @@ func (w *wizard) configure(name string) error {
 		if err != nil {
 			return err
 		}
-		if err = w.credential(name+"-"+item.name, data); err != nil {
+		recipients := []age.Recipient{w.personal.Recipient()}
+		if item.name == "secret" || item.name == "trust" {
+			recipients = w.shared()
+		}
+		if err = w.credential(name+"-"+item.name, data, recipients...); err != nil {
 			return err
 		}
 	}
@@ -130,7 +139,7 @@ func (w *wizard) member(name, network string, ip netip.Addr, endpoint string) er
 	}
 	defer clear(key[:])
 	ref := name + "-wireguard"
-	if err = w.credential(ref, base64.StdEncoding.AppendEncode(nil, key[:])); err != nil {
+	if err = w.credential(ref, base64.StdEncoding.AppendEncode(nil, key[:]), w.shared()...); err != nil {
 		return err
 	}
 	fields := spec{"network": network, "address": ip.String(), "key": ref}
@@ -164,7 +173,11 @@ func (w *wizard) machine(first bool) error {
 	if cluster == "" {
 		return errors.New("run chomage init first")
 	}
+	if err := w.loadOperatorKey(cluster); err != nil {
+		return err
+	}
 	w.section("Machine  /  " + cluster)
+	fmt.Fprintln(w.out, "The cluster identity can decrypt this machine’s SSH and WireGuard keys.")
 	items, err := w.List()
 	if err != nil {
 		return err
@@ -193,7 +206,7 @@ func (w *wizard) machine(first bool) error {
 	if err = w.allocate(cluster, name, endpoint); err != nil {
 		return err
 	}
-	if err = w.credential(name+"-ssh", key); err != nil {
+	if err = w.credential(name+"-ssh", key, w.shared()...); err != nil {
 		return err
 	}
 	provision := spec{"address": host, "user": user, "key": name + "-ssh"}
@@ -310,8 +323,9 @@ func (w *wizard) addOperator(name string, sync bool) error {
 		return errors.New("invalid chart tag")
 	}
 	fields := spec{"chart": "chomage-operator", "repositoryRef": spec{"name": repo}, "version": version}
+	fields["values"] = spec{"identity": spec{"credential": name + "-operator"}}
 	if sync || w.yes("Configure Flux to apply a Git branch over SSH?", false) {
-		if err := w.newSync(name, fields); err != nil {
+		if err := w.newSync(name); err != nil {
 			return err
 		}
 	}
