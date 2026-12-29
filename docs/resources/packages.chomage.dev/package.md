@@ -1,6 +1,6 @@
 # Repository and Package
 
-A cluster-scoped Repository names an OCI registry path. Each cluster-scoped Package selects one chart, an exact tag and optional Helm values. Use `main` to follow operator updates or copy `sha-<full Git commit>` from the workflow summary to select a specific build. Both tags point to the same chart at publication. Helm also publishes its numeric version.
+A cluster-scoped Repository names an OCI registry path. Each cluster-scoped Package selects one chart, an exact tag and optional Helm values. Use `main` to follow operator updates or copy `sha-<full Git commit>` from the workflow summary to select a specific build. Both tags point to the same chart at publication. The internal Helm version is not a registry tag.
 
 ```yaml
 apiVersion: packages.chomage.dev/v1

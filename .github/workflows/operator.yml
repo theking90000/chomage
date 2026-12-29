@@ -64,16 +64,20 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           IMAGE: ghcr.io/${{ github.repository }}/operator@${{ steps.image.outputs.digest }}
         run: |
-          echo "$GH_TOKEN" | helm registry login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          version="0.1.$GITHUB_RUN_NUMBER"
+          version="0.0.0-sha.$GITHUB_SHA"
           sed -i "s|^image: .*|image: $IMAGE|" distribution/chomage-operator/chart/values.yaml
           helm package distribution/chomage-operator/chart --version "$version"
-          helm push "chomage-operator-$version.tgz" "oci://ghcr.io/$GITHUB_REPOSITORY"
+          archive="chomage-operator-$version.tgz"
           chart="ghcr.io/$GITHUB_REPOSITORY/chomage-operator"
-          oras tag "$chart:$version" "sha-$GITHUB_SHA"
-          echo "Chart $chart:$version (sha-$GITHUB_SHA)" >> "$GITHUB_STEP_SUMMARY"
+          # Helm push would also create a registry tag for the internal SemVer.
+          helm show chart "$archive" | yq -o=json > config.json
+          oras push "$chart:sha-$GITHUB_SHA" \
+            --config config.json:application/vnd.cncf.helm.config.v1+json \
+            "$archive:application/vnd.cncf.helm.chart.content.v1.tar+gzip"
+          digest=$(oras resolve "$chart:sha-$GITHUB_SHA")
+          echo "Chart $chart:sha-$GITHUB_SHA ($digest)" >> "$GITHUB_STEP_SUMMARY"
           # A rerun of an older commit must never roll back the floating tag.
           if [[ "$GITHUB_RUN_ATTEMPT" == 1 || "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" == "$GITHUB_SHA" ]]; then
-            oras tag "$chart:$version" main
+            oras tag "$chart@$digest" main
             echo "Updated $chart:main" >> "$GITHUB_STEP_SUMMARY"
           fi
