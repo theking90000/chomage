@@ -14,6 +14,9 @@ import (
 )
 
 func TestReconcile(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test")
+	}
 	bin := filepath.Join(t.TempDir(), "probe.exe")
 	if out, err := exec.Command("go", "build", "-buildvcs=false", "-o", bin, "./testdata").CombinedOutput(); err != nil {
 		t.Fatalf("build probe: %v\n%s", err, out)

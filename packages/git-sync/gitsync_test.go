@@ -126,6 +126,9 @@ func (i *inventory) Reconcile(ctx context.Context) (base.Result, error) {
 }
 
 func TestCredentials(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test")
+	}
 	// Use real definitions and age decryption. The local API does not serve
 	// Secrets or Flux, so observe those writes with a dynamic client.
 	var host server.Reconciler

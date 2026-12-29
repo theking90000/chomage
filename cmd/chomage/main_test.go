@@ -99,6 +99,9 @@ func (v verifyCluster) Reconcile(ctx context.Context) (base.Result, error) {
 }
 
 func TestSetup(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test")
+	}
 	repo(t)
 	_, priv, err := ed25519.GenerateKey(rand.Reader)
 	check(t, err)
@@ -297,6 +300,9 @@ func (c *capture) Reconcile(ctx context.Context) (base.Result, error) {
 }
 
 func TestGeneratedSSHKeys(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test")
+	}
 	repo(t)
 	const pass = "test-password"
 	t.Setenv("CHOMAGE_IDENTITY_personal", pass)

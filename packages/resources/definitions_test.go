@@ -37,6 +37,9 @@ func (c *consumer) Reconcile(ctx context.Context) (base.Result, error) {
 }
 
 func TestDefinitions(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test")
+	}
 	var host server.Reconciler
 	defer host.Destroy()
 	files := fstest.MapFS{"crds/http.yaml": {Data: []byte(crd)}}

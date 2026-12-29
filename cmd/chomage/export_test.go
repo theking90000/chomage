@@ -33,6 +33,9 @@ func TestCertificateDuration(t *testing.T) {
 }
 
 func TestOfflineExport(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test")
+	}
 	repo(t)
 	const pass = "test-password"
 	invoke(t, "init", "2", "", "", pass, pass, "", "y", "", "192.0.2.10", "", "y", "y", "", "n", "y")
@@ -113,6 +116,9 @@ func TestOfflineExport(t *testing.T) {
 // Match wg genkey | age -r ... | base64 -w0, including the newline inside
 // the encrypted payload. Do not use the CLI's own credential writer here.
 func TestWireGuardPipeline(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test")
+	}
 	repo(t)
 	check(t, initialize())
 	identity, err := age.GenerateX25519Identity()

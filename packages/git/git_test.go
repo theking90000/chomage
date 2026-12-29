@@ -26,6 +26,9 @@ func (i *inventory) Reconcile(ctx context.Context) (base.Result, error) {
 }
 
 func TestReconcileCommit(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test")
+	}
 	dir := t.TempDir()
 	run := func(args ...string) string {
 		t.Helper()
