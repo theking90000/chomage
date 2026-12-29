@@ -42,10 +42,10 @@ git ls-tree -r --name-only 8854aab^ applications/editor/chart
 ## 3. Integrate with cmd/chomage
 
 Keep CLI integration and resource creation helpers **only in**
-[cmd/chomage](../cmd/chomage/). Follow the existing `machine add` flow in
-[main.go](../cmd/chomage/main.go) and [cluster.go](../cmd/chomage/cluster.go).
+[cmd/chomage](../cmd/chomage/). Follow the [Edge integration](../cmd/chomage/integration_edge.go).
 
-1. Add `chomage <name> add` to help, accepted actions and dispatch.
+1. Register the application for `chomage add <name>` in
+   [integrations.go](../cmd/chomage/integrations.go).
 2. Add a focused wizard helper for prompts, defaults and translating answers
    into a declaration. Reuse package validation so the CLI and reconciler
    agree. Request identity access only when the operation needs it.
@@ -59,17 +59,48 @@ Keep CLI integration and resource creation helpers **only in**
 **`docs/` is exclusively for end-user documentation.** Keep contributor guides
 and internal design notes in `.github/`.
 
-Register the application guide in the Applications section of
-[`website/src/lib/docs.ts`](../website/src/lib/docs.ts) and link it from
-[the applications overview](../docs/applications/README.md). Verify that
-the sidebar and overview both open the published guide.
-
 Keep build, packaging and test instructions in `applications/<name>/README.md`.
+Link to the user guide from there. Explain installation, configuration,
+troubleshooting and removal in the user guide.
 
-In `docs/`, explain how users install, configure, troubleshoot and remove the
-application. For each new resource, link a reference under `docs/resources/`
-from the documentation index. Show the CLI command alongside the equivalent
-YAML, explain required fields and defaults, and describe how to verify success.
+### Choose the guide layout
+
+Link the guide from the [applications overview](../docs/applications/README.md)
+and register it under `Applications` in [the website navigation](../website/src/lib/docs.ts).
+
+- If the application owns no CRDs, register `"docs/applications/<name>.md"`.
+  Link to the existing references for any resources the application consumes.
+- If the application owns CRDs, put the guide in
+  `docs/applications/<name>/README.md` and register `application("<name>")`.
+  The guide heading becomes the application link. The website lists every
+  other Markdown file in that directory beneath it.
+
+When adding the first CRD, move the existing guide into the directory,
+replace its navigation entry and update relative links. The guide keeps its
+website URL. Follow the [website instructions](../website/README.md) for
+redirects if a reference moves.
+
+### Write one page per application CRD
+
+For each kind the application installs, create
+`docs/applications/<name>/<kind>.md` using a lowercase, hyphenated filename.
+See the [Edge guide](../docs/applications/edge/README.md) and
+[Edge CRD](../docs/applications/edge/edge.md).
+
+1. Title the page `# <Kind> CRD`. Link back to the installation guide and
+   to the CRD manifest in the application chart.
+2. Show a minimal YAML declaration and the equivalent CLI command when
+   available. Explain scope, required fields, defaults and validation.
+3. Describe how to verify success, interpret status and diagnose failures.
+4. Link each reference from the application guide and the
+   [Resource API index](../docs/resources/README.md). Keep core resource
+   references in `docs/resources/<api-group>/`.
+
+### Verify the application and its documentation
+
+Check that the application name opens the guide directly and that each
+CRD has its own sidebar link, search result and sitemap entry. Follow the
+[website verification steps](../website/README.md#verify-and-export).
 
 Run from the repository root with the actual application name.
 
