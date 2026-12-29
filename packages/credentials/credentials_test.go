@@ -65,6 +65,9 @@ func testResolve(t *testing.T, ctx context.Context, recipient age.Recipient) {
 		if !errors.Is(err, wantErr) || !bytes.Equal(value, want) {
 			t.Fatalf("unexpected resolution of %s: %v", r.Name, err)
 		}
+		if wantErr == fs.ErrNotExist && err.Error() != "Credential/"+r.Name+" is missing from the current inventory" {
+			t.Fatalf("unexpected missing credential message: %v", err)
+		}
 	}
 	client := api.Resource(credentials)
 	create := func(name, encrypted string) (*unstructured.Unstructured, error) {

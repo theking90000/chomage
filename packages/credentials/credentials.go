@@ -41,6 +41,14 @@ func (r Ref) valid() bool {
 
 const maxEncoded = 349528 // spec.encrypted.maxLength in crds/credentials.yaml
 
+type missingCredential string
+
+func (name missingCredential) Error() string {
+	return "Credential/" + string(name) + " is missing from the current inventory"
+}
+
+func (missingCredential) Unwrap() error { return fs.ErrNotExist }
+
 var errInvalid = errors.New("invalid or inaccessible Credential")
 
 // ErrNoMatchingIdentity lets consumers distinguish an unavailable key from a damaged value.
@@ -78,7 +86,7 @@ func Resolve(ctx context.Context, ref Ref) ([]byte, error) {
 		case ctx.Err() != nil:
 			return nil, ctx.Err()
 		case apierrors.IsNotFound(err):
-			cause = fs.ErrNotExist
+			return nil, missingCredential(ref.Name)
 		case apierrors.IsForbidden(err), apierrors.IsUnauthorized(err):
 			cause = fs.ErrPermission
 		}
