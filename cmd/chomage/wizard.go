@@ -1,0 +1,244 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"filippo.io/age"
+	"filippo.io/age/armor"
+	"golang.org/x/term"
+
+	"github.com/theking90000/chomage/packages/cryptography"
+	"github.com/theking90000/chomage/packages/git/editor"
+)
+
+type spec = map[string]any
+
+type wizard struct {
+	*editor.Session
+	stem      string
+	beside    *editor.ID
+	in        *bufio.Reader
+	out       io.Writer
+	tty       *os.File
+	err       error // Stop prompting after an interrupted read.
+	recipient age.Recipient
+	created   []editor.ID
+}
+
+func (w *wizard) section(title string) {
+	if w.err != nil {
+		return
+	}
+	if f, ok := w.out.(*os.File); ok && term.IsTerminal(int(f.Fd())) && os.Getenv("NO_COLOR") == "" {
+		title = "\033[1;36m" + title + "\033[0m"
+	}
+	fmt.Fprintf(w.out, "\n  ◆  %s\n\n", title)
+}
+
+func (w *wizard) read(label string, secret bool) string {
+	if w.err != nil {
+		return ""
+	}
+	fmt.Fprintf(w.out, "  │  %s › ", label)
+	if secret && w.tty != nil {
+		var line []byte
+		line, w.err = term.ReadPassword(int(w.tty.Fd()))
+		fmt.Fprintln(w.out)
+		return string(line)
+	}
+	var line string
+	line, w.err = w.in.ReadString('\n')
+	return strings.TrimRight(line, "\r\n")
+}
+
+func (w *wizard) ask(label, def string) string {
+	if def != "" {
+		label += " [" + def + "]"
+	}
+	for w.err == nil {
+		s := strings.TrimSpace(w.read(label, false))
+		if s != "" {
+			return s
+		}
+		if def != "" {
+			return def
+		}
+		fmt.Fprintln(w.out, "  │  Enter a value to continue.")
+	}
+	return ""
+}
+
+func (w *wizard) yes(label string, def bool) bool {
+	hint := " [y/N]"
+	if def {
+		hint = " [Y/n]"
+	}
+	for w.err == nil {
+		switch strings.ToLower(strings.TrimSpace(w.read(label+hint, false))) {
+		case "":
+			return def && w.err == nil
+		case "y", "yes":
+			return true
+		case "n", "no":
+			return false
+		}
+	}
+	return false
+}
+
+func (w *wizard) file(label string) ([]byte, error) {
+	path := w.ask(label, "")
+	if w.err != nil {
+		return nil, w.err
+	}
+	if strings.HasPrefix(path, "~/") {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return nil, err
+		}
+		path = filepath.Join(home, path[2:])
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, 128<<10+1))
+	if err != nil || len(data) == 0 || len(data) > 128<<10 {
+		return nil, errors.New("expected a nonempty file up to 128 KiB")
+	}
+	return data, nil
+}
+
+func id(group, kind, name string) editor.ID {
+	if group != "" {
+		group += "."
+	}
+	return editor.ID{APIVersion: group + "chomage.dev/v1", Kind: kind, Name: name}
+}
+
+func (w *wizard) add(key editor.ID, fields spec) error {
+	if w.err != nil {
+		return w.err
+	}
+	var err error
+	if w.beside == nil {
+		err = w.CreateFile(key, fields, w.stem)
+	} else {
+		err = w.Create(key, fields, w.beside)
+	}
+	if err != nil {
+		return fmt.Errorf("%s/%s: %w", key.Kind, key.Name, err)
+	}
+	w.beside = &key
+	w.created = append(w.created, key)
+	return nil
+}
+
+func (w *wizard) identity() error {
+	w.stem = "identities"
+	items, err := w.List()
+	if err != nil {
+		return err
+	}
+	for _, r := range items {
+		key := r.ID()
+		if key == id("credentials", "Identity", key.Name) {
+			w.beside = &key
+			break
+		}
+	}
+	name := w.ask("Identity name", "personal")
+	password := w.read("New passphrase", true)
+	if password == "" || password != w.read("Repeat passphrase", true) {
+		return errors.New("passphrases must match and be nonempty")
+	}
+	key, err := age.GenerateHybridIdentity()
+	if err != nil {
+		return err
+	}
+	lock, err := age.NewScryptRecipient(password)
+	if err != nil {
+		return err
+	}
+	data, err := cryptography.Encrypt([]byte(key.String()), lock)
+	if err != nil {
+		return err
+	}
+	var buf bytes.Buffer
+	writer := armor.NewWriter(&buf)
+	if _, err = writer.Write(data); err != nil {
+		return err
+	}
+	if err = writer.Close(); err != nil {
+		return err
+	}
+	w.recipient = key.Recipient()
+	return w.add(id("credentials", "Identity", name), spec{"encryptionMode": "passphrase", "identity": buf.String()})
+}
+
+func (w *wizard) unlock() error {
+	items, err := w.List()
+	if err != nil {
+		return err
+	}
+	var names []string
+	for _, r := range items {
+		if r.ID() == id("credentials", "Identity", r.ID().Name) {
+			names = append(names, r.ID().Name)
+		}
+	}
+	if len(names) == 0 {
+		return errors.New("run chomage identity create first")
+	}
+	name := names[0]
+	if len(names) > 1 {
+		name = w.ask("Identity ("+strings.Join(names, ", ")+")", name)
+	}
+	r, err := w.Get(id("credentials", "Identity", name))
+	if err != nil {
+		return err
+	}
+	keyID := r.ID()
+	w.beside = &keyID
+	data, _ := r.Spec()["identity"].(string)
+	if r.Spec()["encryptionMode"] != "passphrase" {
+		return errors.New("select a passphrase-protected identity")
+	}
+	sealed, err := io.ReadAll(armor.NewReader(strings.NewReader(data)))
+	if err != nil {
+		return errors.New("invalid armored identity")
+	}
+	lock, err := age.NewScryptIdentity(w.read("Passphrase for "+name, true))
+	if err != nil {
+		return err
+	}
+	lock.SetMaxWorkFactor(18)
+	raw, err := cryptography.Decrypt(sealed, lock)
+	if err != nil {
+		return err
+	}
+	defer clear(raw)
+	key, err := age.ParseHybridIdentity(strings.TrimSpace(string(raw)))
+	if err != nil {
+		return errors.New("expected a hybrid age identity")
+	}
+	w.recipient = key.Recipient()
+	return nil
+}
+
+func (w *wizard) credential(name string, data []byte) error {
+	sealed, err := cryptography.Encrypt(data, w.recipient)
+	if err != nil {
+		return err
+	}
+	return w.add(id("credentials", "Credential", name), spec{"encrypted": base64.StdEncoding.EncodeToString(sealed)})
+}

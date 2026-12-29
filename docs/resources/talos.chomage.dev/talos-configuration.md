@@ -10,10 +10,10 @@ kind: TalosConfiguration
 metadata:
   name: control
 spec:
-  cluster: grove
+  cluster: prod
   type: controlplane
-  etcd: grove-store
-  kubernetes: grove-services
+  etcd: prod-store
+  kubernetes: prod-services
 ```
 
 ## Worker
@@ -24,9 +24,9 @@ kind: TalosConfiguration
 metadata:
   name: worker
 spec:
-  cluster: grove
+  cluster: prod
   type: worker
-  kubernetes: grove-services
+  kubernetes: prod-services
 ```
 
 ## spec
@@ -41,7 +41,7 @@ spec:
 ## Component selection
 
 ```text
-control --+--> Cluster/grove <----------------- worker
+control --+--> Cluster/prod <----------------- worker
           |                                       |
           +--> KubernetesConfiguration <----------+
           |

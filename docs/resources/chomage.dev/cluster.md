@@ -6,13 +6,13 @@ Cluster defines the Talos identity and management connection shared by [TalosCon
 apiVersion: chomage.dev/v1
 kind: Cluster
 metadata:
-  name: grove
+  name: prod
 spec:
-  accessFrom: desk
+  accessFrom: workstation
   id: "<Talos cluster ID>"
-  secret: grove-secret
-  trustdToken: grove-trust
-  talosCA: grove-talos
+  secret: prod-secret
+  trustdToken: prod-trust
+  talosCA: prod-talos
 ```
 
 ## spec
@@ -28,11 +28,11 @@ spec:
 ## Management access
 
 ```text
-Cluster/grove
-  +-- accessFrom --> NetworkMember/desk
+Cluster/prod
+  +-- accessFrom --> NetworkMember/workstation
                           |
-                          +--> cedar
-                          +--> pine
+                          +--> node01
+                          +--> node02
 ```
 
 The management member must share a network with the enrolled machines. No [TalosEnrollment](../talos.chomage.dev/talos-enrollment.md) may claim it as its own member.

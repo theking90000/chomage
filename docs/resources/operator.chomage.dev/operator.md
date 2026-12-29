@@ -6,7 +6,7 @@ Operator declares the Chomage distribution to install and maintain in Kubernetes
 apiVersion: operator.chomage.dev/v1
 kind: Operator
 metadata:
-  name: grove
+  name: prod
 spec:
   image: ghcr.io/theking90000/chomage/operator:main
 ```

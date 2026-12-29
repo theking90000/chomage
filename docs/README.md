@@ -7,26 +7,26 @@ Chomage lets you manage your infrastructure as a whole. You describe the machine
 You can start with one server at home. If you also rent a server, the two can work together as a **cluster** over a private network.
 
 ```text
-             Cluster "grove"
+             Cluster "prod"
       +---------------------------+
       |                           |
-      |    cedar          pine    |
+      |   node01         node02    |
       |   at home        rented   |
       |      |              |     |
       +------|--------------|-----+
              |              |
       -------+--------------+------
-          Private network "home"
+          Private network "prod-net"
              |
-           desk
+        workstation
       Management access
 ```
 
-Here, `cedar` and `pine` belong to the same cluster. Your computer uses a third connection, `desk`, to manage both servers without joining the cluster.
+Here, `node01` and `node02` belong to the same cluster. Your computer uses a third connection, `workstation`, to manage both servers without joining the cluster.
 
 ## Describe shared settings once
 
-Each part of your setup has a name. For example, you can describe the network `home` once and use its name wherever a machine needs to join it. Each machine keeps its own address and key.
+Each part of your setup has a name. For example, you can describe the network `prod-net` once and use its name wherever a machine needs to join it. Each machine keeps its own address and key.
 
 Chomage calls these descriptions **resources**. The [resource reference](resources/README.md) shows the choices available for each one.
 

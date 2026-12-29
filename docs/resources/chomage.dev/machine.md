@@ -6,13 +6,13 @@ Machine identifies an existing host and defines the SSH access [TalosEnrollment]
 apiVersion: chomage.dev/v1
 kind: Machine
 metadata:
-  name: cedar
+  name: node01
 spec:
   provisioning:
     ssh:
       address: 192.0.2.10
       user: root
-      key: cedar-ssh
+      key: node01-ssh
 ```
 
 ## spec

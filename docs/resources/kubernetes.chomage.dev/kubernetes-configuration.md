@@ -6,12 +6,12 @@ KubernetesConfiguration defines the Kubernetes release, pod and service networks
 apiVersion: kubernetes.chomage.dev/v1
 kind: KubernetesConfiguration
 metadata:
-  name: grove-services
+  name: prod-services
 spec:
   version: "1.38.0"
-  podSubnets: [10.32.0.0/16]
-  serviceSubnets: [10.64.0.0/16]
-  credentials: grove-kubernetes
+  podSubnets: [10.244.0.0/16]
+  serviceSubnets: [10.96.0.0/12]
+  credentials: prod-kubernetes
   allowSchedulingOnControlPlanes: true
 ```
 
@@ -31,7 +31,7 @@ Use canonical network prefixes. Dual-stack configurations require one IPv4 and o
 
 ```text
 TalosConfiguration/control --+
-                             +--> KubernetesConfiguration/grove-services
+                             +--> KubernetesConfiguration/prod-services
 TalosConfiguration/worker ---+
 ```
 

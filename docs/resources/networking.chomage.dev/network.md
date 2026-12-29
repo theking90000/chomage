@@ -6,9 +6,9 @@ Network defines the WireGuard address space and the scope for peer discovery. Me
 apiVersion: networking.chomage.dev/v1
 kind: Network
 metadata:
-  name: home
+  name: prod-net
 spec:
-  subnet: 10.70.0.0/24
+  subnet: 10.68.0.0/24
 ```
 
 ## spec
@@ -20,10 +20,10 @@ spec:
 ## Address allocation
 
 ```text
-Network/home       10.70.0.0/24
-  +-- desk         10.70.0.1
-  +-- cedar        10.70.0.2
-  +-- pine         10.70.0.3
+Network/prod-net     10.68.0.0/24
+  +-- workstation    10.68.0.1
+  +-- node01         10.68.0.2
+  +-- node02         10.68.0.3
 ```
 
 Assign addresses explicitly on each member. The network and broadcast addresses are reserved. For Talos enrollment, keep this subnet disjoint from the host uplink, pod and service networks.

@@ -31,8 +31,8 @@ spec:
 
 ```text
 Identity/personal
-  +--> Credential/cedar-ssh
-  +--> Credential/cedar-wireguard
+  +--> Credential/node01-ssh
+  +--> Credential/node01-wireguard
 ```
 
 Decryption depends on the age recipients of each Credential. Renaming an Identity does not change which payloads it can decrypt.

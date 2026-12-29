@@ -6,20 +6,20 @@ NetworkMember declares one WireGuard identity and its routing parameters on a [N
 apiVersion: networking.chomage.dev/v1
 kind: NetworkMember
 metadata:
-  name: desk
+  name: workstation
 spec:
-  network: home
-  address: 10.70.0.1
-  key: desk-wireguard
+  network: prod-net
+  address: 10.68.0.1
+  key: workstation-wireguard
 ---
 apiVersion: networking.chomage.dev/v1
 kind: NetworkMember
 metadata:
-  name: cedar
+  name: node01
 spec:
-  network: home
-  address: 10.70.0.2
-  key: cedar-wireguard
+  network: prod-net
+  address: 10.68.0.2
+  key: node01-wireguard
   endpoint: 192.0.2.10:51820
 ```
 
@@ -36,8 +36,8 @@ spec:
 ## Routing
 
 ```text
-Direct          desk --------> cedar
-Relayed         desk --> pine <-- cedar
+Direct          workstation --------> node01
+Relayed         workstation --> node02 <-- node01
 ```
 
 A pair connects directly when either member has an endpoint. Two outbound-only members require a relay. If several qualify, the relay with the lowest private IPv4 address is selected.

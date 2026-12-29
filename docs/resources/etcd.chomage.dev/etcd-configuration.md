@@ -6,9 +6,9 @@ EtcdConfiguration selects the certificate authority shared by the etcd members o
 apiVersion: etcd.chomage.dev/v1
 kind: EtcdConfiguration
 metadata:
-  name: grove-store
+  name: prod-store
 spec:
-  ca: grove-etcd
+  ca: prod-etcd
 ```
 
 ## spec
@@ -20,14 +20,14 @@ spec:
 ## Membership
 
 ```text
-TalosEnrollment/cedar-control --+
+TalosEnrollment/node01 -------+
                                +--> TalosConfiguration/control
-TalosEnrollment/pine-control --+            |
+TalosEnrollment/node02 -------+            |
                                             v
-                               EtcdConfiguration/grove-store
+                               EtcdConfiguration/prod-store
                                             |
                                             v
-                                   Credential/grove-etcd
+                                   Credential/prod-etcd
 ```
 
 All control planes running etcd in a cluster must reference the same EtcdConfiguration. The set of enrollments selecting etcd determines the expected membership. Declaring an EtcdConfiguration alone creates no members.
