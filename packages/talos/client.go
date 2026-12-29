@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"net"
 	"sync/atomic"
-	"time"
 
 	"github.com/siderolabs/talos/pkg/machinery/api/machine"
 	"github.com/siderolabs/talos/pkg/machinery/client"
@@ -15,7 +14,6 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/resolver"
 	"google.golang.org/grpc/status"
-	"google.golang.org/protobuf/types/known/durationpb"
 )
 
 type Client struct {
@@ -103,24 +101,11 @@ func (c *Client) Apply(ctx context.Context, data []byte, mode ApplyMode, dryRun 
 	if mode != Auto && mode != NoReboot {
 		return errors.New("invalid Talos apply mode")
 	}
-	return c.apply(ctx, data, mode, dryRun, nil)
-}
-
-// Trial asks Talos to roll back a live-only edit even if the caller disappears.
-func (c *Client) Trial(ctx context.Context, data []byte, ttl time.Duration, dryRun bool) error {
-	if ttl <= 0 {
-		return errors.New("invalid trial timeout")
-	}
-	return c.apply(ctx, data, ApplyMode(machine.ApplyConfigurationRequest_TRY), dryRun, durationpb.New(ttl))
-}
-
-func (c *Client) apply(ctx context.Context, data []byte, mode ApplyMode, dryRun bool, ttl *durationpb.Duration) error {
 	if err := Validate(data); err != nil {
 		return err
 	}
 	reply, err := c.api.ApplyConfiguration(ctx, &machine.ApplyConfigurationRequest{
-		TryModeTimeout: ttl,
-		Data:           data, Mode: machine.ApplyConfigurationRequest_Mode(mode), DryRun: dryRun,
+		Data: data, Mode: machine.ApplyConfigurationRequest_Mode(mode), DryRun: dryRun,
 	})
 	if err != nil {
 		// The server may echo sensitive parts of the submitted configuration.
@@ -137,7 +122,7 @@ func (c *Client) apply(ctx context.Context, data []byte, mode ApplyMode, dryRun 
 	}
 	m := reply.Messages[0]
 	if m.Metadata.GetError() != "" || m.Metadata.GetStatus() != nil || len(m.Warnings) != 0 ||
-		mode != Auto && ApplyMode(m.Mode) != mode {
+		mode == NoReboot && m.Mode != machine.ApplyConfigurationRequest_NO_REBOOT {
 		return errors.New("Talos did not confirm the requested configuration mode without warnings")
 	}
 	return nil

@@ -1,7 +1,6 @@
 package network
 
 import (
-	"net/netip"
 	"reflect"
 	"testing"
 )
@@ -84,23 +83,5 @@ func TestDirectPair(t *testing.T) {
 	r, err = plan(subnet, members)
 	if err != nil || !reflect.DeepEqual(r.topology("client"), Topology{Address: "10.68.0.2/32", Peers: []Peer{}}) {
 		t.Fatalf("expected an explicit empty peer list after withdrawal: %v", err)
-	}
-}
-
-func TestRelayPair(t *testing.T) {
-	relay := View{Subnet: netip.MustParsePrefix("10.68.0.0/29"), Member: Member{Address: "10.68.0.2", PublicKey: "relay", Endpoint: "192.0.2.1:51820", Relay: true},
-		Topology: Topology{Peers: []Peer{{AllowedIPs: []string{"10.68.0.1/32", "10.68.0.4/32"}}}}}
-	pair, err := NewRelayPair(relay, "a", "b")
-	if err != nil || pair.From.Address != "10.68.0.3" || pair.To.Address != "10.68.0.5" {
-		t.Fatalf("unexpected allocation: %+v %v", pair, err)
-	}
-	for _, v := range []View{pair.From, pair.To} {
-		if len(v.Topology.Peers) != 1 || v.Topology.Peers[0].PublicKey != "relay" {
-			t.Fatal("unexpected route")
-		}
-	}
-	relay.Topology.Peers = append(relay.Topology.Peers, pair.Peers[:]...)
-	if _, err := NewRelayPair(relay, "c", "d"); err == nil {
-		t.Fatal("allocated occupied or broadcast address")
 	}
 }

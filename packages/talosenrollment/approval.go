@@ -61,7 +61,7 @@ func (t *target) approveBoot(ctx context.Context, f debian.Facts, maintenanceID 
 	}
 	if f.UsesGRUB() && maintenanceID == "" {
 		if relay != nil {
-			what += fmt.Sprintf("\nTemporarily add two disposable WireGuard peers on relay Machine/%s for %s. If the relay has only an initial active configuration, save that unchanged baseline first. Talos will roll back the temporary peers automatically.", relay.Machine, relayTTL)
+			what += fmt.Sprintf("\nUse relay Machine/%s without changing it. The GRUB image on the Debian disk will contain this node's WireGuard private key.", relay.Machine)
 		}
 		return approve(ctx, what+"\nStage a one-shot GRUB entry and reboot into temporary Talos maintenance.",
 			"BOOT "+t.Machine+" "+f.BootID)

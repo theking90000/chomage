@@ -35,7 +35,7 @@ func TestRelayedTunnel(t *testing.T) {
 	relay := device.NewDevice(link.TUN(), conn.NewDefaultBind(), device.NewLogger(device.LogLevelSilent, ""))
 	defer relay.Close()
 	check(relay.SetPrivateKey(device.NoisePrivateKey(r)))
-	check(relay.IpcSet(fmt.Sprintf("public_key=%x\nallowed_ip=10.1.0.4/32\npublic_key=%x\nallowed_ip=10.1.0.5/32\n", [32]byte(a.PublicKey()), [32]byte(b.PublicKey()))))
+	check(relay.IpcSet(fmt.Sprintf("public_key=%x\nallowed_ip=10.1.0.5/32\npublic_key=%x\nallowed_ip=10.1.0.6/32\n", [32]byte(a.PublicKey()), [32]byte(b.PublicKey()))))
 	check(relay.Up())
 	go func() {
 		for packet := range link.Inbound {
@@ -54,30 +54,32 @@ func TestRelayedTunnel(t *testing.T) {
 		return "127.0.0.1:" + p
 	}
 	view := func(priv, peer wgtypes.Key, local, remote, ep string) topology.View {
-		return topology.View{Subnet: netip.MustParsePrefix("10.1.0.0/24"), Member: topology.Member{Address: local, PublicKey: priv.PublicKey().String()},
+		return topology.View{Subnet: netip.MustParsePrefix("10.1.0.0/29"), Member: topology.Member{Address: local, PublicKey: priv.PublicKey().String()},
 			Topology: topology.Topology{Address: local + "/32", Peers: []topology.Peer{{PublicKey: peer.PublicKey().String(), AllowedIPs: []string{remote + "/32"}, Endpoint: ep}}}}
 	}
-	left := view(a, r, "10.1.0.4", "10.1.0.5", port(relay))
-	right := view(b, r, "10.1.0.5", "10.1.0.4", port(relay))
-	check(ProbePair(ctx, left, right, []byte(a.String()), []byte(b.String()), 51821))
+	left := view(a, r, "10.1.0.5", "10.1.0.6", port(relay))
+	right := view(b, r, "10.1.0.6", "10.1.0.5", port(relay))
+
 	first, err := Open(left, []byte(a.String()))
 	check(err)
 	defer first.Close()
 	second, err := Open(right, []byte(b.String()))
 	check(err)
 	defer second.Close()
-	server, err := Open(view(y, x, "10.1.0.2", "10.1.0.1", ""), []byte(y.String()))
+	guest := view(y, x, "169.254.253.2", "169.254.253.1", "")
+	guest.Subnet = netip.MustParsePrefix("169.254.253.0/30")
+	server, err := Open(guest, []byte(y.String()))
 	check(err)
 	defer server.Close()
-	// Stand in for the guest kernel delivering wg1 UDP to the wg0 listener.
-	endpoint := netip.MustParseAddrPort("10.1.0.5:51821")
+	// Stand in for the guest kernel delivering wg0 UDP to the wg1 listener.
+	endpoint := netip.MustParseAddrPort("10.1.0.6:51821")
 	udp, err := second.stack.ListenUDPAddrPort(endpoint)
 	check(err)
 	defer udp.Close()
 	bridge, err := net.Dial("udp4", port(server.device))
 	check(err)
 	defer bridge.Close()
-	_, err = udp.WriteTo([]byte{0}, net.UDPAddrFromAddrPort(netip.MustParseAddrPort("10.1.0.4:51821")))
+	_, err = udp.WriteTo([]byte{0}, net.UDPAddrFromAddrPort(netip.MustParseAddrPort("10.1.0.5:51821")))
 	check(err)
 	go func() {
 		buf := make([]byte, 2048)
@@ -100,10 +102,12 @@ func TestRelayedTunnel(t *testing.T) {
 			n, _, e = udp.ReadFrom(buf)
 		}
 	}()
-	inner, err := first.Tunnel(ctx, view(x, y, "10.1.0.1", "10.1.0.2", endpoint.String()), []byte(x.String()))
+	workstation := view(x, y, "169.254.253.1", "169.254.253.2", endpoint.String())
+	workstation.Subnet = guest.Subnet
+	inner, err := first.Tunnel(ctx, workstation, []byte(x.String()))
 	check(err)
 	defer inner.Close()
-	dst := netip.MustParseAddrPort("10.1.0.2:50000")
+	dst := netip.MustParseAddrPort("169.254.253.2:50000")
 	listener, err := server.stack.ListenTCPAddrPort(dst)
 	check(err)
 	defer listener.Close()

@@ -43,9 +43,9 @@ Supply SSH access through the Machine for initial provisioning. **Installing Tal
 
 Declare the relay and dependent machines together. Chomage follows the management member’s WireGuard route. When that route uses a relay, provisioning waits for authenticated access and a working WireGuard configuration on the relay. The relay can still be waiting for etcd or Kubernetes. It must have a TalosEnrollment using the same management member.
 
-For a relayed GRUB boot, leave two host addresses unused in the WireGuard subnet. Both the workstation and the guest must be able to reach the relay’s UDP endpoint. The boot approval covers a four-minute Talos configuration trial on the relay. If necessary, Chomage first saves the unchanged initial active configuration. It checks forwarding before rebooting the guest. The maintenance tunnel uses disposable keys.
+For a relayed GRUB boot, the guest and workstation use their existing WireGuard identities and routes. The relay configuration stays unchanged. No spare addresses are required in your network. Both hosts need outbound UDP connectivity to the relay, and the relay must forward traffic between them.
 
-Stay at the terminal for the separate disk erase prompt. Avoid other relay configuration changes during the trial. Talos rolls the temporary peers back automatically. If the trial expires before installation, inspect the guest console and return it to Debian before approving another handoff.
+**The GRUB image on the Debian disk contains the guest’s WireGuard private key.** Protect the disk and its snapshots. If you abandon the installation, treat any retained boot image as a copy of that key. The maintenance API uses a separate authenticated tunnel. Its local range `169.254.253.0/30` must not overlap the guest uplink. Disk erasure still requires separate approval.
 
 ## WireGuard updates
 

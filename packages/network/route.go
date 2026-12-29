@@ -2,8 +2,6 @@ package network
 
 import (
 	"context"
-	"errors"
-	"net/netip"
 	"slices"
 
 	"github.com/theking90000/chomage/packages/resources"
@@ -61,60 +59,4 @@ func RelayMember(ctx context.Context, from, to View) (string, error) {
 		return name, nil
 	}
 	return "", ErrIncomplete
-}
-
-// sparePair selects unused host addresses from a relay's complete set of
-// routes. Callers must serialize leases and reject changes to the view.
-func sparePair(relay View) ([2]netip.Addr, error) {
-	var pair [2]netip.Addr
-	if !relay.Relay || !privateSubnet(relay.Subnet) {
-		return pair, ErrIncomplete
-	}
-	used := map[string]bool{relay.Address + "/32": true}
-	for _, p := range relay.Topology.Peers {
-		for _, ip := range p.AllowedIPs {
-			used[ip] = true
-		}
-	}
-	i := 0
-	for ip := relay.Subnet.Masked().Addr().Next(); relay.Subnet.Contains(ip.Next()); ip = ip.Next() {
-		if !used[ip.String()+"/32"] {
-			pair[i] = ip
-			i++
-			if i == 2 {
-				return pair, nil
-			}
-		}
-	}
-	return pair, errors.New("relay requires two unused addresses in the WireGuard subnet")
-}
-
-// RelayPair derives two isolated outbound views and the matching peers to
-// add temporarily to the relay. The caller owns the keys and their lifetime.
-type RelayPair struct {
-	From, To View
-	Peers    [2]Peer
-}
-
-func NewRelayPair(relay View, fromKey, toKey string) (RelayPair, error) {
-	if relay.Endpoint == "" || fromKey == "" || toKey == "" || fromKey == toKey || fromKey == relay.PublicKey || toKey == relay.PublicKey {
-		return RelayPair{}, ErrIncomplete
-	}
-	addrs, err := sparePair(relay)
-	if err != nil {
-		return RelayPair{}, err
-	}
-	view := func(i int, key string) View {
-		hop := Peer{PublicKey: relay.PublicKey, Endpoint: relay.Endpoint, AllowedIPs: []string{addrs[1-i].String() + "/32"}}
-		return View{
-			Subnet:   relay.Subnet,
-			Member:   Member{Address: addrs[i].String(), PublicKey: key},
-			Topology: Topology{Address: addrs[i].String() + "/32", Peers: []Peer{hop}},
-		}
-	}
-	pair := RelayPair{From: view(0, fromKey), To: view(1, toKey)}
-	for i, v := range []View{pair.From, pair.To} {
-		pair.Peers[i] = Peer{PublicKey: v.PublicKey, AllowedIPs: []string{v.Topology.Address}}
-	}
-	return pair, nil
 }

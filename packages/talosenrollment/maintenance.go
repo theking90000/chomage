@@ -7,7 +7,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"io/fs"
-	"net/netip"
 	"strings"
 	"sync"
 	"time"
@@ -15,17 +14,17 @@ import (
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 
 	"github.com/theking90000/chomage/packages/network"
-
 	"github.com/theking90000/chomage/packages/talos"
 	"github.com/theking90000/chomage/packages/talosenrollment/internal/debian"
 )
 
 type bootNetwork struct {
-	relay *relayTransport
-	from  network.View
-	key   []byte
-	mu    sync.Mutex
-	cert  []byte
+	relayed bool
+	address string
+	from    network.View
+	key     []byte
+	mu      sync.Mutex
+	cert    []byte
 }
 
 // The one-use WireGuard key delivered over pinned SSH authenticates the
@@ -55,12 +54,20 @@ func temporaryKey() ([]byte, string, error) {
 	return base64.StdEncoding.AppendEncode(nil, key[:]), key.PublicKey().String(), nil
 }
 
-// GRUB writes the image to the provisional disk. Include only the
-// inspected uplink and an isolated pair of temporary WireGuard peers.
-func (t *target) maintenanceConfig(f debian.Facts, relay *target) ([]byte, *bootNetwork, error) {
+// GRUB receives the inspected uplink and network access only. The disposable
+// pair authenticates maintenance even when a relay terminates the carrier.
+func (t *target) maintenanceConfig(ctx context.Context, f debian.Facts, relay *target) ([]byte, *bootNetwork, error) {
 	node, from := t.node, t.from
 	if (node.Endpoint == "" && relay == nil) || !node.Subnet.Addr().IsPrivate() {
 		return nil, nil, blocked("a GRUB handoff needs a direct WireGuard endpoint or managed relay and private addresses")
+	}
+	if relay != nil {
+		if err := checkManagementSubnet(f, maintenanceSubnet); err != nil {
+			return nil, nil, err
+		}
+		node.Address, from.Address = maintenanceGuest, maintenanceClient
+		node.Topology.Address, from.Topology.Address = node.Address+"/32", from.Address+"/32"
+		node.Subnet, from.Subnet = maintenanceSubnet, maintenanceSubnet
 	}
 	host, hostPub, err := temporaryKey()
 	if err != nil {
@@ -80,17 +87,17 @@ func (t *target) maintenanceConfig(f debian.Facts, relay *target) ([]byte, *boot
 		clear(local)
 		return nil, nil, err
 	}
-	n := &bootNetwork{from: from, key: local}
+	n := &bootNetwork{from: from, key: local, address: node.Address, relayed: relay != nil}
 	if relay != nil {
-		wg, err = n.viaRelay(relay.node, wg)
+		wg, err = t.viaRelay(ctx, n, relay.node, wg)
 		if err != nil {
-			n.clear()
+			clear(n.key)
 			return nil, nil, err
 		}
 	}
 	data, err := append(uplink(f.Link), wg...).build()
 	if err != nil {
-		n.clear()
+		clear(n.key)
 		return nil, nil, err
 	}
 	return data, n, nil
@@ -149,16 +156,9 @@ func (a *attempt) resume(ctx context.Context, t *target) error {
 		return blocked("maintenance access expired, inspect the host before a fresh boot")
 	}
 	n := a.temporary
-	deadline := a.expires
-	if n.relay != nil && n.relay.until.Before(deadline) {
-		deadline = n.relay.until
-		if time.Until(deadline) <= 0 {
-			return blocked("temporary relay access expired, inspect the guest before a fresh boot")
-		}
-	}
-	ctx, cancel := context.WithDeadline(ctx, deadline)
+	ctx, cancel := context.WithDeadline(ctx, a.expires)
 	defer cancel()
-	conn, closeDevices, err := n.dial(ctx, netip.AddrPortFrom(netip.MustParseAddr(t.node.Address), apiPort))
+	conn, closeDevices, err := n.dial(ctx, t)
 	if err != nil {
 		return err
 	}

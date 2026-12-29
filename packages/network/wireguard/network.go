@@ -57,7 +57,7 @@ func open(view topology.View, text []byte, tunnel *tunnelBind) (*Network, error)
 		fmt.Fprintf(&config, "public_key=%x\n", public)
 		if peer.Endpoint != "" {
 			ep, err := netip.ParseAddrPort(peer.Endpoint)
-			if err != nil || !ep.Addr().Is4() || ep.Port() == 0 || (tunnel == nil && view.Subnet.Contains(ep.Addr())) {
+			if err != nil || !ep.Addr().Is4() || ep.Port() == 0 || view.Subnet.Contains(ep.Addr()) {
 				return nil, errors.New("invalid WireGuard peer endpoint")
 			}
 			fmt.Fprintf(&config, "endpoint=%s\n", ep)

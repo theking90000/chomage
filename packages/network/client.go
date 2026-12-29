@@ -30,6 +30,12 @@ func (c *Client) DialUDP(ctx context.Context, dst netip.AddrPort) (net.Conn, err
 	return c.device.DialUDP(ctx, dst)
 }
 
+// Tunnel opens an independently authenticated session over this member's
+// existing route. Closing it leaves the borrowed member device running.
+func (c *Client) Tunnel(ctx context.Context, view View, key []byte) (*wireguard.Network, error) {
+	return c.device.Tunnel(ctx, view, key)
+}
+
 type clientsKey struct{}
 
 type clients struct {

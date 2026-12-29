@@ -115,7 +115,7 @@ func (r *reconciler) reconcile(ctx context.Context, req *memberCheck, all reques
 	}
 	if relay != nil {
 		defer clear(relay.config)
-		if err = relay.prepareRelay(ctx, r.boots[relay.name], nil); err != nil {
+		if err = relay.checkRelay(ctx, r.boots[relay.name]); err != nil {
 			return err
 		}
 	}

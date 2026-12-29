@@ -1,6 +1,7 @@
 package talosenrollment
 
 import (
+	"bytes"
 	"context"
 	"net"
 	"net/netip"
@@ -11,84 +12,71 @@ import (
 	"github.com/theking90000/chomage/packages/network/wireguard"
 )
 
-// The outer pair can send only between two spare addresses via the selected
-// relay. The inner peer still authenticates the installer end to end.
-type relayTransport struct {
-	network.RelayPair
-	guestKey []byte
-	key      []byte
-	until    time.Time
-}
+// These addresses exist only inside each isolated maintenance session.
+// They never enter the published topology or the relay's routing table.
+const (
+	maintenanceClient = "169.254.253.1"
+	maintenanceGuest  = "169.254.253.2"
+	maintenancePort   = 51821
+)
 
-const maintenancePort = 51821
+var maintenanceSubnet = netip.MustParsePrefix("169.254.253.0/30")
 
-func (n *bootNetwork) viaRelay(relay network.View, inner documents) (documents, error) {
-	host, hostPub, err := temporaryKey()
+func (t *target) viaRelay(ctx context.Context, n *bootNetwork, relay network.View, inner documents) (documents, error) {
+	// Reuse the published return path, restricted to the management member.
+	hop, err := network.NextHop(t.node, t.from)
+	if err != nil || hop.PublicKey != relay.PublicKey || hop.Endpoint == "" || hop.Endpoint != relay.Endpoint || relay.Revision != t.node.Revision {
+		return nil, unknown("waiting for matching WireGuard return route via relay")
+	}
+	key, err := privateKey(ctx, t.node)
 	if err != nil {
 		return nil, err
 	}
-
-	local, localPub, err := temporaryKey()
+	defer clear(key)
+	carrier := t.node
+	hop.AllowedIPs = []string{t.from.Topology.Address}
+	carrier.Topology.Peers = []network.Peer{hop}
+	outer, err := wireguardDocs(carrier, string(bytes.TrimSpace(key)), "")
 	if err != nil {
-		clear(host)
 		return nil, err
 	}
-	pair, err := network.NewRelayPair(relay, localPub, hostPub)
-	if err != nil {
-		clear(local)
-		clear(host)
-		return nil, blocked("temporary relay addresses: %v", err)
-	}
-	n.relay = &relayTransport{RelayPair: pair, key: local, guestKey: host}
-	// The outer endpoint is inside the permanent subnet, but outside the
-	// point-to-point tunnel. Only the two inner /32s are routed on wg0.
-	n.from.Topology.Peers[0].Endpoint = net.JoinHostPort(pair.To.Address, strconv.Itoa(maintenancePort))
+	// Only the inner interface grants access to the maintenance API.
+	n.from.Topology.Peers[0].Endpoint = net.JoinHostPort(t.node.Address, strconv.Itoa(maintenancePort))
 	wg := inner.find("WireguardConfig", "wg0")
+	wg["name"] = "wg1"
 	wg["listenPort"] = maintenancePort
 	wg["mtu"] = wireguard.TunnelMTU
-	outer, err := wireguardDocs(pair.To, string(host), "")
-	if err != nil {
-		return nil, err
-	}
-	link := outer.find("WireguardConfig", "wg0")
-	link["name"] = "wg1"
-	ingress := rule("chomage-maintenance", "udp", []any{object{"subnet": pair.From.Topology.Address}}, maintenancePort)
-	return append(inner, link, ingress), nil
+	ingress := rule("chomage-maintenance", "udp", []any{object{"subnet": t.from.Topology.Address}}, maintenancePort)
+	return append(inner, outer.find("WireguardConfig", "wg0"), ingress), nil
 }
 
-func (n *bootNetwork) dial(ctx context.Context, dst netip.AddrPort) (net.Conn, func(), error) {
-	var device, outer *wireguard.Network
+func (n *bootNetwork) dial(ctx context.Context, t *target) (net.Conn, func(), error) {
+	var device *wireguard.Network
 	var err error
-	if n.relay != nil {
-		outer, err = wireguard.Open(n.relay.From, n.relay.key)
-		if err != nil {
-			return nil, nil, blocked("cannot open temporary relay transport")
+	if n.relayed {
+		client, e := network.ClientFromContext(ctx, t.accessFrom)
+		if e != nil {
+			return nil, nil, blocked("access NetworkMember/%s for GRUB maintenance: %v", t.accessFrom, e)
 		}
-		device, err = outer.Tunnel(ctx, n.from, n.key)
+		if client.Revision() != t.from.Revision {
+			return nil, nil, unknown("waiting for current management network for GRUB maintenance")
+		}
+		device, err = client.Tunnel(ctx, n.from, n.key)
 	} else {
 		device, err = wireguard.Open(n.from, n.key)
 	}
-	closeDevices := func() {
-		if device != nil {
-			device.Close()
-		}
-		if outer != nil {
-			outer.Close()
-		}
-	}
 	if err != nil {
-		closeDevices()
 		return nil, nil, blocked("cannot open temporary WireGuard network")
 	}
 	dial, stop := context.WithTimeout(ctx, 90*time.Second)
 	defer stop()
-	c, err := device.DialTCP(dial, dst)
+	c, err := device.DialTCP(dial, netip.AddrPortFrom(netip.MustParseAddr(n.address), apiPort))
 	if err != nil {
-		closeDevices()
-		if n.relay != nil {
-			return nil, nil, unknown("waiting for GRUB maintenance through the temporary relay routes")
+		device.Close()
+		if n.relayed {
+			return nil, nil, unknown("waiting for GRUB maintenance through the declared relay")
 		}
 		return nil, nil, unknown("cannot reach the temporary peer, check the GRUB boot and forwarded UDP endpoint")
 	}
-	return c, closeDevices, nil
+	return c, device.Close, nil
 }

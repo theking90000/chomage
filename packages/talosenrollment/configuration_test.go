@@ -2,6 +2,7 @@ package talosenrollment
 
 import (
 	"bytes"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
 	"fmt"
@@ -131,7 +132,7 @@ func TestEnrollmentConfiguration(t *testing.T) {
 	target.config, err = talos.Current(ctx, target.Configuration)
 	check(err)
 	checkDiscovery(target.config)
-	temp, n, err := target.maintenanceConfig(f, nil)
+	temp, n, err := target.maintenanceConfig(ctx, f, nil)
 	check(err)
 	defer clear(n.key)
 	for _, value := range [][]byte{key, n.key, []byte("UnattendedInstallConfig"), []byte("DiscoveryIdentityConfig"), []byte("DiscoveryServiceConfig"), []byte("machine:")} {
@@ -258,21 +259,28 @@ func TestEnrollmentConfiguration(t *testing.T) {
 			if _, err := guest.relayForBoot(ctx, nil); err == nil {
 				t.Fatal("missing relay enrollment accepted")
 			}
-			if _, _, err := guest.maintenanceConfig(f, nil); err == nil {
+			if _, _, err := guest.maintenanceConfig(ctx, f, nil); err == nil {
 				t.Fatal("outbound guest accepted without relay")
 			}
-			payload, n, err := guest.maintenanceConfig(f, relay)
+			f := f
+			f.GuestAddress, f.Link.Gateway, f.Link.PrefixLength = "192.0.2.3", "192.0.2.1", 24
+			overlap := f
+			overlap.GuestAddress = maintenanceGuest
+			if _, _, err := guest.maintenanceConfig(ctx, overlap, relay); err == nil {
+				t.Fatal("overlapping maintenance subnet accepted")
+			}
+			payload, n, err := guest.maintenanceConfig(ctx, f, relay)
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer n.clear()
+			defer clear(n.key)
 			defer clear(payload)
 			guestKey, err := privateKey(ctx, guest.node)
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer clear(guestKey)
-			for _, forbidden := range [][]byte{key, laptopKey, guestKey, n.key, n.relay.key, []byte("machine:"), []byte("UnattendedInstallConfig")} {
+			for _, forbidden := range [][]byte{key, laptopKey, n.key, []byte("machine:"), []byte("UnattendedInstallConfig")} {
 				if bytes.Contains(payload, forbidden) {
 					t.Fatal("unexpected key or installation directive in relay handoff")
 				}
@@ -281,22 +289,22 @@ func TestEnrollmentConfiguration(t *testing.T) {
 			if err != nil || guestDocs.find("WireguardConfig", "wg1") == nil || guestDocs.find("WireguardConfig", "wg0") == nil {
 				t.Fatalf("missing transport: %v", err)
 			}
-			trial, err := relay.relayConfig(o, n.relay)
-			if err != nil {
-				t.Fatal(err)
+			carrier := guestDocs.find("WireguardConfig", "wg0")
+			if text(carrier, "privateKey") != string(bytes.TrimSpace(guestKey)) || !n.relayed {
+				t.Fatal("missing node identity")
 			}
-			defer clear(trial)
-			if bytes.Contains(trial, n.relay.key) || bytes.Contains(trial, n.relay.guestKey) {
-				t.Fatal("relay received a disposable private key")
+			peers := list(carrier, "peers")
+			if len(peers) != 1 || text(peers[0].(object), "publicKey") != relay.node.PublicKey || text(peers[0].(object), "endpoint") != relay.node.Endpoint {
+				t.Fatal("wrong relay peer")
 			}
-			trialDocs, err := parse(trial)
-			if err != nil {
-				t.Fatal(err)
+			if n.from.Topology.Peers[0].Endpoint != "10.68.0.4:51821" {
+				t.Fatal("expected declared guest address")
 			}
-			wg := trialDocs.find("WireguardConfig", "wg0")
-			if len(list(wg, "peers")) != len(relay.node.Topology.Peers)+2 {
-				t.Fatal("expected exactly two extra temporary peers")
+			apiRule := guestDocs.find("NetworkRuleConfig", "chomage-talos")
+			if !reflect.DeepEqual(apiRule, rule("chomage-talos", "tcp", []any{object{"subnet": maintenanceClient + "/32"}}, apiPort)) {
+				t.Fatal("maintenance API must require the inner tunnel")
 			}
+
 			return
 		}
 		t.Fatal("missing guest enrollment")
@@ -408,5 +416,20 @@ func TestWireGuardPeerDiagnostics(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), ip) || !strings.Contains(err.Error(), tc.message) || strings.Contains(err.Error(), key) {
 			t.Errorf("expected %q without keys, got %v", tc.message, err)
 		}
+	}
+}
+
+func TestMaintenanceCertificatePin(t *testing.T) {
+	var n bootNetwork
+	if n.verify(tls.ConnectionState{}) == nil {
+		t.Fatal("missing certificate accepted")
+	}
+	cs := tls.ConnectionState{PeerCertificates: []*x509.Certificate{{Raw: []byte("first")}}}
+	if n.verify(cs) != nil || n.verify(cs) != nil {
+		t.Fatal("stable certificate rejected")
+	}
+	cs.PeerCertificates[0].Raw[0] = 'X'
+	if n.verify(cs) == nil {
+		t.Fatal("changed certificate accepted")
 	}
 }

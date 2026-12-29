@@ -353,20 +353,18 @@ is required. Each pass still visits independent enrollments.
 
 [GRUB](../packages/talosenrollment/maintenance.go) uses an end-to-end
 disposable WireGuard pair. Direct handoff limits temporary UDP ingress to
-the IPv4 address seen over SSH. For a relayed handoff, Network derives two
-spare /32s and a second pair of disposable peers. The guest contacts the
-relay through wg1. Only the temporary workstation address can send UDP to
-the inner wg0 listener. The relay never receives the inner key material.
+the IPv4 address seen over SSH. For a relayed handoff, the GRUB image
+contains the guest's permanent WireGuard private key. The boot prompt
+identifies this exposure before staging. Keep the workstation key,
+cluster credentials and installation directives out of the image.
 
-The boot prompt covers a four-minute Talos trial on the relay. If only
-active version 1 exists, first preview, save and read back that exact
-baseline so rollback can be distinguished from an unverified active edit.
-Preview the additive trial, then recheck the boot, declarations and
-configuration before applying. Test UDP forwarding between both temporary
-addresses from the workstation before dispatch. The guest still needs
-outbound UDP connectivity. Talos automatically restores the baseline.
-Avoid concurrent edits during the trial, as saving another configuration
-can cancel Talos rollback.
+The guest uses its published wg0 address and the selected relay's
+endpoint, limiting the route to the management member. The relay uses
+its existing configuration throughout. The guest accepts UDP 51821 from
+the management address for a second, disposable WireGuard session on
+wg1. The inner session uses 169.254.253.1 and 169.254.253.2 locally.
+Only the inner client address is allowed TCP access to the maintenance
+API. The relay cannot impersonate the guest during certificate pinning.
 
 The temporary peer authenticates the maintenance connection. Enrollment
 pins its TLS certificate and checks the new boot, hardware and original
