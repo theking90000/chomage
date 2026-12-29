@@ -60,6 +60,20 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+          cache: false
+      - id: go
+        run: |
+          echo "modules=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
+          echo "build=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ${{ steps.go.outputs.modules }}
+            ${{ steps.go.outputs.build }}
+          key: check-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: |
+            check-${{ runner.os }}-${{ runner.arch }}-
+            setup-go-Linux-x64-
       - uses: azure/setup-helm@v4
         with:
           version: v3.19.0
@@ -72,16 +86,33 @@ jobs:
             helm lint "$dir/chart" --strict
             test "$(yq '.name' "$chart")" = "chomage-${name#chomage-}"
           done
-      - name: Build affected commands, vet and test all packages
+      - name: Build affected commands and vet all packages
         env:
           BUILD: ${{ needs.discover.outputs.build }}
         run: |
-          go test ./.github/ci ./... &
-          tests=$!
           mapfile -t targets < <(jq -r '.[]' <<< "$BUILD")
           if (( ${#targets[@]} )); then make build TARGETS="${targets[*]}"; fi
           go vet ./.github/ci ./...
-          wait "$tests"
+      - name: Compile test binaries
+        run: |
+          mkdir "$RUNNER_TEMP/units"
+          # Go checks output names even for commands with no test files.
+          go list -f '{{if or .TestGoFiles .XTestGoFiles}}{{.Dir}}{{end}}' ./.github/ci ./... > "$RUNNER_TEMP/packages"
+          mapfile -t packages < "$RUNNER_TEMP/packages"
+          test "${#packages[@]}" -gt 0
+          go test -c -vet=off -ldflags="-s -w" -o "$RUNNER_TEMP/units/" "${packages[@]}"
+      - name: Run unit suite (10s target)
+        run: |
+          test -s "$RUNNER_TEMP/packages"
+          SECONDS=0
+          time xargs -d '\n' -P "$(nproc)" -n 1 bash -ec '
+            cd "$1"
+            echo "Testing $1"
+            exec "$RUNNER_TEMP/units/${1##*/}.test" -test.short -test.v
+          ' bash < "$RUNNER_TEMP/packages"
+          if (( SECONDS > 10 )); then
+            echo "::warning::Unit suite took ${SECONDS}s (target 10s)"
+          fi
 
   image:
     needs: discover

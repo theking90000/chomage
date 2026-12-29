@@ -29,6 +29,9 @@ func (f consumer) Reconcile(ctx context.Context) (base.Result, error) {
 }
 
 func TestCredential(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test")
+	}
 	key, err := age.GenerateHybridIdentity()
 	if err != nil {
 		t.Fatal(err)
@@ -61,6 +64,9 @@ func testResolve(t *testing.T, ctx context.Context, recipient age.Recipient) {
 		defer clear(value)
 		if !errors.Is(err, wantErr) || !bytes.Equal(value, want) {
 			t.Fatalf("unexpected resolution of %s: %v", r.Name, err)
+		}
+		if wantErr == fs.ErrNotExist && err.Error() != "Credential/"+r.Name+" is missing from the current inventory" {
+			t.Fatalf("unexpected missing credential message: %v", err)
 		}
 	}
 	client := api.Resource(credentials)

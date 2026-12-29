@@ -328,7 +328,7 @@ swap and unresolved boot operations.
 ```text
 Pinned Debian inspection
     |
-    +-- GRUB --> approve one boot --> temporary private maintenance
+    +-- GRUB --> approve one boot --> maintenance over wg0
     |                                  |
     |                        verify new boot and disk
     |                                  |
@@ -341,20 +341,35 @@ The [transfer](../packages/talosenrollment/internal/debian/boot.go) checks
 kernel and initramfs sizes and SHA-256 digests, then verifies the staged
 bytes and the inspected inventory under the guest's exclusive guard.
 Erasure requires typing the machine, disk and current boot ID after
-reviewing the SSH fingerprint, hardware UUID, uplink MAC, disk capacity
-and selected configuration. Changed evidence invalidates the action.
+reviewing the hardware UUID, uplink MAC, disk capacity and selected
+configuration. Changed observations invalidate the action.
 
-[GRUB](../packages/talosenrollment/maintenance.go) requires a direct UDP
-endpoint for the target. Its one-shot image contains only the uplink and
-disposable WireGuard peers. Temporary UDP ingress is restricted to the
-source IPv4 seen by the guest over SSH. The temporary peer authenticates
-the maintenance connection. Enrollment pins its TLS certificate and checks
-the new boot, hardware and original partitions again before sending the
-installation configuration.
+Before provisioning, Enrollment asks Network which published peer routes
+the target address. A direct peer has no dependency. An indirect peer
+must have its own enrollment using the same management member. Check
+authenticated access and the relay's live WireGuard configuration before
+inspection and again before dispatch. Neither etcd nor Kubernetes health
+is required. Each pass still visits independent enrollments.
 
-A lost reply can mean the handoff succeeded. Subsequent passes inspect
-the host and never reuse an erase approval. A dispatched change requests
-another round. Waiting for a reboot or human input alone does not. If
-temporary access is lost, inspect the guest console. A new process can
-verify a completed installation directly. An unfinished maintenance boot
-requires returning to the inspected provisional OS for fresh approval.
+[GRUB](../packages/talosenrollment/maintenance.go) uses the declared wg0
+identity, peers and routes. The maintenance API allows only the management
+member’s /32. The management network, including any relay, is trusted.
+The guest’s WireGuard private key is in the boot image on the Debian disk.
+Keep the workstation key, cluster credentials and installation directives
+out of that image.
+
+Talos checks the normal cluster certificate first. Only the Talos
+maintenance certificate name and the declared IP qualify for a pinned
+connection without client credentials over the trusted network.
+
+On every maintenance run, select the single writable, unlayered disk
+and check that Talos has no installed system disk or STATE partition.
+Use the active physical uplink, address configuration, gateway and
+resolvers to preserve DHCP or static IPv4. Render the installation
+configuration from those observations and the current declarations.
+
+After explicit erase approval, observe the same boot again. Changes to
+the selected disk, partition layout, uplink or installation plan stop
+the write. Never replay an approval after a lost response. A fresh
+process starts from current observations and asks for fresh approval.
+No inspection record or approval is stored in the GRUB image.

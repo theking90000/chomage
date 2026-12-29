@@ -128,7 +128,7 @@ const mtu = 1420
 
 // The member's published view already includes the routes through relays.
 // accessFrom chooses a client and never participates in rendering this view.
-func wireguardDocs(node network.View, key, udpSource string) (documents, error) {
+func wireguardDocs(node network.View, key, maintenanceSource string) (documents, error) {
 	var peers, routes []object
 	var sources []any
 	for _, p := range node.Topology.Peers {
@@ -148,6 +148,9 @@ func wireguardDocs(node network.View, key, udpSource string) (documents, error) 
 	}
 	wg := doc("WireguardConfig", object{"name": "wg0", "up": true, "mtu": mtu, "privateKey": key,
 		"addresses": []object{{"address": node.Topology.Address}}, "peers": peers, "routes": routes})
+	if maintenanceSource != "" {
+		sources = []any{object{"subnet": maintenanceSource}}
+	}
 	docs := documents{wg, doc("NetworkDefaultActionConfig", object{"ingress": "block"}), rule("chomage-talos", "tcp", sources, apiPort)}
 	if node.Endpoint != "" {
 		ep, err := netip.ParseAddrPort(node.Endpoint)
@@ -155,7 +158,7 @@ func wireguardDocs(node network.View, key, udpSource string) (documents, error) 
 			return nil, blocked("invalid WireGuard endpoint")
 		}
 		wg["listenPort"] = int(ep.Port())
-		docs = append(docs, rule("chomage-wireguard", "udp", []any{object{"subnet": udpSource}}, int(ep.Port())))
+		docs = append(docs, rule("chomage-wireguard", "udp", []any{object{"subnet": "0.0.0.0/0"}}, int(ep.Port())))
 	}
 	return docs, nil
 }
@@ -175,7 +178,7 @@ func (t *target) installConfig(ctx context.Context, f debian.Facts) ([]byte, err
 		return nil, err
 	}
 	defer clear(key)
-	wg, err := wireguardDocs(t.node, string(bytes.TrimSpace(key)), "0.0.0.0/0")
+	wg, err := wireguardDocs(t.node, string(bytes.TrimSpace(key)), "")
 	if err != nil {
 		return nil, err
 	}

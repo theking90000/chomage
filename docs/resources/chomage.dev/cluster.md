@@ -37,4 +37,8 @@ Cluster/prod
 
 The management member must share a network with the enrolled machines. No [TalosEnrollment](../talos.chomage.dev/talos-enrollment.md) may claim it as its own member.
 
+## Control plane scale-down
+
+Chomage does not yet support scaling down the control plane. Support is planned. Removing a control plane node from Git does not remove its etcd membership and can block reconciliation.
+
 [API definition](../../../packages/talos/crds/clusters.yaml)

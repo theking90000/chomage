@@ -15,6 +15,7 @@ import (
 	"github.com/theking90000/chomage/packages/etcd"
 	"github.com/theking90000/chomage/packages/flux"
 	"github.com/theking90000/chomage/packages/git"
+	gitsync "github.com/theking90000/chomage/packages/git-sync"
 	"github.com/theking90000/chomage/packages/identity"
 	"github.com/theking90000/chomage/packages/kubernetes"
 	"github.com/theking90000/chomage/packages/machine"
@@ -40,6 +41,7 @@ func run() int {
 
 	children := compose.Group{
 		chart.Resources(),
+		gitsync.Resources(),
 		machine.New(),
 		credentials.New(),
 		etcd.New(),
@@ -51,6 +53,7 @@ func run() int {
 			talosenrollment.New(),
 			flux.New(),
 			chart.Publish(),
+			gitsync.Publish(),
 			chart.New(),
 			secrets.New(),
 		})},

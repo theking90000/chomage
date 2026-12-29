@@ -168,12 +168,10 @@ func checkRoute(from, node network.View) error {
 	if node.Revision != from.Revision {
 		return unknown("network publication changed during lookup")
 	}
-	for _, peer := range from.Topology.Peers {
-		if slices.Contains(peer.AllowedIPs, node.Address+"/32") {
-			return nil
-		}
+	if _, err := network.NextHop(from, node); err != nil {
+		return unknown("no unique WireGuard route to target")
 	}
-	return unknown("no WireGuard route to target")
+	return nil
 }
 
 func (r request) resolve(ctx context.Context, all requests) (*target, error) {

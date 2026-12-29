@@ -84,7 +84,7 @@ func verifyBoot(o *talos.Observation, boot *attempt) error {
 	}
 	if boot != nil {
 		f := boot.facts
-		if o.BootID == f.BootID || o.BootID == boot.maintenanceID || !strings.EqualFold(o.UUID, f.Identity.UUID) ||
+		if o.BootID == f.BootID || !strings.EqualFold(o.UUID, f.Identity.UUID) ||
 			o.Arch != f.Arch || o.SystemDisk != f.Identity.Disk || size != uint64(f.Identity.Bytes) || !uplinkMatches(o, f) {
 			return blocked("installed boot does not match the approved machine and disk")
 		}
@@ -185,12 +185,14 @@ func storedView(node network.View, wg object) (network.View, error) {
 	return node, nil
 }
 
-func checkLink(o *talos.Observation, node network.View) error {
+// Even during an edit, require the expected interface identity, address and
+// absence of conflicting routes. Peers and routes may still be converging.
+func checkLink(o *talos.Observation, node network.View, requireConvergence bool) error {
 	link := o.Links["wg0"]
 	if link.Kind != "wireguard" || link.Type != "nohdr" || link.Index == 0 || link.MTU != mtu || link.PublicKey != node.PublicKey ||
 		link.Flags != "UP,POINTTOPOINT,RUNNING,NOARP,LOWER_UP" || link.State != "up" && link.State != "unknown" || link.ListenPort <= 0 ||
-		link.FirewallMark != 0 || len(link.Peers) != len(node.Topology.Peers) {
-		return unknown("live wg0 differs from its stored configuration")
+		link.FirewallMark != 0 {
+		return unknown("live wg0 interface identity or settings differ from the expected configuration")
 	}
 	for name, other := range o.Links {
 		if name != "wg0" && (other.Index == link.Index || other.PublicKey == node.PublicKey) {
@@ -217,29 +219,15 @@ func checkLink(o *talos.Observation, node network.View) error {
 	if addresses != 1 {
 		return unknown("missing or ambiguous WireGuard address")
 	}
+	if requireConvergence {
+		if err := checkPeers(link.Peers, node.Topology.Peers); err != nil {
+			return err
+		}
+	}
 	routes := map[string]bool{}
 	for _, p := range node.Topology.Peers {
-		found := false
-		for _, actual := range link.Peers {
-			if actual.PublicKey != p.PublicKey {
-				continue
-			}
-			// A passive peer may learn a roaming endpoint.
-			if found || actual.Preshared || len(actual.AllowedIPs) != len(p.AllowedIPs) ||
-				p.Endpoint != "" && (actual.Endpoint != p.Endpoint || actual.Keepalive != 25*time.Second) ||
-				p.Endpoint == "" && actual.Keepalive != 0 {
-				return unknown("unexpected live WireGuard peer settings")
-			}
-			found = true
-			for _, ip := range actual.AllowedIPs {
-				if !slices.Contains(p.AllowedIPs, ip.String()) || routes[ip.String()] {
-					return unknown("conflicting live WireGuard allowed IPs")
-				}
-				routes[ip.String()] = true
-			}
-		}
-		if !found {
-			return unknown("missing live WireGuard peer")
+		for _, ip := range p.AllowedIPs {
+			routes[ip] = true
 		}
 	}
 	for _, r := range o.Routes {
@@ -263,18 +251,66 @@ func checkLink(o *talos.Observation, node network.View) error {
 		}
 		if !routes[dst] || r.Source.String() != node.Address || r.Table != "main" || r.Type != "unicast" ||
 			r.Protocol != "static" || r.Scope != "link" || r.Priority != 1024 || r.Flags != 0 {
-			return unknown("unexpected or conflicting live WireGuard route")
+			return unknown("unexpected or conflicting live WireGuard route to %s", dst)
 		}
 		delete(routes, dst)
 	}
-	if len(routes) > 0 {
+	if requireConvergence && len(routes) > 0 {
 		return unknown("missing live WireGuard routes")
 	}
 	return nil
 }
 
+func checkPeers(live []talos.Peer, desired []network.Peer) error {
+	if len(live) != len(desired) {
+		return unknown("wg0 peer count: expected %d, observed %d", len(desired), len(live))
+	}
+	seen := map[string]bool{}
+	for _, p := range desired {
+		// Identify the peer by its routes without printing key material.
+		label := "wg0 peer for " + strings.Join(p.AllowedIPs, ", ")
+		found := false
+		for _, actual := range live {
+			if actual.PublicKey != p.PublicKey {
+				continue
+			}
+			if found {
+				return unknown("%s: duplicate live peer", label)
+			}
+			found = true
+			if actual.Preshared {
+				return unknown("%s: unexpected preshared key configured", label)
+			}
+			if len(actual.AllowedIPs) != len(p.AllowedIPs) {
+				return unknown("%s: allowed IP count: expected %d, observed %d", label, len(p.AllowedIPs), len(actual.AllowedIPs))
+			}
+			// Passive peers can learn a roaming endpoint but do not send keepalives.
+			var keepalive time.Duration
+			if p.Endpoint != "" {
+				if actual.Endpoint != p.Endpoint {
+					return unknown("%s: endpoint: expected %s, observed %q", label, p.Endpoint, actual.Endpoint)
+				}
+				keepalive = 25 * time.Second
+			}
+			if actual.Keepalive != keepalive {
+				return unknown("%s: persistent keepalive: expected %s, observed %s", label, keepalive, actual.Keepalive)
+			}
+			for _, ip := range actual.AllowedIPs {
+				if !slices.Contains(p.AllowedIPs, ip.String()) || seen[ip.String()] {
+					return unknown("%s: unexpected or duplicate allowed IP %s", label, ip)
+				}
+				seen[ip.String()] = true
+			}
+		}
+		if !found {
+			return unknown("%s: missing live peer", label)
+		}
+	}
+	return nil
+}
+
 func normalizedNetwork(v network.View, key string) (documents, error) {
-	docs, err := wireguardDocs(v, key, "0.0.0.0/0")
+	docs, err := wireguardDocs(v, key, "")
 	if err != nil {
 		return nil, err
 	}
@@ -343,9 +379,6 @@ func (t *target) compare(ctx context.Context, o *talos.Observation) ([]byte, err
 			return nil, blocked("unrecognized stored %s settings", text(expected, "kind"))
 		}
 	}
-	if err = checkLink(o, before); err != nil {
-		return nil, err
-	}
 	if t.selection.Kubernetes != "" {
 		uplink, _, _ := physicalUplink(o)
 		for _, a := range o.Addresses {
@@ -370,12 +403,15 @@ func (t *target) compare(ctx context.Context, o *talos.Observation) ([]byte, err
 	}
 	topologyChanged := !reflect.DeepEqual(before.Topology, t.node.Topology)
 	if !topologyChanged && !discoveryChanged && !ingressChanged && !componentsChanged {
-		return nil, nil
+		return nil, checkLink(o, t.node, true)
 	}
 	if topologyChanged {
 		if err = t.updateTopology(ctx, docs, before); err != nil {
 			return nil, err
 		}
+	}
+	if err = checkLink(o, t.node, false); err != nil {
+		return nil, err
 	}
 	data, err := docs.build()
 	if err != nil {
@@ -399,7 +435,7 @@ func (t *target) updateTopology(ctx context.Context, docs documents, before netw
 			return p.PublicKey == peer.PublicKey && p.Endpoint == peer.Endpoint &&
 				!slices.ContainsFunc(peer.AllowedIPs, func(ip string) bool { return !slices.Contains(p.AllowedIPs, ip) })
 		}) {
-			return blocked("peer removal or replacement requires confirmed withdrawal and recovery access")
+			return blocked("wg0 peer for %s: removal or replacement requires confirmed withdrawal and recovery access", strings.Join(peer.AllowedIPs, ", "))
 		}
 	}
 	key, err := privateKey(ctx, t.node)

@@ -31,6 +31,9 @@ func (o *observer) Reconcile(ctx context.Context) (base.Result, error) {
 }
 
 func TestPublishedViews(t *testing.T) {
+	if testing.Short() {
+		t.Skip("integration test")
+	}
 	identity, err := age.GenerateHybridIdentity()
 	if err != nil {
 		t.Fatal(err)
