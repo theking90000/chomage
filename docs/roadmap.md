@@ -1,12 +1,12 @@
 # Roadmap
 
-**Next up — Auto Updater.** The milestones below show the proposed build
+The milestones below show the proposed build
 order. Independent work can move ahead in parallel.
 
 ## 1. Update an application from Git
 
 - [x] **[Git Editor](applications/git-editor.md)** — Review and publish changes to a GitSync branch using a separate writer Credential.
-- [ ] **Auto Updater** — Use Flux to track a version, a semantic version range or a moving tag. Write the selected image digest to Git and let GitSync pick it up.
+- [x] **[Auto Updater](applications/auto-updater.md)** — Track OCI chart tags or SemVer ranges and commit selected digests through Git Editor.
 
 ## 2. Make the application reachable
 
