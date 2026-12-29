@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net"
 	"net/netip"
+	"syscall"
 	"time"
 
 	"github.com/theking90000/chomage/packages/credentials"
@@ -61,7 +63,7 @@ func (t *target) openAPI(ctx context.Context, timeout time.Duration, enrolling b
 	defer cancel()
 	conn, err := device.DialTCP(dial, netip.AddrPortFrom(addr, apiPort))
 	if err != nil {
-		if dial.Err() != nil && ctx.Err() == nil {
+		if ctx.Err() == nil && (dial.Err() != nil || unreachable(err)) {
 			return nil, false, errNoConnection
 		}
 		return nil, false, unknown("cannot dial Talos on Machine/%s", t.Machine)
@@ -209,4 +211,13 @@ func observe(ctx context.Context, c *talos.Client) (*talos.Observation, error) {
 		return nil, unknown("inspect Talos: %v", err)
 	}
 	return o, nil
+}
+
+// gVisor reports an unreachable relay destination as text inside net.OpError.
+func unreachable(err error) bool {
+	if errors.Is(err, syscall.EHOSTUNREACH) || errors.Is(err, syscall.ENETUNREACH) {
+		return true
+	}
+	var op *net.OpError
+	return errors.As(err, &op) && op.Op == "connect" && op.Err != nil && op.Err.Error() == "no route to host"
 }
