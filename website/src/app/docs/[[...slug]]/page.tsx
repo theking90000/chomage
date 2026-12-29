@@ -48,7 +48,7 @@ export default async function Documentation(props: Props) {
           <a href={p.url} aria-current={page === p ? "page" : undefined}>
             {p.url === "/docs"
               ? "Introduction"
-              : p.url === "/docs/resources"
+              : p.url === "/docs/resources" || p.url === "/docs/applications"
                 ? "Overview"
                 : p.title}
           </a>

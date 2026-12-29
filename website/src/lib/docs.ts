@@ -24,6 +24,10 @@ const groups = {
     "docs/init-example.md",
     "docs/roadmap.md",
   ],
+  Applications: [
+    "docs/applications/README.md",
+    "docs/applications/git-editor.md",
+  ],
   "Resource API": [
     "docs/resources/README.md",
     ...readdirSync(path.join(root, "docs/resources"), {
