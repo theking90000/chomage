@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http/httptest"
 	"net/url"
 	"strings"
@@ -56,7 +57,7 @@ func TestOfflineClusterPreservesInspection(t *testing.T) {
 	}
 }
 
-func TestKubernetesRequestTimeout(t *testing.T) {
+func TestKubernetesRequestFailures(t *testing.T) {
 	ctx := offline(t)
 	failure := errors.New("invalid certificate")
 	request := func(cause error) kubernetes.Reconciler {
@@ -68,6 +69,11 @@ func TestKubernetesRequestTimeout(t *testing.T) {
 	}
 	if r, err := request(context.DeadlineExceeded).Reconcile(ctx); err != nil || r.State != base.Unknown {
 		t.Fatalf("timeout: %+v %v", r, err)
+	}
+	// WireGuard's userspace TCP stack drops the underlying syscall errno.
+	refused := &net.OpError{Op: "connect", Net: "tcp", Err: errors.New("connection was refused")}
+	if r, err := request(refused).Reconcile(ctx); err != nil || r.State != base.Unknown || !strings.Contains(r.Message, refused.Error()) {
+		t.Fatalf("WireGuard refusal: %+v %v", r, err)
 	}
 	if _, err := request(failure).Reconcile(ctx); !errors.Is(err, failure) {
 		t.Fatalf("lost failure: %v", err)

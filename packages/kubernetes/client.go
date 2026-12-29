@@ -192,10 +192,13 @@ func (r Reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 	}
 	// A declared API may still be starting. Keep sibling results visible
 	// while the runner waits for a fresh observation.
+	// WireGuard reports TCP connect failures without a syscall errno.
+	var op *net.OpError
 	var request *url.Error
 	if errors.As(err, &request) && (errors.Is(request, context.DeadlineExceeded) ||
 		errors.Is(request, syscall.ETIMEDOUT) || errors.Is(request, syscall.ECONNREFUSED) ||
-		errors.Is(request, syscall.EHOSTUNREACH) || errors.Is(request, syscall.ENETUNREACH)) {
+		errors.Is(request, syscall.EHOSTUNREACH) || errors.Is(request, syscall.ENETUNREACH) ||
+		(errors.As(request, &op) && op.Op == "connect" && op.Net == "tcp")) {
 		return base.Result{State: base.Unknown, Message: "Kubernetes API unavailable: " + request.Err.Error()}, nil
 	}
 	return result, err
