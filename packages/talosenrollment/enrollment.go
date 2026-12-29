@@ -73,7 +73,6 @@ func (r *reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 	}
 	for name, boot := range r.boots {
 		if !all.contains(name) || boot.expired() {
-			boot.clear()
 			delete(r.boots, name)
 		}
 	}
@@ -90,12 +89,9 @@ func (r *reconciler) reconcile(ctx context.Context, req *memberCheck, all reques
 	if boot != nil && !boot.matches(t) {
 		return blocked("the enrollment changed during a boot, verify the host before continuing")
 	}
-	err = t.installed(ctx, boot, req)
+	err = r.observeTarget(ctx, t, boot, req)
 	if err == nil {
-		if boot != nil {
-			boot.clear()
-			delete(r.boots, req.name)
-		}
+		delete(r.boots, req.name)
 		return nil
 	}
 	// A TLS error, denied read or any reply over the permanent route stops
@@ -104,12 +100,22 @@ func (r *reconciler) reconcile(ctx context.Context, req *memberCheck, all reques
 		return err
 	}
 	if boot != nil {
-		return boot.resume(ctx, t)
+		return unknown("approved handoff dispatched, waiting for Talos on the declared management network")
 	}
 	if t.provisioning == nil {
 		return unknown("cannot reach Talos on Machine/%s through NetworkMember/%s", req.Machine, t.accessFrom)
 	}
-	return r.provision(ctx, t)
+	relay, err := t.relayForBoot(ctx, all)
+	if err != nil {
+		return err
+	}
+	if relay != nil {
+		defer clear(relay.config)
+		if err = relay.checkRelay(ctx, r.boots[relay.name]); err != nil {
+			return err
+		}
+	}
+	return r.provision(ctx, t, relay)
 }
 
 type condition base.Result

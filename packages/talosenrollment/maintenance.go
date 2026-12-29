@@ -3,194 +3,142 @@ package talosenrollment
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
-	"encoding/base64"
 	"errors"
+	"fmt"
 	"io/fs"
-	"net/netip"
+	"math"
+	"reflect"
+	"slices"
 	"strings"
-	"sync"
 	"time"
 
-	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
-
-	"github.com/theking90000/chomage/packages/network"
-	"github.com/theking90000/chomage/packages/network/wireguard"
 	"github.com/theking90000/chomage/packages/talos"
 	"github.com/theking90000/chomage/packages/talosenrollment/internal/debian"
 )
 
-type bootNetwork struct {
-	from network.View
-	key  []byte
-	mu   sync.Mutex
-	cert []byte
+// The management path is identical before and after installation. Only
+// the declared management member may reach the maintenance API.
+func (t *target) maintenanceConfig(ctx context.Context, f debian.Facts) ([]byte, error) {
+	key, err := privateKey(ctx, t.node)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(key)
+	docs, err := wireguardDocs(t.node, string(bytes.TrimSpace(key)), t.from.Topology.Address)
+	if err != nil {
+		return nil, err
+	}
+	return append(uplink(f.Link), docs...).build()
 }
 
-// The one-use WireGuard key delivered over pinned SSH authenticates the
-// maintenance server. Keep its self-signed TLS certificate pinned across dials.
-func (n *bootNetwork) verify(cs tls.ConnectionState) error {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	if len(cs.PeerCertificates) == 0 {
-		return debian.ErrIdentity
-	}
-	raw := cs.PeerCertificates[0].Raw
-	if n.cert == nil {
-		n.cert = bytes.Clone(raw)
-	}
-	if !bytes.Equal(n.cert, raw) {
-		return debian.ErrIdentity
-	}
-	return nil
-}
-
-func temporaryKey() ([]byte, string, error) {
-	key, err := wgtypes.GeneratePrivateKey()
-	if err != nil {
-		return nil, "", errors.New("cannot generate a temporary WireGuard key")
-	}
-	defer clear(key[:])
-	return base64.StdEncoding.AppendEncode(nil, key[:]), key.PublicKey().String(), nil
-}
-
-// GRUB writes the image to the provisional disk. Include only the
-// inspected uplink and an isolated pair of temporary WireGuard peers.
-func (t *target) maintenanceConfig(f debian.Facts) ([]byte, *bootNetwork, error) {
-	node, from := t.node, t.from
-	if node.Endpoint == "" || !node.Subnet.Addr().IsPrivate() {
-		return nil, nil, blocked("a GRUB handoff needs a direct WireGuard endpoint and private addresses")
-	}
-	host, hostPub, err := temporaryKey()
-	if err != nil {
-		return nil, nil, err
-	}
-	defer clear(host)
-	local, localPub, err := temporaryKey()
-	if err != nil {
-		return nil, nil, err
-	}
-	node.Key, node.PublicKey = "", hostPub
-	node.Topology.Peers = []network.Peer{{PublicKey: localPub, AllowedIPs: []string{from.Topology.Address}}}
-	from.Key, from.PublicKey, from.Endpoint = "", localPub, ""
-	from.Topology.Peers = []network.Peer{{PublicKey: hostPub, AllowedIPs: []string{node.Topology.Address}, Endpoint: node.Endpoint}}
-	wg, err := wireguardDocs(node, string(host), f.SSHPeerIPv4+"/32")
-	if err != nil {
-		clear(local)
-		return nil, nil, err
-	}
-	data, err := append(uplink(f.Link), wg...).build()
-	if err != nil {
-		clear(local)
-		return nil, nil, err
-	}
-	return data, &bootNetwork{from: from, key: local}, nil
-}
-
-func (a *attempt) maintenance(o *talos.Observation) error {
-	f := a.facts
+// Derive the installation target anew on both sides of the erase prompt.
+// No Debian session or prior approval is required to observe maintenance.
+func (t *target) maintenanceFacts(o *talos.Observation) (debian.Facts, error) {
+	var f debian.Facts
 	if err := platform(o); err != nil {
-		return err
+		return f, err
 	}
-	if o.Stage != "maintenance" || o.BootID == f.BootID || a.maintenanceID != "" && a.maintenanceID != o.BootID ||
-		o.Arch != f.Arch || !strings.EqualFold(o.UUID, f.Identity.UUID) || !uplinkMatches(o, f) {
-		return blocked("maintenance boot does not match the inspected Debian guest")
+	if o.Stage != "maintenance" {
+		return f, blocked("expected Talos maintenance mode")
 	}
-	found := false
+	if err := checkLink(o, t.node, false); err != nil {
+		return f, err
+	}
+	f.Arch, f.BootID, f.Identity.UUID = o.Arch, o.BootID, o.UUID
 	for _, d := range o.Disks {
-		if d.Path == f.Identity.Disk {
-			if found || !d.Writable || d.Layered || d.Size != uint64(f.Identity.Bytes) {
-				return blocked("maintenance disk changed")
-			}
-			found = true
-		} else if d.Writable {
-			return blocked("unexpected writable disk in maintenance")
-		}
-	}
-	if !found {
-		return blocked("missing Debian root disk in maintenance")
-	}
-	want := map[string]debian.Partition{}
-	for _, p := range f.Partitions {
-		want[p.Path] = p
-	}
-	for _, p := range o.Partitions {
-		if p.Parent != f.Identity.Disk {
+		if !d.Writable {
 			continue
 		}
-		old, ok := want[p.Path]
-		if !ok || p.Offset != uint64(old.StartBytes) || p.Size != uint64(old.Bytes) ||
-			strings.EqualFold(p.Label, "STATE") || f.PartitionTable == "gpt" && !strings.EqualFold(old.UUID, p.UUID) {
-			return blocked("partition layout changed in maintenance")
+		if f.Identity.Disk != "" || d.Layered || d.Size == 0 || d.Size > math.MaxInt64 || !strings.HasPrefix(d.Path, "/dev/") {
+			return f, blocked("maintenance requires exactly one writable, unlayered disk")
 		}
-		delete(want, p.Path)
+		f.Identity.Disk, f.Identity.Bytes = d.Path, int64(d.Size)
 	}
-	if len(want) != 0 {
-		return blocked("incomplete Debian partition inventory in maintenance")
+	if f.Identity.Disk == "" {
+		return f, blocked("no writable installation disk")
 	}
-	a.maintenanceID = o.BootID
-	return nil
+	for _, p := range o.Partitions {
+		if strings.EqualFold(p.Label, "STATE") {
+			return f, blocked("existing Talos STATE partition in maintenance")
+		}
+	}
+	name, link, ok := physicalUplink(o)
+	if !ok {
+		return f, blocked("expected one active physical uplink in maintenance")
+	}
+	f.Identity.MAC, f.Link.MAC = link.MAC, link.MAC
+	for _, a := range o.Addresses {
+		if a.Link != name || a.Index != link.Index || !a.Prefix.Addr().Is4() || a.Scope != "global" {
+			continue
+		}
+		if f.GuestAddress != "" || a.Method != "dhcp" && a.Method != "static" {
+			return f, unknown("waiting for one configured uplink IPv4 address")
+		}
+		f.GuestAddress = a.Prefix.Addr().String()
+		f.Link.Address, f.Link.PrefixLength, f.Link.StaticIPv4 = f.GuestAddress, a.Prefix.Bits(), a.Method == "static"
+	}
+	for _, route := range o.Routes {
+		if route.Link != name || route.Table != "main" || route.Destination.Bits() > 0 || !route.Gateway.Is4() {
+			continue
+		}
+		if f.Link.Gateway != "" {
+			return f, blocked("ambiguous maintenance default route")
+		}
+		f.Link.Gateway = route.Gateway.String()
+	}
+	if f.GuestAddress == "" || f.Link.Gateway == "" {
+		return f, unknown("waiting for maintenance uplink and default gateway")
+	}
+	if f.Link.StaticIPv4 {
+		if len(o.Resolvers) == 0 {
+			return f, unknown("waiting for static uplink resolvers")
+		}
+		f.Link.Resolvers = o.Resolvers
+	}
+	return f, t.checkUplink(f)
 }
 
-func (a *attempt) resume(ctx context.Context, t *target) error {
-	if a.temporary == nil {
-		return unknown("approved handoff dispatched, installed boot not yet verified, check the guest console")
-	}
-	if a.expired() {
-		return blocked("maintenance access expired, inspect the host before a fresh boot")
-	}
-	ctx, cancel := context.WithDeadline(ctx, a.expires)
-	defer cancel()
-	n := a.temporary
-	device, err := wireguard.Open(n.from, n.key)
+func (r *reconciler) installMaintenance(ctx context.Context, t *target, client *talos.Client, o *talos.Observation) error {
+	f, err := t.maintenanceFacts(o)
 	if err != nil {
-		return blocked("cannot open temporary WireGuard network")
-	}
-	defer device.Close()
-	dial, stop := context.WithTimeout(ctx, 90*time.Second)
-	conn, err := device.DialTCP(dial, netip.AddrPortFrom(netip.MustParseAddr(t.node.Address), apiPort))
-	stop()
-	if err != nil {
-		return unknown("cannot reach the temporary peer, check the GRUB boot and forwarded UDP endpoint")
-	}
-	client, err := talos.NewClient(ctx, conn, &tls.Config{InsecureSkipVerify: true, VerifyConnection: n.verify})
-	if err != nil {
-		conn.Close()
-		return unknown("cannot open maintenance client")
-	}
-	defer client.Close()
-	inspect := func() error {
-		read, stop := context.WithTimeout(ctx, 20*time.Second)
-		defer stop()
-		o, err := observe(read, client)
-		if err != nil {
-			return err
-		}
-		defer clear(o.Active)
-		defer clear(o.Persistent)
-		return a.maintenance(o)
-	}
-	if err = inspect(); err != nil {
 		return err
 	}
-	if err = t.approveBoot(ctx, a.facts, a.maintenanceID); err != nil {
-		return err
-	}
-	payload, err := a.check(ctx, t)
+	payload, err := t.installConfig(ctx, f)
 	if err != nil {
 		return err
 	}
 	defer clear(payload)
-	if err = inspect(); err != nil {
+	a := t.attempt(f, payload)
+	if err = t.recheck(ctx); err != nil {
 		return err
 	}
-	if err = ctx.Err(); err != nil {
+	what := fmt.Sprintf("Machine/%s at %s, Talos %s %s, configuration %s\nMaintenance boot %s, hardware UUID %s, uplink %s\nDisk %s (%d bytes)", t.Machine, t.node.Address, debian.Version, f.Arch, t.Configuration, f.BootID, f.Identity.UUID, f.Identity.MAC, f.Identity.Disk, f.Identity.Bytes)
+	if err = approveErase(ctx, t.Machine, what, f); err != nil {
 		return err
 	}
-
-	// Applying the permanent network can cut off this very connection.
-	// Consume temporary access before dispatch, including on a lost reply.
-	a.clear()
+	read, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	latest, err := observe(read, client)
+	if err != nil {
+		return err
+	}
+	defer clear(latest.Active)
+	defer clear(latest.Persistent)
+	current, err := t.maintenanceFacts(latest)
+	if err != nil {
+		return err
+	}
+	if !reflect.DeepEqual(f, current) || !slices.Equal(o.Partitions, latest.Partitions) {
+		return blocked("boot, disk layout or uplink changed during erase approval")
+	}
+	checked, err := a.check(ctx, t)
+	defer clear(checked)
+	if err != nil {
+		return err
+	}
+	// Consume the approval before dispatch, including on a lost reply.
+	a.submitted = true
+	r.boots[t.name] = a
 	send, stop := context.WithTimeout(ctx, 30*time.Second)
 	defer stop()
 	if err = client.Apply(send, payload, talos.Auto, false); err != nil {

@@ -149,5 +149,7 @@ those routed through a relay. The library never falls back to a host
 route. Opening the network or a UDP connection does not prove reachability.
 
 Callers close their own connections. Run cancellation or cleanup releases
-the devices. A temporary GRUB handoff uses its own disposable key pair
-and device.
+the devices. GRUB maintenance and installed Talos use the same published
+routes and member identities. [RelayMember](../packages/network/route.go)
+resolves the selected next hop by matching the destination /32 and peer
+public key within the same publication.

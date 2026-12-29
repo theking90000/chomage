@@ -14,6 +14,7 @@ import (
 	"filippo.io/age"
 	talosx509 "github.com/siderolabs/crypto/x509"
 	"go.yaml.in/yaml/v4"
+	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -108,9 +109,9 @@ func TestEnrollmentConfiguration(t *testing.T) {
 	check(err)
 	docs, err := parse(worker)
 	check(err)
-	machine := child(docs.find("", ""), "machine")
-	if text(machine, "type") != "worker" || text(child(machine, "ca"), "key") != "" ||
-		child(machine, "features")["trustdCheckExtKeyUsage"] != true {
+	workerMachine := child(docs.find("", ""), "machine")
+	if text(workerMachine, "type") != "worker" || text(child(workerMachine, "ca"), "key") != "" ||
+		child(workerMachine, "features")["trustdCheckExtKeyUsage"] != true {
 		t.Fatal("worker role or CA material changed during enrollment")
 	}
 	// Talos 1.15 backdates NotBefore to account for clock skew. The requested
@@ -131,13 +132,16 @@ func TestEnrollmentConfiguration(t *testing.T) {
 	target.config, err = talos.Current(ctx, target.Configuration)
 	check(err)
 	checkDiscovery(target.config)
-	temp, n, err := target.maintenanceConfig(f)
+	temp, err := target.maintenanceConfig(ctx, f)
 	check(err)
-	defer clear(n.key)
-	for _, value := range [][]byte{key, n.key, []byte("UnattendedInstallConfig"), []byte("DiscoveryIdentityConfig"), []byte("DiscoveryServiceConfig"), []byte("machine:")} {
+
+	for _, value := range [][]byte{laptopKey, []byte("UnattendedInstallConfig"), []byte("DiscoveryIdentityConfig"), []byte("DiscoveryServiceConfig"), []byte("machine:")} {
 		if bytes.Contains(temp, value) {
 			t.Fatal("leaked install data into GRUB")
 		}
+	}
+	if !bytes.Contains(temp, key) {
+		t.Fatal("direct GRUB boot missing permanent node key")
 	}
 	data, err := target.installConfig(ctx, f)
 	check(err)
@@ -153,6 +157,45 @@ func TestEnrollmentConfiguration(t *testing.T) {
 		Routes: []talos.Route{{Link: "wg0", Index: 2, Destination: prefix, Source: netip.MustParseAddr(target.node.Address),
 			Table: "main", Type: "unicast", Scope: "link", Protocol: "static", Priority: 1024}},
 	}
+	t.Run("restart in maintenance", func(t *testing.T) {
+		live := *o
+		live.Active = nil
+		live.BootID = "cccccccc-cccc-cccc-cccc-cccccccccccc"
+		live.Metal, live.Release, live.UUID, live.Stage = true, debian.Version, "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", "maintenance"
+		disk := talos.Disk{Path: "/dev/vda", Size: 1 << 30, Writable: true}
+		live.Disks = []talos.Disk{disk}
+		live.Addresses = append(live.Addresses, talos.Address{Link: "eth0", Index: 1, Prefix: netip.MustParsePrefix("192.0.2.3/24"), Scope: "global", Method: "dhcp"})
+		live.Routes = append(live.Routes, talos.Route{Link: "eth0", Table: "main", Gateway: netip.MustParseAddr("192.0.2.1")})
+		facts, err := target.maintenanceFacts(&live)
+		if err != nil {
+			t.Fatal(err)
+		}
+		restored, err := target.installConfig(ctx, facts)
+		defer clear(restored)
+		if err != nil || !bytes.Equal(restored, data) {
+			t.Fatalf("DHCP maintenance plan differs from install: %v", err)
+		}
+		live.Addresses[1].Method = "static"
+		live.Resolvers = []netip.Addr{netip.MustParseAddr("192.0.2.53")}
+		facts, err = target.maintenanceFacts(&live)
+		if err != nil || !facts.Link.StaticIPv4 || facts.Link.Gateway != "192.0.2.1" || len(facts.Link.Resolvers) != 1 {
+			t.Fatalf("missing static uplink: %v", err)
+		}
+		live.Disks = append(live.Disks, talos.Disk{Path: "/dev/vdb", Writable: true, Size: disk.Size})
+		if _, err = target.maintenanceFacts(&live); err == nil {
+			t.Fatal("ambiguous disks accepted")
+		}
+		live.Disks = nil
+		if _, err = target.maintenanceFacts(&live); err == nil {
+			t.Fatal("missing disk accepted")
+		}
+		live.Disks = []talos.Disk{disk}
+		live.Partitions = []talos.Partition{{Label: "STATE"}}
+		if _, err = target.maintenanceFacts(&live); err == nil {
+			t.Fatal("existing STATE partition accepted")
+		}
+
+	})
 	change, err := target.compare(ctx, o)
 	check(err)
 	if change != nil {
@@ -186,7 +229,10 @@ func TestEnrollmentConfiguration(t *testing.T) {
 			secret(name+"-key", k)
 		}
 		spec := object{"network": "backbone", "key": name + "-key", "address": fmt.Sprintf("10.68.0.%d", i+1)}
-		if name != "laptop" {
+		if name == "node" {
+			spec["relay"] = true
+		}
+		if name != "laptop" && name != "compute" {
 			spec["endpoint"] = fmt.Sprintf("192.0.2.%d:51820", i+1)
 		}
 		create("networking.chomage.dev", "networkmembers", "NetworkMember", name, spec)
@@ -234,6 +280,68 @@ func TestEnrollmentConfiguration(t *testing.T) {
 	if edit, err := target.compare(ctx, o); edit != nil || err == nil || !strings.Contains(err.Error(), "wg0 peer count") {
 		t.Fatalf("expected to wait for live peers after write, got %v", err)
 	}
+	t.Run("relayed maintenance", func(t *testing.T) {
+		if direct, err := target.relayForBoot(ctx, all); err != nil || direct != nil {
+			t.Fatalf("direct target has dependency: %v", err)
+		}
+		for _, req := range all {
+			if req.name != "compute" {
+				continue
+			}
+			guest, err := req.resolve(ctx, all)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer clear(guest.config)
+			relay, err := guest.relayForBoot(ctx, all)
+			if err != nil || relay == nil || relay.Machine != "beacon" {
+				t.Fatalf("missing inferred relay: %v", err)
+			}
+			defer clear(relay.config)
+			if _, err := guest.relayForBoot(ctx, nil); err == nil {
+				t.Fatal("missing relay enrollment accepted")
+			}
+			payload, err := guest.maintenanceConfig(ctx, f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer clear(payload)
+			guestKey, err := privateKey(ctx, guest.node)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer clear(guestKey)
+			for _, forbidden := range [][]byte{key, laptopKey, []byte("machine:"), []byte("UnattendedInstallConfig")} {
+				if bytes.Contains(payload, forbidden) {
+					t.Fatal("unexpected key or installation directive in relay handoff")
+				}
+			}
+			guestDocs, err := parse(payload)
+			if err != nil || guestDocs.find("WireguardConfig", "wg1") != nil || guestDocs.find("WireguardConfig", "wg0") == nil {
+				t.Fatalf("missing transport: %v", err)
+			}
+			carrier := guestDocs.find("WireguardConfig", "wg0")
+			if text(carrier, "privateKey") != string(bytes.TrimSpace(guestKey)) {
+				t.Fatal("missing node identity")
+			}
+			installed, err := guest.installConfig(ctx, f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer clear(installed)
+			permanent, err := parse(installed)
+			if err != nil || !reflect.DeepEqual(carrier, permanent.find("WireguardConfig", "wg0")) {
+				t.Fatal("GRUB and installed topologies differ")
+			}
+			apiRule := guestDocs.find("NetworkRuleConfig", "chomage-talos")
+			if !reflect.DeepEqual(apiRule, rule("chomage-talos", "tcp", []any{object{"subnet": guest.from.Topology.Address}}, apiPort)) {
+				t.Fatal("maintenance API must allow only the management member")
+			}
+
+			return
+		}
+		t.Fatal("missing guest enrollment")
+	})
 	docs, err = parse(fresh)
 	check(err)
 	cp, workerIP := object{"subnet": "10.68.0.3/32"}, object{"subnet": "10.68.0.4/32"}
@@ -342,4 +450,9 @@ func TestWireGuardPeerDiagnostics(t *testing.T) {
 			t.Errorf("expected %q without keys, got %v", tc.message, err)
 		}
 	}
+}
+
+func temporaryKey() ([]byte, string, error) {
+	k, err := wgtypes.GeneratePrivateKey()
+	return []byte(k.String()), k.PublicKey().String(), err
 }

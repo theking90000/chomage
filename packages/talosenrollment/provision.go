@@ -22,9 +22,13 @@ type attempt struct {
 	accessFrom            string
 	baseHash, installHash [32]byte
 	facts                 debian.Facts
-	temporary             *bootNetwork
-	maintenanceID         string
+	submitted             bool
 	expires               time.Time
+}
+
+func (t *target) attempt(f debian.Facts, payload []byte) *attempt {
+	return &attempt{request: t.request, machineRev: t.machineRev, networkRevision: t.node.Revision, accessFrom: t.accessFrom,
+		facts: f, baseHash: sha256.Sum256(t.config), installHash: sha256.Sum256(payload), expires: time.Now().Add(10 * time.Minute)}
 }
 
 func (a *attempt) expired() bool { return !time.Now().Before(a.expires) }
@@ -32,13 +36,6 @@ func (a *attempt) expired() bool { return !time.Now().Before(a.expires) }
 func (a *attempt) matches(t *target) bool {
 	return a.request.same(t.request) && a.machineRev == t.machineRev && a.accessFrom == t.accessFrom &&
 		a.networkRevision == t.node.Revision && a.baseHash == sha256.Sum256(t.config)
-}
-
-func (a *attempt) clear() {
-	if a.temporary != nil {
-		clear(a.temporary.key)
-		a.temporary = nil
-	}
 }
 
 // Re-render to check the exact configuration, including the node's private
@@ -80,7 +77,7 @@ func (t *target) checkUplink(f debian.Facts) error {
 		}
 	}
 	if subnet.Overlaps(uplink) ||
-		subnet.Contains(netip.MustParseAddr(f.SSHPeerIPv4)) || subnet.Contains(netip.MustParseAddr(f.Link.Gateway)) {
+		(f.SSHPeerIPv4 != "" && subnet.Contains(netip.MustParseAddr(f.SSHPeerIPv4))) || subnet.Contains(netip.MustParseAddr(f.Link.Gateway)) {
 		return blocked("WireGuard subnet overlaps the Debian management network")
 	}
 	for _, ip := range f.Link.Resolvers {
@@ -102,7 +99,7 @@ func (t *target) checkUplink(f debian.Facts) error {
 	return nil
 }
 
-func (r *reconciler) provision(ctx context.Context, t *target) error {
+func (r *reconciler) provision(ctx context.Context, t, relay *target) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 	s := t.provisioning.SSH
@@ -156,22 +153,18 @@ func (r *reconciler) provision(ctx context.Context, t *target) error {
 		return err
 	}
 	defer clear(payload)
-	a := &attempt{request: t.request, machineRev: t.machineRev, networkRevision: t.node.Revision, accessFrom: t.accessFrom,
-		facts: f, baseHash: sha256.Sum256(t.config), installHash: sha256.Sum256(payload), expires: time.Now().Add(10 * time.Minute)}
+	a := t.attempt(f, payload)
+	if err = t.approveBoot(ctx, f); err != nil {
+		return err
+	}
 	if f.UsesGRUB() {
-		payload, a.temporary, err = t.maintenanceConfig(f)
+		payload, err = t.maintenanceConfig(ctx, f)
 		if err != nil {
 			return err
 		}
 		defer clear(payload)
-		defer func() {
-			if r.boots[t.name] != a {
-				a.clear()
-			}
-		}()
-	}
-	if err = t.approveBoot(ctx, f, ""); err != nil {
-		return err
+	} else {
+		a.submitted = true
 	}
 	images, err := f.Download(ctx)
 	if err != nil {
@@ -199,6 +192,11 @@ func (r *reconciler) provision(ctx context.Context, t *target) error {
 	transfer, err := guest.Stage(ctx, f, images, payload)
 	if err != nil {
 		return blocked("stage verified Talos boot on Machine/%s: %v", t.Machine, err)
+	}
+	if relay != nil {
+		if err = relay.checkRelay(ctx, r.boots[relay.name]); err != nil {
+			return err
+		}
 	}
 	if err = check(); err != nil {
 		return err

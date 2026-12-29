@@ -34,55 +34,73 @@ func privateKey(ctx context.Context, v network.View) ([]byte, error) {
 // The declared peer is the only route to the installed API. In particular,
 // a failed TLS handshake is never a reason to try SSH.
 func (t *target) connect(ctx context.Context, timeout time.Duration) (*talos.Client, error) {
+	client, _, err := t.openAPI(ctx, timeout, false)
+	return client, err
+}
+
+func (t *target) openAPI(ctx context.Context, timeout time.Duration, enrolling bool) (*talos.Client, bool, error) {
 	addr, err := netip.ParseAddr(t.node.Address)
 	if err != nil || !addr.Is4() || !t.from.Subnet.Contains(addr) {
-		return nil, blocked("invalid target address")
+		return nil, false, blocked("invalid target address")
 	}
 	auth, err := talos.ClientTLS(ctx, t.Configuration, addr.String(), 10*time.Minute)
 	if err != nil {
-		return nil, blocked("issue client for TalosConfiguration/%s: %v", t.Configuration, err)
+		return nil, false, blocked("issue client for TalosConfiguration/%s: %v", t.Configuration, err)
 	}
 	if !sameCA(t.config, auth.RootCAs) {
-		return nil, unknown("Talos CA changed during client issuance")
+		return nil, false, unknown("Talos CA changed during client issuance")
 	}
 	device, err := network.ClientFromContext(ctx, t.accessFrom)
 	if errors.Is(err, network.ErrIncomplete) || err == nil && device.Revision() != t.from.Revision {
-		return nil, unknown("network publication changed for NetworkMember/%s", t.accessFrom)
+		return nil, false, unknown("network publication changed for NetworkMember/%s", t.accessFrom)
 	}
 	if err != nil {
-		return nil, blocked("access NetworkMember/%s: %v", t.accessFrom, err)
+		return nil, false, blocked("access NetworkMember/%s: %v", t.accessFrom, err)
 	}
 	dial, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	conn, err := device.DialTCP(dial, netip.AddrPortFrom(addr, apiPort))
 	if err != nil {
 		if dial.Err() != nil && ctx.Err() == nil {
-			return nil, errNoConnection
+			return nil, false, errNoConnection
 		}
-		return nil, unknown("cannot dial Talos on Machine/%s", t.Machine)
+		return nil, false, unknown("cannot dial Talos on Machine/%s", t.Machine)
+	}
+	maintenance := false
+	if enrolling {
+		pinned, e := talos.MaintenanceTLS(dial, conn, auth)
+		if e != nil {
+			return nil, false, unknown("cannot verify Talos TLS on Machine/%s", t.Machine)
+		}
+		if pinned != nil {
+			auth, maintenance = pinned, true
+		}
+		conn, err = device.DialTCP(dial, netip.AddrPortFrom(addr, apiPort))
+		if err != nil {
+			return nil, false, unknown("Talos connection changed during observation")
+		}
 	}
 	client, err := talos.NewClient(ctx, conn, auth)
 	if err != nil {
 		conn.Close()
-		return nil, unknown("cannot open Talos client for Machine/%s", t.Machine)
+		return nil, false, unknown("cannot open Talos client for Machine/%s", t.Machine)
 	}
-	return client, nil
+	return client, maintenance, nil
 }
 
-func (t *target) installed(ctx context.Context, boot *attempt, check *memberCheck) error {
+func (r *reconciler) observeTarget(ctx context.Context, t *target, boot *attempt, check *memberCheck) error {
 	timeout := 6 * time.Second
 	if t.node.Endpoint == "" && t.from.Endpoint != "" {
 		// This side learns the remote endpoint from its 25 second keepalive.
 		timeout = 35 * time.Second
 	}
-	if boot != nil && boot.temporary == nil {
-		// Give the single connection attempt after installation time to
-		// cross the reboot. Never poll for the next stage.
+	if boot != nil {
+		// Allow the first connection to cross an approved reboot.
 		timeout = 90 * time.Second
 	}
 	probe, cancel := context.WithTimeout(ctx, timeout+45*time.Second)
 	defer cancel()
-	client, err := t.connect(probe, timeout)
+	client, maintenance, err := t.openAPI(probe, timeout, t.provisioning != nil && (boot == nil || !boot.submitted))
 	if err != nil {
 		return err
 	}
@@ -93,6 +111,12 @@ func (t *target) installed(ctx context.Context, boot *attempt, check *memberChec
 	}
 	defer clear(o.Active)
 	defer clear(o.Persistent)
+	if maintenance {
+		if o.Stage != "maintenance" {
+			return blocked("untrusted certificate on installed Talos API")
+		}
+		return r.installMaintenance(ctx, t, client, o)
+	}
 	if err = verifyBoot(o, boot); err != nil {
 		return err
 	}
