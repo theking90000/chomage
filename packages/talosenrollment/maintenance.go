@@ -3,8 +3,6 @@ package talosenrollment
 import (
 	"bytes"
 	"context"
-	"crypto/ecdh"
-	"crypto/rand"
 	"crypto/tls"
 	"encoding/base64"
 	"errors"
@@ -13,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 
 	"github.com/theking90000/chomage/packages/network"
 	"github.com/theking90000/chomage/packages/network/wireguard"
@@ -46,13 +46,12 @@ func (n *bootNetwork) verify(cs tls.ConnectionState) error {
 }
 
 func temporaryKey() ([]byte, string, error) {
-	key, err := ecdh.X25519().GenerateKey(rand.Reader)
+	key, err := wgtypes.GeneratePrivateKey()
 	if err != nil {
 		return nil, "", errors.New("cannot generate a temporary WireGuard key")
 	}
-	raw := key.Bytes()
-	defer clear(raw)
-	return base64.StdEncoding.AppendEncode(nil, raw), base64.StdEncoding.EncodeToString(key.PublicKey().Bytes()), nil
+	defer clear(key[:])
+	return base64.StdEncoding.AppendEncode(nil, key[:]), key.PublicKey().String(), nil
 }
 
 // GRUB writes the image to the provisional disk. Include only the
