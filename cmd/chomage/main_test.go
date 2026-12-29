@@ -1,11 +1,13 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/pem"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -22,6 +24,7 @@ import (
 	"github.com/theking90000/chomage/packages/chart"
 	"github.com/theking90000/chomage/packages/compose"
 	"github.com/theking90000/chomage/packages/credentials"
+	"github.com/theking90000/chomage/packages/cryptography"
 	"github.com/theking90000/chomage/packages/etcd"
 	source "github.com/theking90000/chomage/packages/git"
 	"github.com/theking90000/chomage/packages/git/editor"
@@ -175,7 +178,24 @@ func TestSetup(t *testing.T) {
 	if !bytes.Equal(deploy, key) {
 		t.Fatal("imported deploy key changed")
 	}
-	invoke(t, "credential add", "5", pass, "backup", path, "y")
+	s = invoke(t, "credential add", "5", pass, "backup", path, "", "y")
+	w := unlocked(t, s, pass)
+	for _, name := range []string{"prod-secret", "prod-trust", "workstation-wireguard", "node01-wireguard", "node02-wireguard", "node01-ssh", "node02-ssh", "backup"} {
+		admin, err := w.decrypt(name, w.personal)
+		check(t, err)
+		shared, err := w.decrypt(name, w.op)
+		check(t, err)
+		if !bytes.Equal(admin, shared) {
+			t.Fatalf("different plaintext for %s", name)
+		}
+	}
+	for _, name := range []string{"prod-talos", "prod-etcd", "prod-kubernetes", "prod-operator"} {
+		_, err := w.decrypt(name, w.personal)
+		check(t, err)
+		if _, err = w.decrypt(name, w.op); !errors.Is(err, cryptography.ErrNoMatchingIdentity) {
+			t.Fatalf("expected personal access only for %s", name)
+		}
+	}
 	invoke(t, "identity create", "6", "other", pass, pass, "y")
 	groups := map[string][]string{
 		"identities.yaml": {"Identity/personal", "Identity/other", "Credential/backup"},
@@ -324,4 +344,12 @@ func TestGeneratedSSHKeys(t *testing.T) {
 			t.Fatal("plaintext private key in", entry.Name())
 		}
 	}
+}
+
+func unlocked(t *testing.T, s *editor.Session, pass string) *wizard {
+	t.Helper()
+	w := &wizard{Session: s, in: bufio.NewReader(strings.NewReader(pass + "\n")), out: io.Discard}
+	check(t, w.unlock())
+	check(t, w.loadOperatorKey("prod"))
+	return w
 }
