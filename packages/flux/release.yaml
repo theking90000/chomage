@@ -13,6 +13,16 @@ spec:
     - source-controller
     - kustomize-controller
     - helm-controller
+  # Apply packages before validating resources whose CRDs their charts install.
+  kustomize:
+    patches:
+      - target:
+          kind: Deployment
+          name: kustomize-controller
+        patch: |
+          - op: add
+            path: /spec/template/spec/containers/0/args/-
+            value: --custom-apply-stage-kinds=packages.chomage.dev/Repository,packages.chomage.dev/Package
   # Include CRD defaults so the stored spec compares equal on the next pass.
   migrateResources: true
   wait: true
