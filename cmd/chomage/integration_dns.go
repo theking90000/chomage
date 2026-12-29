@@ -3,7 +3,6 @@ package main
 import (
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/theking90000/chomage/applications/dns/names"
@@ -20,21 +19,6 @@ func addDNS(w *wizard) error {
 		if err != nil {
 			return err
 		}
-		var credentials []string
-		for {
-			name, err := dnsCredential(w, "")
-			if err != nil {
-				return err
-			}
-			if slices.Contains(credentials, name) {
-				return fmt.Errorf("duplicate Credential/%s", name)
-			}
-			credentials = append(credentials, name)
-			if !w.yes("Allow another Credential?", false) {
-				break
-			}
-		}
-		fields["values"] = spec{"credentials": credentials}
 		fmt.Fprintln(w.out, "After the DNS CRDs are installed, run chomage add dns to declare a Domain or DNSBinding.")
 		return w.add(key, fields)
 	}
@@ -55,24 +39,9 @@ func addDNS(w *wizard) error {
 		if provider == "" {
 			return errors.New("missing provider")
 		}
-		values, _ := pkg.Spec()["values"].(spec)
-		allowed, ok := values["credentials"].([]any)
-		if !ok {
-			return errors.New("check Package/dns values.credentials")
-		}
-		fmt.Fprintln(w.out, "Credentials allowed by Package/dns:", allowed)
 		credential, err := dnsCredential(w, provider)
 		if err != nil {
 			return err
-		}
-		if !slices.Contains(allowed, any(credential)) {
-			if !w.yes("Allow Package/dns to use Credential/"+credential+"?", true) {
-				return errors.New("Domain requires access to the selected Credential")
-			}
-			if err := w.Patch(key, spec{"values": spec{"credentials": append(allowed, credential)}}); err != nil {
-				return err
-			}
-			w.created = append(w.created, key)
 		}
 		if err := w.add(id("dns", "Domain", name), spec{"provider": provider, "credentials": credential}); err != nil {
 			return err
@@ -114,19 +83,8 @@ func doctorDNS(w *wizard) error {
 	if err != nil && !errors.Is(err, editor.ErrNotFound) {
 		return err
 	}
-	var allowed []any
-	if pkg != nil {
-		values, _ := pkg.Spec()["values"].(spec)
-		allowed, _ = values["credentials"].([]any)
-		if pkg.Spec()["chart"] != "dns" || len(allowed) == 0 {
-			return errors.New("check Package/dns chart and values.credentials")
-		}
-		for _, item := range allowed {
-			name, _ := item.(string)
-			if _, err := w.Get(id("credentials", "Credential", name)); err != nil {
-				return fmt.Errorf("check Credential/%s: %w", name, err)
-			}
-		}
+	if pkg != nil && pkg.Spec()["chart"] != "dns" {
+		return errors.New("unexpected Package/dns chart")
 	}
 	zones := map[string]bool{}
 	for _, r := range all {
@@ -134,8 +92,11 @@ func doctorDNS(w *wizard) error {
 			continue
 		}
 		credential, _ := r.Spec()["credentials"].(string)
-		if !slices.Contains(allowed, any(credential)) {
-			return fmt.Errorf("allow Credential/%s in Package/dns", credential)
+		if pkg == nil {
+			return errors.New("install Package/dns with chomage add dns")
+		}
+		if _, err := w.Get(id("credentials", "Credential", credential)); err != nil {
+			return fmt.Errorf("Domain/%s: check Credential/%s: %w", r.ID().Name, credential, err)
 		}
 		zones[r.ID().Name] = true
 	}

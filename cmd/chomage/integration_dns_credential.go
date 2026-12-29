@@ -24,9 +24,6 @@ func dnsCredential(w *wizard, provider string) (string, error) {
 		return name, nil
 	}
 
-	if provider == "" {
-		provider = w.ask("ExternalDNS provider", "cloudflare")
-	}
 	name = w.ask("New Credential name", provider+"-dns")
 	if len(validation.IsDNS1123Subdomain(name)) != 0 {
 		return "", errors.New("invalid Credential name")
@@ -46,7 +43,7 @@ func dnsCredential(w *wizard, provider string) (string, error) {
 	if !w.yes("Share Credential/"+name+" with the "+cluster+" cluster operator?", true) {
 		return "", errors.New("DNS requires a Credential shared with the cluster operator")
 	}
-	// Keep the package and Domain in the DNS file even when unlock selects
+	// Keep the Domain in the DNS file even when unlock selects
 	// an identity file for the encrypted Credential.
 	beside := w.beside
 	defer func() { w.beside = beside }()

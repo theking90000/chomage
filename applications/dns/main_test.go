@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"slices"
 	"testing"
 
@@ -23,11 +24,15 @@ func TestControllerOwnership(t *testing.T) {
 		"metadata": map[string]any{"name": "web", "generation": int64(1)},
 		"spec":     map[string]any{"name": "WWW.example.com.", "record": map[string]any{"type": "A", "value": "203.0.113.1"}},
 	}}
-	client := fake.NewSimpleDynamicClient(runtime.NewScheme(), domain, obj)
+	secret := testSecret()
+	key := credentialKey("example-dns")
+	secret.SetAnnotations(map[string]string{credentialPrefix + key: "example-dns"})
+	secret.Object["data"] = map[string]any{key: base64.StdEncoding.EncodeToString([]byte("test"))}
+	client := fake.NewSimpleDynamicClient(runtime.NewScheme(), domain, obj, secret)
 	p := &fakeDNS{records: []*endpoint.Endpoint{endpoint.NewEndpoint("www.example.com", "A", "192.0.2.1")}}
 	failed := false
-	c := reconciler{client, func(ctx context.Context, z zone) string {
-		if z.Name != "example.com" || z.Credential != "example-dns" || z.Provider != "ovh" {
+	c := reconciler{client: client, namespace: "system", secret: "dns-providers", run: func(ctx context.Context, z zone, data []byte) string {
+		if string(data) != "test" || z.Name != "example.com" || z.Credential != "example-dns" || z.Provider != "ovh" {
 			t.Fatal(z)
 		}
 		if failed {
@@ -63,7 +68,7 @@ func TestControllerOwnership(t *testing.T) {
 	client.ClearActions()
 	got := pass("Published", "192.0.2.1", "203.0.113.1")
 	for _, action := range client.Actions() {
-		if action.GetVerb() == "update" {
+		if action.GetVerb() == "update" || action.GetVerb() == "patch" {
 			t.Fatal("rewrote unchanged status")
 		}
 	}
@@ -79,4 +84,11 @@ func TestControllerOwnership(t *testing.T) {
 		t.Fatal(err)
 	}
 	pass("DomainUnavailable", "192.0.2.1", "203.0.113.2", "203.0.113.3")
+}
+
+func testSecret() *u.Unstructured {
+	return &u.Unstructured{Object: map[string]any{
+		"apiVersion": "v1", "kind": "Secret",
+		"metadata": map[string]any{"namespace": "system", "name": "dns-providers", "resourceVersion": "1"},
+	}}
 }

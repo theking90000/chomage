@@ -1,4 +1,3 @@
-{{- if not .Values.credentials }}{{ fail "set credentials to the permitted Credential names" }}{{ end -}}
 {{- $name := .Release.Name -}}
 {{- $role := printf "chomage:dns:%s:%s" .Release.Namespace $name -}}
 apiVersion: v1
@@ -40,10 +39,31 @@ kind: Secret
 metadata:
   name: {{ $name }}-providers
   namespace: {{ .Release.Namespace }}
-  annotations:
-    {{- range $credential := .Values.credentials }}
-    credentials.chomage.dev/{{ $credential | sha256sum | trunc 40 }}: {{ $credential | quote }}
-    {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}-providers
+  namespace: {{ .Release.Namespace }}
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["{{ $name }}-providers"]
+    verbs: ["get", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}-providers
+  namespace: {{ .Release.Namespace }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ .Release.Namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}-providers
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -67,23 +87,16 @@ spec:
         runAsNonRoot: true
         seccompProfile:
           type: RuntimeDefault
-      volumes:
-        - name: providers
-          secret:
-            secretName: {{ $name }}-providers
-            optional: true
-            items:
-              {{- range $credential := .Values.credentials }}
-              - key: {{ $credential | sha256sum | trunc 40 }}
-                path: {{ $credential | quote }}
-              {{- end }}
       containers:
         - name: dns
           image: {{ required "set image to the published DNS image" .Values.image | quote }}
-          volumeMounts:
-            - name: providers
-              mountPath: /providers
-              readOnly: true
+          env:
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: PROVIDER_SECRET
+              value: "{{ $name }}-providers"
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

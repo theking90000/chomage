@@ -7,7 +7,7 @@ import (
 	"io"
 	"maps"
 	"os"
-	"slices"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -38,15 +38,14 @@ spec: {encrypted: ZmFrZQ==}
 	check(t, err)
 	_, err = git(nil, "commit", "-m", "Repository")
 	check(t, err)
-	invoke(t, "add dns", "1", "", "main", "example-dns", "n", "n")
-	invoke(t, "add dns", "2", "", "main", "example-dns", "n", "y")
+	invoke(t, "add dns", "1", "", "main", "n")
+	invoke(t, "add dns", "2", "", "main", "y")
 	invoke(t, "add dns", "3", "domain", "example.com", "ovh", "example-dns", "y")
 	s := invoke(t, "add dns", "4", "binding", "verification", "example.com", "txt", "verify", "y")
 	check(t, doctorDNS(&wizard{Session: s}))
 	_, err = s.Get(id("dns", "DNSBinding", "verification"))
 	check(t, err)
 	for input, want := range map[string]string{
-		"domain\nexample.org\novh\nanother-dns\nn\n":        "requires access",
 		"domain\nexample.org\novh\n\nexample-dns\n":         "already exists",
 		"binding\nverification\nexample.com\ntxt\nverify\n": "already exists",
 		"binding\nother\nexample.org\ntxt\nverify\n":        "no Domain",
@@ -57,8 +56,12 @@ spec: {encrypted: ZmFrZQ==}
 			t.Fatal(err, out.String())
 		}
 	}
-	s = invoke(t, "add dns", "5", "domain", "example.org", "ovh", "another-dns", "y", "y")
+	s = invoke(t, "add dns", "5", "domain", "example.org", "ovh", "another-dns", "y")
 	check(t, doctorDNS(&wizard{Session: s}))
+	check(t, s.Delete(id("credentials", "Credential", "another-dns")))
+	if err := doctorDNS(&wizard{Session: s}); err == nil || !strings.Contains(err.Error(), "Domain/example.org: check Credential/another-dns") {
+		t.Fatal("missing Domain credential was not diagnosed", err)
+	}
 }
 
 func TestDNSCredentialWizard(t *testing.T) {
@@ -67,19 +70,25 @@ func TestDNSCredentialWizard(t *testing.T) {
 	invoke(t, "init", "2", "", "", pass, pass, "", "n", "n", "y")
 	const token = "test-password-cloudflare"
 	registry := testRegistry(t)
-	install := []string{"", registry, "main", "", "cloudflare", "first", "y", pass, token, "n"}
-	invoke(t, "add dns", "2", append(install, "n")...)
-	invoke(t, "add dns", "3", append(install, "y")...)
-	// Reusing a projected Credential needs no identity unlock.
-	invoke(t, "add dns", "4", "domain", "example.com", "", "first", "y")
+	installed := invoke(t, "add dns", "3", "", registry, "main", "y")
+	check(t, doctorDNS(&wizard{Session: installed}))
+	key := id("packages", "Package", "dns")
+	before, err := installed.Get(key)
+	check(t, err)
+	if _, ok := before.Spec()["values"]; ok {
+		t.Fatal("installation should only select the chart")
+	}
+	create := []string{"domain", "example.com", "cloudflare", "", "first", "y", pass, token}
+	invoke(t, "add dns", "3", append(create, "n")...)
+	invoke(t, "add dns", "4", append(create, "y")...)
 	const secret = "test-password+abc=="
 	s := invoke(t, "add dns", "5", "domain", "example.org", "aws", "", "second", "y", pass,
-		"export AWS_ACCESS_KEY_ID=test", "AWS_SECRET_ACCESS_KEY="+secret, `AWS_REGION: "us-east-1"`, "", "y", "y")
+		"export AWS_ACCESS_KEY_ID=test", "AWS_SECRET_ACCESS_KEY="+secret, `AWS_REGION: "us-east-1"`, "", "y")
 	check(t, doctorDNS(&wizard{Session: s}))
-	pkg, err := s.Get(id("packages", "Package", "dns"))
+	pkg, err := s.Get(key)
 	check(t, err)
-	if !slices.Equal(pkg.Spec()["values"].(spec)["credentials"].([]any), []any{"first", "second"}) || pkg.Spec()["digest"] != testDigest {
-		t.Fatal("package credentials or chart digest changed unexpectedly")
+	if !reflect.DeepEqual(before.Spec(), pkg.Spec()) {
+		t.Fatal("adding domains changed Package/dns")
 	}
 	w := wizard{Session: s, in: bufio.NewReader(strings.NewReader(pass + "\n")), out: io.Discard}
 	check(t, w.unlock())
