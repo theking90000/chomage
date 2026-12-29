@@ -1,0 +1,91 @@
+{{- if not .Values.credentials }}{{ fail "set credentials to the permitted Credential names" }}{{ end -}}
+{{- $name := .Release.Name -}}
+{{- $role := printf "chomage:dns:%s:%s" .Release.Namespace $name -}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $role }}
+rules:
+  - apiGroups: ["dns.chomage.dev"]
+    resources: ["domains", "dnsbindings"]
+    verbs: ["list"]
+  - apiGroups: ["dns.chomage.dev"]
+    resources: ["domains/status", "dnsbindings/status"]
+    verbs: ["update"]
+  - apiGroups: ["edge.chomage.dev"]
+    resources: ["edges"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $role }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ .Release.Namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $role }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $name }}-providers
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    {{- range $credential := .Values.credentials }}
+    credentials.chomage.dev/{{ $credential | sha256sum | trunc 40 }}: {{ $credential | quote }}
+    {{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ $name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/instance: {{ $name }}
+    spec:
+      serviceAccountName: {{ $name }}
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      volumes:
+        - name: providers
+          secret:
+            secretName: {{ $name }}-providers
+            optional: true
+            items:
+              {{- range $credential := .Values.credentials }}
+              - key: {{ $credential | sha256sum | trunc 40 }}
+                path: {{ $credential | quote }}
+              {{- end }}
+      containers:
+        - name: dns
+          image: {{ required "set image to the published DNS image" .Values.image | quote }}
+          volumeMounts:
+            - name: providers
+              mountPath: /providers
+              readOnly: true
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]

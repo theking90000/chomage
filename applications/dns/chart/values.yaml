@@ -1,0 +1,3 @@
+image: ""
+# Explicit list of Credential names available to this installation.
+credentials: []

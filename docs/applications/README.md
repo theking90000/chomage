@@ -15,6 +15,8 @@ commits selected digests through Git Editor.
 
 [Edge](edge.md) tracks the addresses you select on Kubernetes nodes.
 
+[DNS](dns.md) publishes records and follows Edge addresses.
+
 ## Install an application
 
 1. Choose a [Repository](../resources/packages.chomage.dev/package.md) for

@@ -1,0 +1,4 @@
+apiVersion: v2
+name: dns
+description: Publish DNS bindings through ExternalDNS providers
+version: 0.1.0
