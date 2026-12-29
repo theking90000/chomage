@@ -4,11 +4,13 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/theking90000/chomage/applications/auto-updater/policy"
 	"github.com/theking90000/chomage/base"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	u "k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -57,6 +59,7 @@ func TestReconciliation(t *testing.T) {
 	ready(policies, "1.1.0", 2)
 
 	git := pkg.DeepCopy()
+	gitRule := object{"interval": rule.Interval, "semver": "^2.0.0", "tag": ""}
 	requests, publishes := 0, 0
 	conflict := true
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -68,7 +71,7 @@ func TestReconciliation(t *testing.T) {
 		case "/resources/" + version + "/Repository/official":
 			out.Encode(object{"base": "head", "resource": repo})
 		case "/resources/" + version + "/Package/auto-updater":
-			out.Encode(object{"base": "head", "resource": object{"apiVersion": version, "kind": "Package", "metadata": object{"name": "auto-updater"}, "spec": object{"chart": "auto-updater", "values": object{"policies": a.rules}}}})
+			out.Encode(object{"base": "head", "resource": object{"apiVersion": version, "kind": "Package", "metadata": object{"name": "auto-updater"}, "spec": object{"chart": "auto-updater", "values": object{"policies": object{"stable": gitRule}}}}})
 		case "/preview", "/publish":
 			var body struct {
 				Base, Diff string
@@ -109,6 +112,8 @@ func TestReconciliation(t *testing.T) {
 	git.SetAnnotations(nil)
 	pass(base.Unknown)
 	git.SetAnnotations(pkg.GetAnnotations())
+	pass(base.Unknown)              // Git has a different constraint.
+	gitRule["semver"] = rule.Semver // An explicit empty tag is equivalent to omission.
 	if _, err := a.Reconcile(ctx); err == nil || !strings.Contains(err.Error(), "409") {
 		t.Fatal(err)
 	}
@@ -133,6 +138,18 @@ func TestReconciliation(t *testing.T) {
 			t.Fatal(act)
 		}
 	}
+	delete(a.rules, "stable")
+	pass(base.Pending)
+	pass(base.Blocked)
+	for _, gvr := range []schema.GroupVersionResource{policies, images} {
+		if _, err := client.Resource(gvr).Namespace(a.namespace).Get(ctx, "update-abc", metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+			t.Fatalf("expected %s to be withdrawn, got %v", gvr.Resource, err)
+		}
+	}
+	a.rules["stable"] = rule
+	pass(base.Pending)
+	ready(images, "", 2)
+	pass(base.Pending)
 	git.SetAnnotations(nil)
 	if _, err := api.Update(ctx, git, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
@@ -152,5 +169,26 @@ func TestMovingTag(t *testing.T) {
 		if bad.Validate("stable") == nil {
 			t.Fatal(bad)
 		}
+	}
+}
+
+func TestExactSignatureTag(t *testing.T) {
+	p := policy.Policy{Tag: "release.sig", Interval: "1h"}
+	if err := p.Validate("rolling"); err != nil {
+		t.Fatal(err)
+	}
+	source, selection := fluxSpecs(&u.Unstructured{}, "demo", "registry/demo", p)
+	exclusions := source["exclusionList"].([]any)
+	if len(exclusions) == 0 {
+		t.Fatal("Flux defaults an empty exclusion list to exclude .sig")
+	}
+	for _, pattern := range exclusions {
+		if regexp.MustCompile(pattern.(string)).MatchString(p.Tag) {
+			t.Fatal("requested tag excluded from scan")
+		}
+	}
+	filter := regexp.MustCompile(selection["filterTags"].(object)["pattern"].(string))
+	if !filter.MatchString(p.Tag) || filter.MatchString("other.sig") {
+		t.Fatal("expected only the requested tag")
 	}
 }

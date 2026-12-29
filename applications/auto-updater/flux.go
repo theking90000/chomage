@@ -4,6 +4,7 @@ import (
 	"context"
 	"reflect"
 	"regexp"
+	"strings"
 
 	"github.com/theking90000/chomage/applications/auto-updater/policy"
 	"github.com/theking90000/chomage/base"
@@ -28,6 +29,10 @@ func fluxSpecs(repo *u.Unstructured, name, image string, p policy.Policy) (map[s
 	}
 	spec := map[string]any{"imageRepositoryRef": map[string]any{"name": name}, "digestReflectionPolicy": "Always", "interval": p.Interval}
 	if p.Tag != "" {
+		if strings.HasSuffix(p.Tag, ".sig") {
+			// Flux restores the .sig exclusion for an empty list. No valid tag is empty.
+			source["exclusionList"] = []any{"^$"}
+		}
 		spec["filterTags"] = map[string]any{"pattern": "^" + regexp.QuoteMeta(p.Tag) + "$"}
 		spec["policy"] = map[string]any{"alphabetical": map[string]any{"order": "asc"}}
 	} else {

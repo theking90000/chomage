@@ -87,14 +87,17 @@ func (a updater) publish(ctx context.Context, pkg, repo *u.Unstructured, p polic
 	if err != nil {
 		return base.Result{}, err
 	}
-	rule, _, _ := u.NestedMap(config.Resource.Object, "spec", "values", "policies", key)
-	expected := map[string]any{"interval": p.Interval}
-	if p.Tag != "" {
-		expected["tag"] = p.Tag
-	} else {
-		expected["semver"] = p.Semver
+	if config.Base != git.Base || field(&config.Resource, "spec", "chart") != "auto-updater" {
+		return wait, nil
 	}
-	if config.Base != git.Base || field(&config.Resource, "spec", "chart") != "auto-updater" || !reflect.DeepEqual(rule, expected) {
+	// Compare the selected policy using the same defaults and validation as startup.
+	rule, _, _ := u.NestedMap(config.Resource.Object, "spec", "values", "policies", key)
+	raw, err := json.Marshal(map[string]any{key: rule})
+	if err != nil {
+		return base.Result{}, err
+	}
+	rules, err := policy.Decode(raw)
+	if err != nil || rules[key] != p {
 		return wait, nil
 	}
 

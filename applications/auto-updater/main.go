@@ -106,6 +106,9 @@ func (a updater) sync(ctx context.Context, pkg *u.Unstructured) (base.Result, er
 	}
 	rule, ok := a.rules[key]
 	if !ok {
+		if result, err := a.withdraw(ctx, pkg, name); err != nil || result.State != base.Converged {
+			return result, err
+		}
 		return base.Result{State: base.Blocked, Message: "unknown policy " + key}, nil
 	}
 	repo, err := a.client.Resource(repositories).Get(ctx, field(pkg, "spec", "repositoryRef", "name"), metav1.GetOptions{})
