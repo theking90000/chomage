@@ -9,8 +9,10 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"reflect"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"k8s.io/client-go/dynamic"
@@ -184,5 +186,17 @@ func (r Reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 		return base.Result{State: base.Blocked, Message: err.Error()}, nil
 	}
 	defer client.Close()
-	return r(ctx, client)
+	result, err := r(ctx, client)
+	if ctx.Err() != nil {
+		return base.Result{}, ctx.Err()
+	}
+	// A declared API may still be starting. Keep sibling results visible
+	// while the runner waits for a fresh observation.
+	var request *url.Error
+	if errors.As(err, &request) && (errors.Is(request, context.DeadlineExceeded) ||
+		errors.Is(request, syscall.ETIMEDOUT) || errors.Is(request, syscall.ECONNREFUSED) ||
+		errors.Is(request, syscall.EHOSTUNREACH) || errors.Is(request, syscall.ENETUNREACH)) {
+		return base.Result{State: base.Unknown, Message: "Kubernetes API unavailable: " + request.Err.Error()}, nil
+	}
+	return result, err
 }
