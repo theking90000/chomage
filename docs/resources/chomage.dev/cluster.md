@@ -1,6 +1,6 @@
 # Cluster
 
-A Cluster gives a group of Talos machines a shared identity. It also names the private connection you use to manage them.
+Cluster defines the Talos identity and management connection shared by [TalosConfigurations](../talos.chomage.dev/talos-configuration.md). Configurations reference `metadata.name`. Talos identifies the cluster by `spec.id`.
 
 ```yaml
 apiVersion: chomage.dev/v1
@@ -15,23 +15,26 @@ spec:
   talosCA: grove-talos
 ```
 
-`metadata.name` is the name other Chomage resources use to refer to the cluster. `spec.id` is the Talos cluster identifier.
+## spec
+
+| Field | Type | Contract |
+| --- | --- | --- |
+| `id` | `string` | Required. Talos cluster identifier. |
+| `accessFrom` | `string` | Required. Name of the [NetworkMember](../networking.chomage.dev/network-member.md) used for Talos and Kubernetes API access. |
+| `secret` | `string` | Required. [Credential](../credentials.chomage.dev/credential.md) name for the Talos cluster secret. |
+| `trustdToken` | `string` | Required. Credential name for the Talos trustd token. |
+| `talosCA` | `string` | Required. Credential name for the Talos CA certificate and signing key. |
+
+## Management access
 
 ```text
-TalosConfiguration
-  "control" --+
-              +--> Cluster "grove"
-  "worker" ---+
+Cluster/grove
+  +-- accessFrom --> NetworkMember/desk
+                          |
+                          +--> cedar
+                          +--> pine
 ```
 
-| Field | Meaning |
-| --- | --- |
-| `id` | Talos cluster identifier shared by all machines in the cluster. |
-| `accessFrom` | Name of the [NetworkMember](../networking.chomage.dev/network-member.md) used to manage the cluster. Reserve this member for management. |
-| `secret` | Name of the [Credential](../credentials.chomage.dev/credential.md) containing the Talos cluster secret. |
-| `trustdToken` | Name of the Credential containing the token machines use to authenticate with the Talos trust service. |
-| `talosCA` | Name of the Credential containing the certificate and signing key used to issue Talos certificates. |
-
-Each [TalosConfiguration](../talos.chomage.dev/talos-configuration.md) refers to the same Cluster by name. A [TalosEnrollment](../talos.chomage.dev/talos-enrollment.md) assigns one of those configurations to a machine.
+The management member must share a network with the enrolled machines. No [TalosEnrollment](../talos.chomage.dev/talos-enrollment.md) may claim it as its own member.
 
 [API definition](../../../packages/talos/crds/clusters.yaml)

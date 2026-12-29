@@ -1,6 +1,6 @@
 # Network
 
-A Network sets aside a range of private addresses for WireGuard connections.
+Network defines the WireGuard address space and the scope for peer discovery. Membership consists of all [NetworkMembers](network-member.md) whose `spec.network` references the Network by name.
 
 ```yaml
 apiVersion: networking.chomage.dev/v1
@@ -11,14 +11,21 @@ spec:
   subnet: 10.70.0.0/24
 ```
 
-| Field | What to supply |
-| --- | --- |
-| `subnet` | A private IPv4 network written as its starting address and prefix length. |
+## spec
 
-In this example `10.70.0.1` through `10.70.0.254` are available to members. The first and last addresses of the range are reserved. Keep the range separate from your existing networks.
+| Field | Type | Contract |
+| --- | --- | --- |
+| `subnet` | `string` | Required. Canonical RFC 1918 IPv4 CIDR with a prefix length of at most 30. |
 
-Use a range inside `10.0.0.0/8`, `172.16.0.0/12` or `192.168.0.0/16`. The longest allowed prefix is `/30`, which leaves two usable addresses.
+## Address allocation
 
-Add a [NetworkMember](network-member.md) for each connection. There is no list of members to maintain on the Network itself.
+```text
+Network/home       10.70.0.0/24
+  +-- desk         10.70.0.1
+  +-- cedar        10.70.0.2
+  +-- pine         10.70.0.3
+```
+
+Assign addresses explicitly on each member. The network and broadcast addresses are reserved. For Talos enrollment, keep this subnet disjoint from the host uplink, pod and service networks.
 
 [API definition](../../../packages/network/crds/networks.yaml)

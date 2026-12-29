@@ -1,8 +1,6 @@
 # Operator
 
-An Operator asks Chomage to keep a distribution running inside Kubernetes.
-
-**The operator has full administrative access to the cluster.** Choose an image you trust. Use an exact image digest if you want to control precisely which build runs.
+Operator declares the Chomage distribution to install and maintain in Kubernetes. The target cluster supports a single Operator declaration. Its service account receives `cluster-admin`.
 
 ```yaml
 apiVersion: operator.chomage.dev/v1
@@ -13,25 +11,28 @@ spec:
   image: ghcr.io/theking90000/chomage/operator:main
 ```
 
-| Field | What to supply |
-| --- | --- |
-| `image` | The container image for the distribution. The example uses a tag that can change over time. |
-| `identity` | Optional name of a [Credential](../credentials.chomage.dev/credential.md) containing one age private identity. |
+## spec
+
+| Field | Type | Contract |
+| --- | --- | --- |
+| `image` | `string` | Required. Container image reference for the operator Deployment. Pin a digest to select an immutable build. |
+| `identity` | `string` | Name of a [Credential](../credentials.chomage.dev/credential.md) containing one age private identity to provision in the cluster. |
 
 ## Installation
 
-One Operator describes the installation for a cluster. Changing its image selects a new build. Removing the declaration leaves the installation in place.
+```text
+chomage-k8s --> Operator --> Deployment
+                    ^            |
+                    +------------+
+                  reconciliation
+```
 
-Only supply an identity if you intend to share that key with the cluster. Removing the reference later leaves the stored key in Kubernetes.
+The [workstation distribution](../../distributions.md) installs the operator. The in-cluster distribution reconciles its Deployment against the Operator resource. Changing `spec.image` requests a rollout. Removing the declaration leaves the installation in place.
+
+Supplying `spec.identity` copies the decrypted key into a Kubernetes Secret. Removing that reference unmounts the key and leaves the Secret in place.
 
 ## Flux
 
-Flux can keep selected resources in Kubernetes in sync with a Git repository. You choose the repository, grant access and select the files to follow separately.
+The in-cluster distribution maintains Flux independently of the Operator fields. Repository synchronization requires separate Flux configuration.
 
-```text
-Operator --> installs Flux
-
-Repository --> Flux --> Kubernetes
-```
-
-[Distributions](../../distributions.md) · [API definition](../../../packages/operator/crds/operators.yaml)
+[API definition](../../../packages/operator/crds/operators.yaml)

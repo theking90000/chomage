@@ -1,20 +1,8 @@
 # TalosConfiguration
 
-A TalosConfiguration describes a role that one or more servers can share. Each server gets its own name and address through a [TalosEnrollment](talos-enrollment.md).
-
-```text
-           Cluster "grove"
-             ^         ^
-             |         |
-          control    worker
-             ^         ^
-             |         |
-           cedar      pine
-```
+TalosConfiguration defines a reusable Talos machine role within a [Cluster](../chomage.dev/cluster.md). Each [TalosEnrollment](talos-enrollment.md) selects one configuration and supplies the machine and network member.
 
 ## Control plane
-
-This role manages the cluster and runs etcd. On a single server it can also run your services.
 
 ```yaml
 apiVersion: talos.chomage.dev/v1
@@ -30,8 +18,6 @@ spec:
 
 ## Worker
 
-A worker adds room for services. It relies on the control plane to manage the cluster.
-
 ```yaml
 apiVersion: talos.chomage.dev/v1
 kind: TalosConfiguration
@@ -43,15 +29,25 @@ spec:
   kubernetes: grove-services
 ```
 
-## Fields
+## spec
 
-| Field | What to supply |
-| --- | --- |
-| `cluster` | Name of the [Cluster](../chomage.dev/cluster.md) supplying the Talos identity. |
-| `type` | `controlplane` or `worker`. |
-| `etcd` | Name of an [EtcdConfiguration](../etcd.chomage.dev/etcd-configuration.md). Only a control plane can use it. Required for a Kubernetes control plane. |
-| `kubernetes` | Name of a [KubernetesConfiguration](../kubernetes.chomage.dev/kubernetes-configuration.md). Omit it for a machine without Kubernetes. |
+| Field | Type | Contract |
+| --- | --- | --- |
+| `cluster` | `string` | Required. Cluster name. |
+| `type` | `string` | Required. `controlplane` or `worker`. |
+| `etcd` | `string` | [EtcdConfiguration](../etcd.chomage.dev/etcd-configuration.md) name. Required for Kubernetes control planes and forbidden on workers. |
+| `kubernetes` | `string` | [KubernetesConfiguration](../kubernetes.chomage.dev/kubernetes-configuration.md) name. Selects Kubernetes components for this role. |
 
-You can initially leave out both `etcd` and `kubernetes`. Removing these settings later does not uninstall an existing cluster.
+## Component selection
+
+```text
+control --+--> Cluster/grove <----------------- worker
+          |                                       |
+          +--> KubernetesConfiguration <----------+
+          |
+          +--> EtcdConfiguration
+```
+
+A control plane can select etcd independently of Kubernetes. Omitting both references declares a Talos-only role. Removing an existing component reference does not authorize removal of the installed component.
 
 [API definition](../../../packages/talos/crds/talosconfigurations.yaml)

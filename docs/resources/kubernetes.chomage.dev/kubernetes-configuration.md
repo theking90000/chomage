@@ -1,6 +1,6 @@
 # KubernetesConfiguration
 
-Choose the Kubernetes version and the addresses it can use for your services. Share the same configuration across the cluster's Kubernetes control planes and workers.
+KubernetesConfiguration defines the Kubernetes release, pod and service networks, credentials and control-plane scheduling policy for a Talos cluster. All participating control planes and workers reference the same resource through [TalosConfiguration.spec.kubernetes](../talos.chomage.dev/talos-configuration.md).
 
 ```yaml
 apiVersion: kubernetes.chomage.dev/v1
@@ -15,26 +15,24 @@ spec:
   allowSchedulingOnControlPlanes: true
 ```
 
-| Field | What to supply |
-| --- | --- |
-| `version` | A Kubernetes release supported by the Talos version, written as three numbers without a leading `v`. |
-| `podSubnets` | Address ranges for pods, the units Kubernetes runs. |
-| `serviceSubnets` | Address ranges for stable connections to those pods. |
-| `credentials` | Name of the [Credential](../credentials.chomage.dev/credential.md) containing the Kubernetes keys and tokens. |
-| `allowSchedulingOnControlPlanes` | Defaults to `true`. Keep this enabled if your only server also needs to run ordinary applications. |
+## spec
 
-Choose separate ranges for pods, services, WireGuard and the machines' existing networks. For both IPv4 and IPv6, put one range of each type in each list, in the same order.
+| Field | Type | Contract |
+| --- | --- | --- |
+| `version` | `string` | Required. Talos-compatible Kubernetes release in `major.minor.patch` form. |
+| `podSubnets` | `string[]` | Required. One or two pod CIDRs, primary family first. |
+| `serviceSubnets` | `string[]` | Required. Service CIDRs matching the number and family order of `podSubnets`. |
+| `credentials` | `string` | Required. [Credential](../credentials.chomage.dev/credential.md) name for Kubernetes CA pairs, service account signing key, bootstrap token and encryption key. |
+| `allowSchedulingOnControlPlanes` | `boolean` | Defaults to `true`. Setting `false` applies the standard control-plane `NoSchedule` taint. |
 
-## Shared settings
+## Network constraints
+
+Use canonical network prefixes. Dual-stack configurations require one IPv4 and one IPv6 range in each list. Pod and service ranges must be disjoint from each other, the WireGuard subnet and the machine network.
 
 ```text
-Control plane --+
-                +--> KubernetesConfiguration
-Worker ---------+              |
-                               v
-                    Kubernetes credentials
+TalosConfiguration/control --+
+                             +--> KubernetesConfiguration/grove-services
+TalosConfiguration/worker ---+
 ```
 
-The cluster uses these credentials to identify its members, sign tokens and protect data stored in etcd. Keep the original encryption key with your backups.
-
-[TalosConfiguration](../talos.chomage.dev/talos-configuration.md) · [API definition](../../../packages/kubernetes/crds/kubernetesconfigurations.yaml)
+[API definition](../../../packages/kubernetes/crds/kubernetesconfigurations.yaml)

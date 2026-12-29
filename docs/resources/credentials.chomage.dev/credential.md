@@ -1,6 +1,6 @@
 # Credential
 
-A Credential holds one encrypted value. Other resources use its name so the private value can stay out of their settings.
+Credential stores a single age-encrypted payload under a name. The referencing field determines the expected plaintext format. A consumer needs both read access to the resource and an age identity matching a recipient.
 
 ```yaml
 apiVersion: credentials.chomage.dev/v1
@@ -11,25 +11,23 @@ spec:
   encrypted: "<base64 of the binary age file>"
 ```
 
-The text in angle brackets is a placeholder. Never paste the original private key there.
+## spec
 
-| Field | What to supply |
+| Field | Type | Contract |
+| --- | --- | --- |
+| `encrypted` | `string` | Required. Standard padded base64 encoding of a binary age file, on one line. |
+
+## Payload by reference
+
+| Reference | Decrypted value |
 | --- | --- |
-| `encrypted` | Encrypt the value with age for the intended recipients. Encode the resulting binary file as standard padded base64 on a single line. |
+| [Machine](../chomage.dev/machine.md) `provisioning.ssh.key` | SSH private key |
+| [NetworkMember](../networking.chomage.dev/network-member.md) `key` | Base64-encoded WireGuard private key |
+| [Cluster](../chomage.dev/cluster.md) `secret`, `trustdToken`, `talosCA` | Separate credentials for the cluster secret, trustd token and Talos CA pair |
+| [EtcdConfiguration](../etcd.chomage.dev/etcd-configuration.md) `ca` | etcd CA pair |
+| [KubernetesConfiguration](../kubernetes.chomage.dev/kubernetes-configuration.md) `credentials` | Kubernetes CA pairs, service account signing key, bootstrap token and encryption key |
+| [Operator](../operator.chomage.dev/operator.md) `identity` | One age private identity |
 
-Age is the encryption tool. Base64 only turns the encrypted file into text.
-
-## Credential contents
-
-| Used by | Value before encryption |
-| --- | --- |
-| [Machine](../chomage.dev/machine.md) | SSH private key |
-| [NetworkMember](../networking.chomage.dev/network-member.md) | WireGuard private key |
-| [Cluster](../chomage.dev/cluster.md) | Separate values for the cluster secret, trust token and Talos certificate authority |
-| [EtcdConfiguration](../etcd.chomage.dev/etcd-configuration.md) | etcd certificate authority and signing key |
-| [KubernetesConfiguration](../kubernetes.chomage.dev/kubernetes-configuration.md) | Kubernetes certificates, signing keys, join token and encryption key |
-| [Operator](../operator.chomage.dev/operator.md) | One age private identity, if supplied |
-
-An agent needs an [Identity](identity.md) that can unlock the value. Keep a recoverable copy of that identity before relying on the encrypted file.
+An [Identity](identity.md) can decrypt multiple Credentials. The recipient list is part of the encrypted payload.
 
 [API definition](../../../packages/credentials/crds/credentials.yaml)

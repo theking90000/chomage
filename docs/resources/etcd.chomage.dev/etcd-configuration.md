@@ -1,6 +1,6 @@
 # EtcdConfiguration
 
-Kubernetes stores the state of the cluster in etcd. This resource tells the control planes which signing key to use so their etcd members can recognize one another.
+EtcdConfiguration selects the certificate authority shared by the etcd members of one Talos cluster. A control plane references it through [TalosConfiguration.spec.etcd](../talos.chomage.dev/talos-configuration.md).
 
 ```yaml
 apiVersion: etcd.chomage.dev/v1
@@ -11,20 +11,27 @@ spec:
   ca: grove-etcd
 ```
 
-| Field | What to supply |
-| --- | --- |
-| `ca` | Name of the [Credential](../credentials.chomage.dev/credential.md) containing the certificate and signing key used to issue etcd certificates. |
+## spec
 
-All etcd members of one cluster share this configuration. Each control plane selects it through its [TalosConfiguration](../talos.chomage.dev/talos-configuration.md).
+| Field | Type | Contract |
+| --- | --- | --- |
+| `ca` | `string` | Required. Name of the [Credential](../credentials.chomage.dev/credential.md) containing the etcd CA certificate and signing key. |
+
+## Membership
 
 ```text
-Control plane A --+
-                  +--> EtcdConfiguration
-Control plane B --+           |
-                              v
-                     Credential "grove-etcd"
+TalosEnrollment/cedar-control --+
+                               +--> TalosConfiguration/control
+TalosEnrollment/pine-control --+            |
+                                            v
+                               EtcdConfiguration/grove-store
+                                            |
+                                            v
+                                   Credential/grove-etcd
 ```
 
-Use a separate certificate authority for etcd. Workers do not participate in etcd.
+All control planes running etcd in a cluster must reference the same EtcdConfiguration. The set of enrollments selecting etcd determines the expected membership. Declaring an EtcdConfiguration alone creates no members.
+
+The etcd CA must be distinct from the Talos, Kubernetes and aggregation CAs.
 
 [API definition](../../../packages/etcd/crds/etcdconfigurations.yaml)
