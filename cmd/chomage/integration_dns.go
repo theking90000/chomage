@@ -22,12 +22,12 @@ func addDNS(w *wizard) error {
 		}
 		var credentials []string
 		for {
-			name := w.ask("Existing provider Credential shared with the operator", "")
+			name, err := dnsCredential(w, "")
+			if err != nil {
+				return err
+			}
 			if slices.Contains(credentials, name) {
 				return fmt.Errorf("duplicate Credential/%s", name)
-			}
-			if _, err := w.Get(id("credentials", "Credential", name)); err != nil {
-				return fmt.Errorf("check Credential/%s: %w", name, err)
 			}
 			credentials = append(credentials, name)
 			if !w.yes("Allow another Credential?", false) {
@@ -52,9 +52,27 @@ func addDNS(w *wizard) error {
 			return errors.New("invalid domain")
 		}
 		provider := w.ask("ExternalDNS provider", "cloudflare")
-		credential := w.ask("Credential name", "")
 		if provider == "" {
 			return errors.New("missing provider")
+		}
+		values, _ := pkg.Spec()["values"].(spec)
+		allowed, ok := values["credentials"].([]any)
+		if !ok {
+			return errors.New("check Package/dns values.credentials")
+		}
+		fmt.Fprintln(w.out, "Credentials allowed by Package/dns:", allowed)
+		credential, err := dnsCredential(w, provider)
+		if err != nil {
+			return err
+		}
+		if !slices.Contains(allowed, any(credential)) {
+			if !w.yes("Allow Package/dns to use Credential/"+credential+"?", true) {
+				return errors.New("Domain requires access to the selected Credential")
+			}
+			if err := w.Patch(key, spec{"values": spec{"credentials": append(allowed, credential)}}); err != nil {
+				return err
+			}
+			w.created = append(w.created, key)
 		}
 		if err := w.add(id("dns", "Domain", name), spec{"provider": provider, "credentials": credential}); err != nil {
 			return err
