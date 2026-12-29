@@ -1,7 +1,6 @@
 package main
 
 import (
-	"crypto/ecdh"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
@@ -19,6 +18,7 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/constants"
 	"go.yaml.in/yaml/v4"
 	"golang.org/x/crypto/ssh"
+	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/theking90000/chomage/packages/git/editor"
@@ -126,12 +126,13 @@ func (w *wizard) configure(name string) error {
 }
 
 func (w *wizard) member(name, network string, ip netip.Addr, endpoint string) error {
-	key, err := ecdh.X25519().GenerateKey(rand.Reader)
+	key, err := wgtypes.GeneratePrivateKey()
 	if err != nil {
 		return err
 	}
+	defer clear(key[:])
 	ref := name + "-wireguard"
-	if err = w.credential(ref, base64.StdEncoding.AppendEncode(nil, key.Bytes())); err != nil {
+	if err = w.credential(ref, base64.StdEncoding.AppendEncode(nil, key[:])); err != nil {
 		return err
 	}
 	fields := spec{"network": network, "address": ip.String(), "key": ref}
