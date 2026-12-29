@@ -4,14 +4,18 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"google.golang.org/grpc/metadata"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic/fake"
 
 	"github.com/theking90000/chomage/base"
@@ -129,7 +133,7 @@ ingress: [{subnet: 10.68.0.2/32}]
 	k := fake.NewSimpleDynamicClient(runtime.NewScheme(), node, obj)
 	step := func(state base.State, writes int, fail bool) {
 		t.Helper()
-		result, err := syncRule(t.Context(), k, m, obj)
+		result, err := syncRule(t.Context(), k, m, obj, time.Now().Add(time.Minute))
 		if (err != nil) != fail || result.State != state || m.writes != writes {
 			t.Fatalf("%+v writes=%d error=%v", result, m.writes, err)
 		}
@@ -189,4 +193,54 @@ func TestRequiresDefaultBlock(t *testing.T) {
 	if change, err := talos.EditNetworkRule(data, "test", desired); err == nil || change != nil {
 		t.Fatal("applied allow rule on default accept machine")
 	}
+}
+
+type unreachable struct {
+	*machine
+	calls int
+}
+
+func (m *unreachable) MachineConfiguration(ctx context.Context, name string) ([]byte, error) {
+	if name == "freak1" {
+		return m.machine.MachineConfiguration(ctx, name)
+	}
+	m.calls++
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestUnreachableMachineSharesTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		node := func(name string) *unstructured.Unstructured {
+			return &unstructured.Unstructured{Object: object{"apiVersion": "v1", "kind": "Node", "metadata": object{"name": name},
+				"status": object{"addresses": []any{object{"type": "InternalIP", "address": "10.68.0.3"}}}}}
+		}
+		k := fake.NewSimpleDynamicClient(runtime.NewScheme(), node("freak1"), node("offline"))
+		var items []unstructured.Unstructured
+		for i := range 21 {
+			obj := example()
+			obj.SetName(fmt.Sprintf("rule-%d", i))
+			obj.SetUID(types.UID(obj.GetName()))
+			if i < 20 {
+				obj.Object["spec"].(object)["machine"] = "offline"
+			}
+			if _, err := k.Resource(rules).Create(t.Context(), obj, metav1.CreateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			items = append(items, *obj)
+		}
+		data, err := talos.Build([]byte("apiVersion: v1alpha1\nkind: NetworkDefaultActionConfig\ningress: block\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		api := &unreachable{machine: &machine{data: data}}
+		start := time.Now()
+		_, err = syncRules(t.Context(), k, api, items)
+		if !errors.Is(err, context.DeadlineExceeded) || api.calls != 1 || time.Since(start) > 15*time.Second {
+			t.Fatalf("unreachable machine consumed %v over %d attempts: %v", time.Since(start), api.calls, err)
+		}
+		if !slices.Contains(items[20].GetFinalizers(), finalizer) {
+			t.Fatal("healthy machine starved")
+		}
+	})
 }

@@ -7,6 +7,8 @@ import (
 	"embed"
 	"errors"
 	"fmt"
+	"maps"
+	"math/rand/v2"
 	"net/netip"
 	"reflect"
 	"slices"
@@ -20,6 +22,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/util/workqueue"
 
 	"github.com/theking90000/chomage/base"
 	"github.com/theking90000/chomage/packages/compose"
@@ -58,27 +61,51 @@ func reconcile(ctx context.Context, k dynamic.Interface) (base.Result, error) {
 		return base.Result{}, err
 	}
 	defer api.Close()
-	var results []base.Result
-	var errs []error
-	for i := range list.Items {
-		obj := &list.Items[i]
-		result, err := syncRule(ctx, k, api, obj)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("FirewallRule/%s: %w", obj.GetName(), err))
-		}
-		results = append(results, result)
-	}
-	return compose.Merge(results...), errors.Join(errs...)
+	return syncRules(ctx, k, api, list.Items)
 }
 
-func syncRule(ctx context.Context, k dynamic.Interface, api machineAPI, obj *unstructured.Unstructured) (base.Result, error) {
+// Serialize edits to each machine's full configuration. Different machines
+// can progress independently, with one shared timeout per machine.
+func syncRules(ctx context.Context, k dynamic.Interface, api machineAPI, items []unstructured.Unstructured) (base.Result, error) {
+	byMachine := map[string][]int{}
+	for i := range items {
+		name, _, _ := unstructured.NestedString(items[i].Object, "spec", "machine")
+		byMachine[name] = append(byMachine[name], i)
+	}
+	groups := slices.Collect(maps.Values(byMachine))
+	results := make([]base.Result, len(items))
+	errs := make([]error, len(items))
+	workqueue.ParallelizeUntil(ctx, 4, len(groups), func(group int) {
+		// Do not always leave the same rules behind when a machine is slow.
+		indices := groups[group]
+		rand.Shuffle(len(indices), func(i, j int) { indices[i], indices[j] = indices[j], indices[i] })
+		deadline := time.Now().Add(15 * time.Second)
+		for _, i := range indices {
+			if ctx.Err() != nil {
+				return
+			}
+			obj := &items[i]
+			result, err := syncRule(ctx, k, api, obj, deadline)
+			if err != nil {
+				errs[i] = fmt.Errorf("FirewallRule/%s: %w", obj.GetName(), err)
+			}
+			results[i] = result
+		}
+	})
+	return compose.Merge(results...), errors.Join(ctx.Err(), errors.Join(errs...))
+}
+
+func syncRule(ctx context.Context, k dynamic.Interface, api machineAPI, obj *unstructured.Unstructured, deadline time.Time) (base.Result, error) {
 	resource := k.Resource(rules)
 	deleting := obj.GetDeletionTimestamp() != nil
 	owned := slices.Contains(obj.GetFinalizers(), finalizer)
 	if deleting && !owned {
 		return base.Result{State: base.Converged}, nil
 	}
-	changed, err := configure(ctx, k, api, obj)
+	// Keep the outer context available to report a machine timeout.
+	target, cancel := context.WithDeadline(ctx, deadline)
+	changed, err := configure(target, k, api, obj)
+	cancel()
 	if err == nil && !owned {
 		obj.SetFinalizers(append(obj.GetFinalizers(), finalizer))
 		_, err = resource.Update(ctx, obj, metav1.UpdateOptions{})
@@ -144,6 +171,9 @@ func (s spec) rule(name string) (*network.RuleConfigV1Alpha1, error) {
 }
 
 func configure(ctx context.Context, k dynamic.Interface, api machineAPI, obj *unstructured.Unstructured) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
 	var s spec
 	raw, _, err := unstructured.NestedMap(obj.Object, "spec")
 	if err != nil || runtime.DefaultUnstructuredConverter.FromUnstructured(raw, &s) != nil || s.Machine == "" || obj.GetUID() == "" {
@@ -161,8 +191,7 @@ func configure(ctx context.Context, k dynamic.Interface, api machineAPI, obj *un
 	if err != nil {
 		return false, err
 	}
-	ctx, cancel := context.WithTimeout(client.WithNode(ctx, ip), 15*time.Second)
-	defer cancel()
+	ctx = client.WithNode(ctx, ip)
 	current, err := api.MachineConfiguration(ctx, s.Machine)
 	if err != nil {
 		return false, err
