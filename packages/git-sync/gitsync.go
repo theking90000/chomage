@@ -36,7 +36,7 @@ var (
 
 // New maintains the GitSync definition and its dependents on the same API.
 func New() base.Reconciler {
-	return compose.Sequential{resources.Definitions(definitions), reconciler{}}
+	return compose.Sequential{Resources(), reconciler{}}
 }
 
 type reconciler struct{}

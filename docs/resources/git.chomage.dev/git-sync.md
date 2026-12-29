@@ -1,6 +1,10 @@
 # GitSync
 
-Use GitSync to have Flux fetch a branch over SSH and apply manifests from the repository root. Only **chomage-operator** manages this cluster-scoped resource. Install the [operator package](../packages.chomage.dev/package.md) first. Create the initial GitSync and any referenced Credential in the cluster through a trusted channel. A repository cannot start its own first sync.
+Use GitSync to have Flux fetch a branch over SSH and apply manifests from the repository root.
+
+Commit the GitSync and any referenced encrypted Credential to the inventory used by `chomage-k8s` (default `HEAD`). Include the [operator package](../packages.chomage.dev/package.md) or install it separately. The workstation waits for Kubernetes to serve the required APIs, copies the named Credential without decrypting it, then publishes the GitSync. A missing referenced Credential in the local inventory blocks publication.
+
+The workstation updates only objects it published and leaves them in place if removed from the checkout. Convergence confirms publication. Check the Flux resources below to verify that **chomage-operator** reconciled the GitSync and Flux applied the revision.
 
 ```yaml
 apiVersion: git.chomage.dev/v1
