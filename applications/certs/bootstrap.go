@@ -2,8 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
-	"io"
 	"reflect"
 	"strings"
 
@@ -13,34 +13,53 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	u "k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/apimachinery/pkg/util/yaml"
 	"k8s.io/client-go/dynamic"
 )
 
 var services = schema.GroupVersionResource{Group: "apiregistration.k8s.io", Version: "v1", Resource: "apiservices"}
 
-// The chart supplies the desired cert-manager resources. The runner retries
-// ordinary API errors, including unregistered kinds and unavailable admission.
-func bootstrap(client dynamic.Interface, manifests string) (compose.Group, error) {
-	var group compose.Group
-	decoder := yaml.NewYAMLOrJSONDecoder(strings.NewReader(manifests), 4096)
-	for {
-		obj := &u.Unstructured{}
-		if err := decoder.Decode(obj); err == io.EOF {
-			break
-		} else if err != nil {
-			return nil, err
+func bootstrap(client dynamic.Interface, namespace, email, server string) compose.Group {
+	const (
+		selfSigned = "chomage-certs-bootstrap"
+		ca         = "chomage-certs-ca"
+		tls        = "chomage-certs-solver"
+	)
+	resource := func(kind, name, ns string, spec map[string]any) managedResource {
+		obj := &u.Unstructured{Object: map[string]any{"spec": spec}}
+		obj.SetAPIVersion("cert-manager.io/v1")
+		obj.SetKind(kind)
+		obj.SetName(name)
+		if ns != "" {
+			obj.SetNamespace(ns)
 		}
-		resource := map[string]string{"Certificate": "certificates", "Issuer": "issuers", "ClusterIssuer": "clusterissuers"}[obj.GetKind()]
-		if resource == "" || obj.GetAPIVersion() != "cert-manager.io/v1" || obj.GetName() == "" {
-			return nil, fmt.Errorf("invalid Certs bootstrap resource %s/%s", obj.GetKind(), obj.GetName())
-		}
-		group = append(group, managedResource{client, managed.GroupVersion().WithResource(resource), obj})
+		return managedResource{client, managed.GroupVersion().WithResource(strings.ToLower(kind) + "s"), obj}
 	}
-	if len(group) == 0 {
-		return nil, fmt.Errorf("missing CERTS_BOOTSTRAP")
+	issuerRef := func(name string) map[string]any {
+		return map[string]any{"group": "cert-manager.io", "kind": "Issuer", "name": name}
 	}
-	return group, nil
+	// Preserve the account Secret name for each ACME directory across upgrades.
+	digest := sha256.Sum256([]byte(server))
+	account := fmt.Sprintf("chomage-certs-account-%x", digest[:8])
+	webhook := map[string]any{"groupName": "acme.chomage.dev", "solverName": "dnsbinding"}
+	return compose.Group{
+		resource("Issuer", selfSigned, namespace, map[string]any{"selfSigned": map[string]any{}}),
+		resource("Certificate", ca, namespace, map[string]any{
+			"isCA": true, "commonName": ca, "duration": "87600h",
+			"secretName": ca, "issuerRef": issuerRef(selfSigned),
+		}),
+		resource("Issuer", ca, namespace, map[string]any{"ca": map[string]any{"secretName": ca}}),
+		resource("Certificate", tls, namespace, map[string]any{
+			"secretName": tls, "issuerRef": issuerRef(ca),
+			"dnsNames": []any{tls + "." + namespace + ".svc"},
+		}),
+		resource("ClusterIssuer", "chomage-certs", "", map[string]any{
+			"acme": map[string]any{
+				"email": email, "server": server,
+				"privateKeySecretRef": map[string]any{"name": account},
+				"solvers":             []any{map[string]any{"dns01": map[string]any{"webhook": webhook}}},
+			},
+		}),
+	}
 }
 
 type managedResource struct {

@@ -34,10 +34,11 @@ func main() {
 	cfg := controller.Config{Interval: time.Minute, Timeout: 5 * time.Minute, Watches: []controller.Watch{
 		{Resource: certificates, GenerationOnly: true}, {Resource: managed},
 	}}
-	root, err := bootstrap(client, os.Getenv("CERTS_BOOTSTRAP"))
-	if err != nil {
-		log.Fatal(err)
+	namespace, email, server := os.Getenv("POD_NAMESPACE"), os.Getenv("ACME_EMAIL"), os.Getenv("ACME_SERVER")
+	if namespace == "" || email == "" || server == "" {
+		log.Fatal("POD_NAMESPACE, ACME_EMAIL and ACME_SERVER are required")
 	}
+	root := bootstrap(client, namespace, email, server)
 	if err := cfg.Run(ctx, append(root, reconciler{client}), watches); err != nil && ctx.Err() == nil {
 		log.Fatal(err)
 	}

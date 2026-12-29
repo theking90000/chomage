@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"io"
 	"os/exec"
+	"reflect"
 	"testing"
 
 	"github.com/theking90000/chomage/base"
@@ -47,13 +48,24 @@ func TestPackageBootstrap(t *testing.T) {
 	controller := objects["Deployment/chomage-certs-controller"]
 	containers, _, _ := u.NestedSlice(controller.Object, "spec", "template", "spec", "containers")
 	env, _, _ := u.NestedSlice(containers[0].(map[string]any), "env")
-	owner := objects["APIService/v1alpha1.acme.chomage.dev"]
+	want := []any{
+		map[string]any{"name": "POD_NAMESPACE", "valueFrom": map[string]any{"fieldRef": map[string]any{"fieldPath": "metadata.namespace"}}},
+		map[string]any{"name": "ACME_EMAIL", "value": "admin@example.org"},
+		map[string]any{"name": "ACME_SERVER", "value": "https://acme-v02.api.letsencrypt.org/directory"},
+	}
+	if !reflect.DeepEqual(env, want) {
+		t.Fatalf("unexpected controller configuration: %v", env)
+	}
+}
+
+func TestBootstrap(t *testing.T) {
+	owner := &u.Unstructured{}
+	owner.SetGroupVersionKind(services.GroupVersion().WithKind("APIService"))
+	owner.SetName("v1alpha1.acme.chomage.dev")
 	owner.SetUID("solver")
 	client := fake.NewSimpleDynamicClient(runtime.NewScheme(), owner)
-	group, err := bootstrap(client, env[0].(map[string]any)["value"].(string))
-	if err != nil || len(group) != 5 {
-		t.Fatal(len(group), err)
-	}
+	const server = "https://acme-staging-v02.api.letsencrypt.org/directory"
+	group := bootstrap(client, "test-system", "admin@example.org", server)
 	unavailable := true
 	client.PrependReactor("create", "clusterissuers", func(ktesting.Action) (bool, runtime.Object, error) {
 		if unavailable {
@@ -79,6 +91,17 @@ func TestPackageBootstrap(t *testing.T) {
 		return obj
 	}
 	obj := read()
+	if field(obj, "spec", "acme", "server") != server || field(obj, "spec", "acme", "privateKeySecretRef", "name") != "chomage-certs-account-67f2750652314251" {
+		t.Fatal(obj)
+	}
+	tls, err := client.Resource(managed).Namespace("test-system").Get(ctx, "chomage-certs-solver", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	names, _, _ := u.NestedStringSlice(tls.Object, "spec", "dnsNames")
+	if len(names) != 1 || names[0] != "chomage-certs-solver.test-system.svc" {
+		t.Fatal(names)
+	}
 	obj.Object["spec"] = map[string]any{}
 	if _, err := api.Update(ctx, obj, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)

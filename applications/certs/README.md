@@ -14,8 +14,8 @@ release asset digest and update the filename and SHA-256 pin in
 `chart/templates/cert-manager.yaml`. The chart retains the cert-manager
 namespace to preserve account Secrets on uninstall.
 
-The controller reconciles the chart's issuer and certificate declarations
-through the Kubernetes API. The runner retries missing APIs and webhook
+The controller builds the issuers and certificates from the Pod namespace,
+ACME email and directory URL. The runner retries missing APIs and webhook
 errors. The solver APIService owns these resources for garbage collection.
 
 From the repository root:
