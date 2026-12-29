@@ -201,7 +201,25 @@ func TestLateAPIsAndOverlappingEdges(t *testing.T) {
 	if len(addresses) != 16 || len(conditions) != 3 || conditions[2].(object)["type"] != "AddressesTruncated" {
 		t.Fatal(gateway.Object["status"])
 	}
+	// A conflicting Gateway leaves only its own machine uncertain. The
+	// other 16 rules must still be withdrawn when the last route disappears.
+	add(edges, "Edge", "", "conflict", object{
+		"spec":   object{"members": []any{object{"machine": "node-1"}}},
+		"status": object{"members": []any{observation("node-1", "192.0.2.1")}},
+	})
+	add(gateways, "Gateway", ns, "conflict", object{"spec": object{"gatewayClassName": "other"}})
 	check(t, c.Resource(routes).Namespace("apps").Delete(ctx, "fast", meta.DeleteOptions{}))
+	run()
+	verifyRules(map[string][]any{"node-1": both})
+
+	// Once the conflicting Edge no longer targets node-1, the last rule
+	// can be removed even though the Gateway conflict persists.
+	conflict, err := c.Resource(edges).Get(ctx, "conflict", meta.GetOptions{})
+	check(t, err)
+	conflict.Object["spec"] = object{"members": []any{object{"machine": "other"}}}
+	conflict.Object["status"] = object{"members": []any{observation("other", "192.0.2.99")}}
+	_, err = c.Resource(edges).Update(ctx, conflict, meta.UpdateOptions{})
+	check(t, err)
 	run()
 	verifyRules(nil)
 }

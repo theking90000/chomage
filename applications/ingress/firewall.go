@@ -30,13 +30,22 @@ func parseFirewallSources(value string) ([]any, error) {
 	return sources, nil
 }
 
+func firewallName(node string) string {
+	name := "ingress-" + node
+	if len(name) > 253 {
+		return hostnameID(node)
+	}
+	return name
+}
+
 // Use the published snapshot so shared Edges, redirects and pending TLS
 // certificates all follow the same listener decisions as Envoy.
 func (p *pass) firewall(nodes map[string]machine) error {
 	var failures error
 
 	for node, m := range nodes {
-		if len(m) == 0 {
+		name := firewallName(node)
+		if len(m) == 0 || p.wanted[firewallRules][name] {
 			continue
 		}
 		snapshot, err := p.cache.GetSnapshot(node)
@@ -62,10 +71,6 @@ func (p *pass) firewall(nodes map[string]machine) error {
 		}
 		if len(ports) == 0 {
 			continue
-		}
-		name := "ingress-" + node
-		if len(name) > 253 {
-			name = hostnameID(node)
 		}
 		_, err = p.ensure(firewallRules, "FirewallRule", name, object{
 			"machine": node, "protocol": "tcp", "ports": ports, "sources": p.firewallSources,

@@ -264,6 +264,7 @@ func (p *pass) run() (base.Result, error) {
 	nodes := map[string]machine{}
 	waiting := false
 	gatewaysComplete := true
+	p.wanted[firewallRules] = map[string]bool{}
 	managed := map[string]*u.Unstructured{}
 	for _, edge := range slices.Sorted(maps.Keys(topology)) {
 		slices.Sort(hosts[edge])
@@ -274,6 +275,11 @@ func (p *pass) run() (base.Result, error) {
 			}
 			log.Print(err)
 			gatewaysComplete = false
+			// Only these machines have an incomplete view of shared listeners.
+			// Keep their existing rules unchanged until the Gateway recovers.
+			for _, addr := range topology[edge] {
+				p.wanted[firewallRules][firewallName(addr.node)] = true
+			}
 			waiting = true
 			for _, a := range attachments {
 				if a.edge == edge {
@@ -295,8 +301,7 @@ func (p *pass) run() (base.Result, error) {
 	if err := p.publish(p, nodes); err != nil {
 		return blocked, err
 	}
-	// A partial Gateway inventory cannot establish that a shared port is unused.
-	if gatewaysComplete && len(p.firewallSources) > 0 {
+	if len(p.firewallSources) > 0 {
 		if err := p.firewall(nodes); err != nil {
 			p.retry = errors.Join(p.retry, fmt.Errorf("reconcile FirewallRules: %w", err))
 		}
