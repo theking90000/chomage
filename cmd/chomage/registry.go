@@ -14,12 +14,12 @@ import (
 const operatorChart = "operator"
 
 // Resolve on the workstation so a later tag change cannot affect a Git checkout.
-func operatorDigest(url, tag string) (string, error) {
+func chartDigest(url, chart, tag string) (string, error) {
 	path, ok := strings.CutPrefix(url, "oci://")
 	if !ok {
 		return "", fmt.Errorf("expected an OCI repository")
 	}
-	repo, err := remote.NewRepository(strings.TrimSuffix(path, "/") + "/" + operatorChart)
+	repo, err := remote.NewRepository(strings.TrimSuffix(path, "/") + "/" + chart)
 	if err != nil {
 		return "", err
 	}
