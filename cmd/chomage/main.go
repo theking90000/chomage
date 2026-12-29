@@ -96,6 +96,11 @@ func initialize() error {
 }
 
 func run(action string, in io.Reader, out io.Writer) error {
+	var w wizard
+	return w.run(action, in, out)
+}
+
+func (w *wizard) run(action string, in io.Reader, out io.Writer) error {
 	switch action {
 	case "", "help", "--help", "-h":
 		fmt.Fprintln(out, usage)
@@ -126,7 +131,7 @@ func run(action string, in io.Reader, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	w := wizard{Session: session, in: bufio.NewReader(in), out: out}
+	w.Session, w.in, w.out = session, bufio.NewReader(in), out
 	if f, ok := in.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
 		w.tty = f
 	}

@@ -58,7 +58,19 @@ func check(t *testing.T, err error) {
 func invoke(t *testing.T, action, count string, answers ...string) *editor.Session {
 	t.Helper()
 	var output bytes.Buffer
-	err := run(action, strings.NewReader(strings.Join(answers, "\n")+"\n"), &output)
+	var w wizard
+	if testing.Short() {
+		// Use inexpensive throwaway identities for CLI workflow tests. The
+		// full suite exercises the same flows with age's production defaults.
+		w.newRecipient = func(password string) (*age.ScryptRecipient, error) {
+			lock, err := age.NewScryptRecipient(password)
+			if err == nil {
+				lock.SetWorkFactor(10)
+			}
+			return lock, err
+		}
+	}
+	err := w.run(action, strings.NewReader(strings.Join(answers, "\n")+"\n"), &output)
 	if err != nil {
 		t.Fatalf("%s: %v\n%s", action, err, output.String())
 	}
