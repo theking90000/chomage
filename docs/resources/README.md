@@ -2,7 +2,7 @@
 
 Each resource describes one part of your installation. Use the same name to refer to it wherever you need it.
 
-[Edge](edge.chomage.dev/edge.md) groups selected node addresses for consumers such as DNS.
+[Edge](../applications/edge/edge.md) groups selected node addresses for consumers such as DNS.
 
 ## One server
 

@@ -10,7 +10,7 @@ order. Independent work can move ahead in parallel.
 
 ## 2. Make the application reachable
 
-- [x] **[Edge topology](applications/edge.md)** — Track selected addresses on Kubernetes nodes independently of ingress.
+- [x] **[Edge topology](applications/edge/README.md)** — Track selected addresses on Kubernetes nodes independently of ingress.
 - [ ] **DNS** — Manage records through ExternalDNS. Optionally publish A and AAAA records that follow Edge addresses.
 - [ ] **ACME certificates** — Automate issuance and renewal. Explore using the DNS integration for DNS-01 challenges.
 - [ ] **Ingress** — Route traffic from Edge to the application, with optional DNS and HTTPS. Start with HTTP, then decide which other protocols and TLS modes to support.

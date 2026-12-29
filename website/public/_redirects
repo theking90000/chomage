@@ -55,3 +55,4 @@
 /docs/guides/access /docs/resources/credentials.chomage.dev/identity 301
 /docs/changes /docs/packages 301
 /docs/resources/operator.chomage.dev/operator /docs/resources/packages.chomage.dev/package 301
+/docs/resources/edge.chomage.dev/edge /docs/applications/edge/edge 301
