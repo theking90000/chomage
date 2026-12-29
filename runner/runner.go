@@ -34,6 +34,12 @@ func Run(ctx context.Context, root base.Reconciler) (base.Result, error) {
 // RunContinuously starts immediately and waits interval after each Run,
 // including failures. Each Run shares one timeout across all its rounds.
 func RunContinuously(ctx context.Context, root base.Reconciler, interval, timeout time.Duration) error {
+	return RunWithWakeup(ctx, root, interval, timeout, nil)
+}
+
+// RunWithWakeup behaves like RunContinuously, but a signal ends the wait early.
+// The caller keeps wakeup open and can buffer one signal during a run.
+func RunWithWakeup(ctx context.Context, root base.Reconciler, interval, timeout time.Duration, wakeup <-chan struct{}) error {
 	if interval <= 0 || timeout <= 0 {
 		return errors.New("runner interval and timeout must be positive")
 	}
@@ -57,6 +63,7 @@ func RunContinuously(ctx context.Context, root base.Reconciler, interval, timeou
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case <-wakeup:
 		case <-time.After(interval):
 		}
 	}

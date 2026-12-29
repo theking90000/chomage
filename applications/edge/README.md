@@ -5,6 +5,8 @@ See the [installation guide](../../docs/applications/edge.md) and
 
 Each DaemonSet pod reads its node name from the Downward API and polls
 cluster-scoped Edge declarations and the host network every ten seconds.
+It also watches Edge declarations to pick up spec changes sooner. The timer
+continues to catch local network changes and missed events.
 It applies only its keyed observation to the status subresource. A stable
 field manager per node allows replacement pods to resume ownership. The UID
 guards against recreation and the observed generation guards consumers

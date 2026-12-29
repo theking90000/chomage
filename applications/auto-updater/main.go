@@ -15,11 +15,11 @@ import (
 	"github.com/theking90000/chomage/applications/auto-updater/policy"
 	"github.com/theking90000/chomage/base"
 	"github.com/theking90000/chomage/packages/compose"
+	"github.com/theking90000/chomage/packages/controller"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	u "k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
-	"k8s.io/client-go/rest"
 )
 
 const version = "packages.chomage.dev/v1"
@@ -40,17 +40,7 @@ type updater struct {
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	cfg, err := rest.InClusterConfig()
-	if err != nil {
-		log.Fatal(err)
-	}
-	// Long-lived watches must outlive the timeout for individual API requests.
-	watches, err := dynamic.NewForConfig(cfg)
-	if err != nil {
-		log.Fatal(err)
-	}
-	cfg.Timeout = 30 * time.Second
-	client, err := dynamic.NewForConfig(cfg)
+	client, watches, err := controller.InCluster(30 * time.Second)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -64,7 +54,23 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	run(ctx, a, a.watchChanges(ctx, watches))
+	if err := a.controller().Run(ctx, a, watches); err != nil && ctx.Err() == nil {
+		log.Fatal(err)
+	}
+}
+
+func (a updater) controller() controller.Config {
+	selector := manager + "=" + a.name
+	return controller.Config{
+		Interval: time.Minute,
+		Timeout:  10 * time.Minute,
+		Watches: []controller.Watch{
+			{Resource: packages},
+			{Resource: repositories},
+			{Resource: images, Namespace: a.namespace, LabelSelector: selector},
+			{Resource: policies, Namespace: a.namespace, LabelSelector: selector},
+		},
+	}
 }
 
 func field(obj *u.Unstructured, path ...string) string {
