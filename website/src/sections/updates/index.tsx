@@ -94,12 +94,8 @@ function UpdateSteps({ active, paused }: { active: boolean; paused: boolean }) {
         <span className="micro">
           Step {selected + 1} of {stages.length}
         </span>
-        <Link
-          prefetch={false}
-          className="more"
-          href="/docs/resources/updater/update-policy#platform-authority"
-        >
-          How to enable it <Icon name="out" />
+        <Link prefetch={false} className="more" href="/docs/changes">
+          How changes work <Icon name="out" />
         </Link>
       </div>
       <div

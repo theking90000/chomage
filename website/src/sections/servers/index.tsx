@@ -85,12 +85,15 @@ function Requirements() {
         <div>
           <div className="requirementsInner">
             <p>
-              Connect physical or virtual servers that can run Talos Linux.{" "}
-              <strong>Back up your files first.</strong> Installing Talos
-              replaces the current operating system and can erase the selected
-              disk.
+              Chomage can install Talos Linux on a Debian 13 virtual machine
+              running on KVM. <strong>Back up your files first.</strong>{" "}
+              Installing Talos erases the system disk.
             </p>
-            <Link prefetch={false} className="more" href="/docs/cli/install">
+            <Link
+              prefetch={false}
+              className="more"
+              href="/docs/guides/machines"
+            >
               Setup guide <Icon name="out" />
             </Link>
           </div>

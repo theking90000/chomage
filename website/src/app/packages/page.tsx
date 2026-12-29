@@ -28,8 +28,8 @@ export default function Packages() {
         items={[
           ["machines", "Machines", "Prepare and maintain servers."],
           ["networks", "Networks", "Link your machines privately."],
-          ["apps", "Applications", "Run your favorite services."],
-          ["git", "Git", "Keep a history of your setup."],
+          ["apps", "Flux", "Install Flux in your cluster."],
+          ["git", "Git", "Read a saved version of your setup."],
         ]}
       />
       <ScrollScene kind="assembly">
@@ -38,8 +38,8 @@ export default function Packages() {
             <Kicker number="02">Combinations</Kicker>
             <h2>Better together.</h2>
             <p>
-              Combine machines, networks and apps to build your own private
-              cloud.
+              A distribution combines packages. One prepares your servers from
+              your computer. Another runs inside your cluster.
             </p>
           </div>
           <div className="parts">
@@ -65,7 +65,7 @@ export default function Packages() {
         number="04"
         label="Behind the scenes"
         title="How the pieces fit."
-        text="Each helper can run on its own. Bring them together to share what they know."
+        text="A network gives your server an address. Chomage uses it to reach the server and check its setup."
         reverse
         scene="workbench"
         tone="ice"

@@ -10,9 +10,9 @@ export function Updates() {
   return (
     <section id="updates" aria-labelledby="release-title">
       <div className="wrap">
-        <Kicker number="07">Updates</Kicker>
+        <Kicker number="07">With Flux</Kicker>
         <h2 id="release-title">
-          Two apps. <em>Two rules.</em>
+          Your apps. <em>Your choice.</em>
         </h2>
         <div className="editions" ref={ref} data-step={step}>
           <article>
@@ -25,7 +25,7 @@ export function Updates() {
             />
             <div>
               <h3>Website</h3>
-              <p>Install automatically</p>
+              <p>Follow new releases</p>
               <span>
                 {
                   [
@@ -48,7 +48,7 @@ export function Updates() {
             />
             <div>
               <h3>Photos</h3>
-              <p>Wait for my approval</p>
+              <p>Keep a fixed version</p>
               <span>{step === 0 ? "Version 1.0" : "1.1 available"}</span>
             </div>
           </article>

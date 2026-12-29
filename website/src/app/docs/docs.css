@@ -100,7 +100,6 @@
   & nav > * + * {
     margin-top: 24px;
   }
-  & nav strong,
   & nav summary,
   & aside strong {
     display: block;
@@ -131,9 +130,6 @@
   }
   & nav details[open] summary::after {
     transform: rotate(45deg);
-  }
-  & nav details strong {
-    margin: 12px 0 0 22px;
   }
   & nav details a {
     padding-left: 22px;

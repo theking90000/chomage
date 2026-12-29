@@ -28,20 +28,20 @@ export default function Architecture() {
         items={[
           ["claw", "Machines", "Keep each server ready."],
           ["dish", "Networks", "Connect your machines."],
-          ["belt", "Applications", "Keep your apps running."],
+          ["belt", "Kubernetes", "Keep your apps running."],
         ]}
       />
       <Feature
         number="02"
         label="Cooperation"
         title="Word gets around."
-        text="When a server is ready, every helper can see it on a shared noticeboard."
+        text="Describe a network once. Each server can use its own address on that network."
         scene="switchboard"
         reverse
       >
         <Art name="phone" />
-        <span className="pin">Home ready</span>
-        <span className="pin">Paris ready</span>
+        <span className="pin">Home address</span>
+        <span className="pin">Paris address</span>
       </Feature>
       <Feature
         number="03"
@@ -66,8 +66,8 @@ export default function Architecture() {
               <h2>Close your laptop.</h2>
             </div>
             <p>
-              Chomage can start on your computer. Once your servers take over,
-              they look after themselves.
+              Set up the cluster from your computer. Kubernetes keeps your
+              services running while the Chomage operator looks after Flux.
             </p>
           </div>
           <div className="transfer">

@@ -8,9 +8,9 @@ import { Servers } from "@/sections/servers";
 import { Network } from "@/sections/network";
 import { SelfHealing } from "@/sections/healing";
 
-const title = "Chomage — Manage your self-hosted servers and apps with Git";
+const title = "Chomage — Manage your self-hosted servers";
 const description =
-  "Connect home and rented servers over WireGuard, run Kubernetes apps and manage updates from one Git repository with Chomage.";
+  "Describe your servers in Git, connect them with WireGuard and set up Kubernetes with Chomage.";
 const image = {
   url: new URL("images/social/chomage.png", homepage).href,
   width: 1200,
@@ -87,7 +87,7 @@ export default function Home() {
         <ol>
           <li>Added home server</li>
           <li>Connected Paris</li>
-          <li>Published website</li>
+          <li>Added a worker</li>
         </ol>
       </Feature>
       <SelfHealing />
@@ -97,7 +97,7 @@ export default function Home() {
         number="08"
         label="Security"
         title="You hold the keys."
-        text="You approve new servers and decide who gets access."
+        text="Protect private keys and approve server installations."
         reverse
         scene="safe"
         tone="cream"

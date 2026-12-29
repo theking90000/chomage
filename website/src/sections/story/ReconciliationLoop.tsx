@@ -30,8 +30,8 @@ export function ReconciliationLoop() {
             check again.
           </h2>
           <p>
-            A website can start and still fail to load. Chomage checks the page
-            again. Once it responds, there’s nothing left to change.
+            Imagine checking a website. Starting it is only part of the job. You
+            still need to see if the page loads.
           </p>
         </div>
         <div

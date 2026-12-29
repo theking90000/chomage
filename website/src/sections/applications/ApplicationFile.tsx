@@ -61,12 +61,8 @@ export function ApplicationFile({ app }: { app: ApplicationExample }) {
             <Icon name="i-copy" />
             <span role="status">{feedback}</span>
           </button>
-          <Link
-            prefetch={false}
-            className="more"
-            href="/docs/resources/core/application"
-          >
-            App guide <Icon name="out" />
+          <Link prefetch={false} className="more" href="/docs/guides/cluster">
+            Running services <Icon name="out" />
           </Link>
         </div>
       </dialog>

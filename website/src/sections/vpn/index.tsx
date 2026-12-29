@@ -18,8 +18,8 @@ export function Vpn() {
             <em>Still connected.</em>
           </h2>
           <p>
-            Open the photo album on your home server from your laptop. Your
-            photos stay private, even on public Wi-Fi.
+            Manage your server from your laptop. WireGuard encrypts the
+            connection, even on public Wi-Fi.
           </p>
           <div ref={ref} className="journey" data-step={step}>
             <span>Laptop</span>

@@ -78,8 +78,8 @@ export function Hero() {
             Your stack, <span>in sync.</span>
           </h1>
           <p>
-            Connect your servers, run your favorite apps and manage it all from
-            one Git repository.
+            Connect your servers over a private network and set up Kubernetes
+            for your favorite apps.
           </p>
           <div className="actions row">
             <a className="btn" href="#cluster">
