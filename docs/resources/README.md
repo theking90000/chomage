@@ -6,6 +6,7 @@ Each resource describes one part of your installation. Use the same name to refe
 
 [Domain](../applications/dns/domain.md) selects an existing DNS zone and its provider.
 [DNSBinding](../applications/dns/dns-binding.md) publishes one value or follows an Edge.
+[Certificate](../applications/certs/certificate.md) requests a TLS Secret in its namespace.
 
 ## One server
 

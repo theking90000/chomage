@@ -1,0 +1,68 @@
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: chomage-certs-bootstrap
+  namespace: {{ .Release.Namespace }}
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: chomage-certs-ca
+  namespace: {{ .Release.Namespace }}
+spec:
+  isCA: true
+  commonName: chomage-certs-ca
+  duration: 87600h
+  secretName: chomage-certs-ca
+  issuerRef:
+    name: chomage-certs-bootstrap
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: chomage-certs-ca
+  namespace: {{ .Release.Namespace }}
+spec:
+  ca:
+    secretName: chomage-certs-ca
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: chomage-certs-solver
+  namespace: {{ .Release.Namespace }}
+spec:
+  secretName: chomage-certs-solver
+  dnsNames:
+    - chomage-certs-solver.{{ .Release.Namespace }}.svc
+  issuerRef:
+    name: chomage-certs-ca
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: chomage-certs-solver
+  namespace: {{ .Release.Namespace }}
+spec:
+  selector:
+    app.kubernetes.io/name: chomage-certs-solver
+  ports:
+    - port: 443
+      targetPort: 8443
+---
+apiVersion: apiregistration.k8s.io/v1
+kind: APIService
+metadata:
+  name: v1alpha1.acme.chomage.dev
+  annotations:
+    cert-manager.io/inject-ca-from: {{ .Release.Namespace }}/chomage-certs-solver
+spec:
+  group: acme.chomage.dev
+  version: v1alpha1
+  groupPriorityMinimum: 1000
+  versionPriority: 15
+  service:
+    name: chomage-certs-solver
+    namespace: {{ .Release.Namespace }}

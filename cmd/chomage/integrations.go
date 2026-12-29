@@ -14,6 +14,7 @@ type integration struct {
 // Integrations check their prerequisites in the checkout, independent of run order.
 var integrations = map[string]integration{
 	"auto-updater": {Add: addAutoUpdater, Doctor: doctorAutoUpdater},
+	"certs":        {Add: addCerts, Doctor: doctorCerts},
 	"dns":          {Add: addDNS, Doctor: doctorDNS},
 	"edge":         {Add: addEdge, Doctor: doctorEdge},
 	"operator":     {NeedsIdentity: true, Add: addOperator, Doctor: doctorOperator},

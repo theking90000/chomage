@@ -18,6 +18,8 @@ See the [Edge resource](edge/edge.md) for member selectors and status.
 
 [DNS](dns/README.md) publishes records and follows Edge addresses.
 
+[Certs](certs/README.md) issues and renews TLS certificates through DNS-01.
+
 ## Install an application
 
 1. Choose a [Repository](../resources/packages.chomage.dev/package.md) for

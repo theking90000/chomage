@@ -1,0 +1,4 @@
+apiVersion: v2
+name: certs
+description: Issue TLS certificates through cert-manager and Chomage DNS
+version: 0.1.0
