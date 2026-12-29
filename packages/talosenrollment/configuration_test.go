@@ -131,7 +131,7 @@ func TestEnrollmentConfiguration(t *testing.T) {
 	target.config, err = talos.Current(ctx, target.Configuration)
 	check(err)
 	checkDiscovery(target.config)
-	temp, n, err := target.maintenanceConfig(f)
+	temp, n, err := target.maintenanceConfig(f, nil)
 	check(err)
 	defer clear(n.key)
 	for _, value := range [][]byte{key, n.key, []byte("UnattendedInstallConfig"), []byte("DiscoveryIdentityConfig"), []byte("DiscoveryServiceConfig"), []byte("machine:")} {
@@ -186,7 +186,10 @@ func TestEnrollmentConfiguration(t *testing.T) {
 			secret(name+"-key", k)
 		}
 		spec := object{"network": "backbone", "key": name + "-key", "address": fmt.Sprintf("10.68.0.%d", i+1)}
-		if name != "laptop" {
+		if name == "node" {
+			spec["relay"] = true
+		}
+		if name != "laptop" && name != "compute" {
 			spec["endpoint"] = fmt.Sprintf("192.0.2.%d:51820", i+1)
 		}
 		create("networking.chomage.dev", "networkmembers", "NetworkMember", name, spec)
@@ -234,6 +237,70 @@ func TestEnrollmentConfiguration(t *testing.T) {
 	if edit, err := target.compare(ctx, o); edit != nil || err == nil || !strings.Contains(err.Error(), "wg0 peer count") {
 		t.Fatalf("expected to wait for live peers after write, got %v", err)
 	}
+	t.Run("relayed maintenance", func(t *testing.T) {
+		if direct, err := target.relayForBoot(ctx, all); err != nil || direct != nil {
+			t.Fatalf("direct target has dependency: %v", err)
+		}
+		for _, req := range all {
+			if req.name != "compute" {
+				continue
+			}
+			guest, err := req.resolve(ctx, all)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer clear(guest.config)
+			relay, err := guest.relayForBoot(ctx, all)
+			if err != nil || relay == nil || relay.Machine != "beacon" {
+				t.Fatalf("missing inferred relay: %v", err)
+			}
+			defer clear(relay.config)
+			if _, err := guest.relayForBoot(ctx, nil); err == nil {
+				t.Fatal("missing relay enrollment accepted")
+			}
+			if _, _, err := guest.maintenanceConfig(f, nil); err == nil {
+				t.Fatal("outbound guest accepted without relay")
+			}
+			payload, n, err := guest.maintenanceConfig(f, relay)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer n.clear()
+			defer clear(payload)
+			guestKey, err := privateKey(ctx, guest.node)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer clear(guestKey)
+			for _, forbidden := range [][]byte{key, laptopKey, guestKey, n.key, n.relay.key, []byte("machine:"), []byte("UnattendedInstallConfig")} {
+				if bytes.Contains(payload, forbidden) {
+					t.Fatal("unexpected key or installation directive in relay handoff")
+				}
+			}
+			guestDocs, err := parse(payload)
+			if err != nil || guestDocs.find("WireguardConfig", "wg1") == nil || guestDocs.find("WireguardConfig", "wg0") == nil {
+				t.Fatalf("missing transport: %v", err)
+			}
+			trial, err := relay.relayConfig(o, n.relay)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer clear(trial)
+			if bytes.Contains(trial, n.relay.key) || bytes.Contains(trial, n.relay.guestKey) {
+				t.Fatal("relay received a disposable private key")
+			}
+			trialDocs, err := parse(trial)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wg := trialDocs.find("WireguardConfig", "wg0")
+			if len(list(wg, "peers")) != len(relay.node.Topology.Peers)+2 {
+				t.Fatal("expected exactly two extra temporary peers")
+			}
+			return
+		}
+		t.Fatal("missing guest enrollment")
+	})
 	docs, err = parse(fresh)
 	check(err)
 	cp, workerIP := object{"subnet": "10.68.0.3/32"}, object{"subnet": "10.68.0.4/32"}

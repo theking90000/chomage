@@ -15,16 +15,17 @@ import (
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 
 	"github.com/theking90000/chomage/packages/network"
-	"github.com/theking90000/chomage/packages/network/wireguard"
+
 	"github.com/theking90000/chomage/packages/talos"
 	"github.com/theking90000/chomage/packages/talosenrollment/internal/debian"
 )
 
 type bootNetwork struct {
-	from network.View
-	key  []byte
-	mu   sync.Mutex
-	cert []byte
+	relay *relayTransport
+	from  network.View
+	key   []byte
+	mu    sync.Mutex
+	cert  []byte
 }
 
 // The one-use WireGuard key delivered over pinned SSH authenticates the
@@ -56,10 +57,10 @@ func temporaryKey() ([]byte, string, error) {
 
 // GRUB writes the image to the provisional disk. Include only the
 // inspected uplink and an isolated pair of temporary WireGuard peers.
-func (t *target) maintenanceConfig(f debian.Facts) ([]byte, *bootNetwork, error) {
+func (t *target) maintenanceConfig(f debian.Facts, relay *target) ([]byte, *bootNetwork, error) {
 	node, from := t.node, t.from
-	if node.Endpoint == "" || !node.Subnet.Addr().IsPrivate() {
-		return nil, nil, blocked("a GRUB handoff needs a direct WireGuard endpoint and private addresses")
+	if (node.Endpoint == "" && relay == nil) || !node.Subnet.Addr().IsPrivate() {
+		return nil, nil, blocked("a GRUB handoff needs a direct WireGuard endpoint or managed relay and private addresses")
 	}
 	host, hostPub, err := temporaryKey()
 	if err != nil {
@@ -79,12 +80,20 @@ func (t *target) maintenanceConfig(f debian.Facts) ([]byte, *bootNetwork, error)
 		clear(local)
 		return nil, nil, err
 	}
+	n := &bootNetwork{from: from, key: local}
+	if relay != nil {
+		wg, err = n.viaRelay(relay.node, wg)
+		if err != nil {
+			n.clear()
+			return nil, nil, err
+		}
+	}
 	data, err := append(uplink(f.Link), wg...).build()
 	if err != nil {
-		clear(local)
+		n.clear()
 		return nil, nil, err
 	}
-	return data, &bootNetwork{from: from, key: local}, nil
+	return data, n, nil
 }
 
 func (a *attempt) maintenance(o *talos.Observation) error {
@@ -139,20 +148,21 @@ func (a *attempt) resume(ctx context.Context, t *target) error {
 	if a.expired() {
 		return blocked("maintenance access expired, inspect the host before a fresh boot")
 	}
-	ctx, cancel := context.WithDeadline(ctx, a.expires)
-	defer cancel()
 	n := a.temporary
-	device, err := wireguard.Open(n.from, n.key)
-	if err != nil {
-		return blocked("cannot open temporary WireGuard network")
+	deadline := a.expires
+	if n.relay != nil && n.relay.until.Before(deadline) {
+		deadline = n.relay.until
+		if time.Until(deadline) <= 0 {
+			return blocked("temporary relay access expired, inspect the guest before a fresh boot")
+		}
 	}
-	defer device.Close()
-	dial, stop := context.WithTimeout(ctx, 90*time.Second)
-	conn, err := device.DialTCP(dial, netip.AddrPortFrom(netip.MustParseAddr(t.node.Address), apiPort))
-	stop()
+	ctx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	conn, closeDevices, err := n.dial(ctx, netip.AddrPortFrom(netip.MustParseAddr(t.node.Address), apiPort))
 	if err != nil {
-		return unknown("cannot reach the temporary peer, check the GRUB boot and forwarded UDP endpoint")
+		return err
 	}
+	defer closeDevices()
 	client, err := talos.NewClient(ctx, conn, &tls.Config{InsecureSkipVerify: true, VerifyConnection: n.verify})
 	if err != nil {
 		conn.Close()
@@ -173,7 +183,7 @@ func (a *attempt) resume(ctx context.Context, t *target) error {
 	if err = inspect(); err != nil {
 		return err
 	}
-	if err = t.approveBoot(ctx, a.facts, a.maintenanceID); err != nil {
+	if err = t.approveBoot(ctx, a.facts, a.maintenanceID, nil); err != nil {
 		return err
 	}
 	payload, err := a.check(ctx, t)

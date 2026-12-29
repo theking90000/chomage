@@ -34,9 +34,17 @@ func (a *attempt) matches(t *target) bool {
 		a.networkRevision == t.node.Revision && a.baseHash == sha256.Sum256(t.config)
 }
 
+func (n *bootNetwork) clear() {
+	clear(n.key)
+	if n.relay != nil {
+		clear(n.relay.key)
+		clear(n.relay.guestKey)
+	}
+}
+
 func (a *attempt) clear() {
 	if a.temporary != nil {
-		clear(a.temporary.key)
+		a.temporary.clear()
 		a.temporary = nil
 	}
 }
@@ -102,7 +110,7 @@ func (t *target) checkUplink(f debian.Facts) error {
 	return nil
 }
 
-func (r *reconciler) provision(ctx context.Context, t *target) error {
+func (r *reconciler) provision(ctx context.Context, t, relay *target) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 	s := t.provisioning.SSH
@@ -159,7 +167,7 @@ func (r *reconciler) provision(ctx context.Context, t *target) error {
 	a := &attempt{request: t.request, machineRev: t.machineRev, networkRevision: t.node.Revision, accessFrom: t.accessFrom,
 		facts: f, baseHash: sha256.Sum256(t.config), installHash: sha256.Sum256(payload), expires: time.Now().Add(10 * time.Minute)}
 	if f.UsesGRUB() {
-		payload, a.temporary, err = t.maintenanceConfig(f)
+		payload, a.temporary, err = t.maintenanceConfig(f, relay)
 		if err != nil {
 			return err
 		}
@@ -170,7 +178,7 @@ func (r *reconciler) provision(ctx context.Context, t *target) error {
 			}
 		}()
 	}
-	if err = t.approveBoot(ctx, f, ""); err != nil {
+	if err = t.approveBoot(ctx, f, "", relay); err != nil {
 		return err
 	}
 	images, err := f.Download(ctx)
@@ -202,6 +210,18 @@ func (r *reconciler) provision(ctx context.Context, t *target) error {
 	}
 	if err = check(); err != nil {
 		return err
+	}
+	if relay != nil {
+		var trial *relayTransport
+		if a.temporary != nil {
+			trial = a.temporary.relay
+		}
+		if err = relay.prepareRelay(ctx, r.boots[relay.name], trial); err != nil {
+			return err
+		}
+		if err = check(); err != nil {
+			return err
+		}
 	}
 	if err = transfer.Recheck(); err != nil {
 		return blocked("Debian boot, guard or disk changed before handoff")

@@ -39,6 +39,14 @@ The selected member must be distinct from [Cluster.spec.accessFrom](../chomage.d
 
 Supply SSH access through the Machine for initial provisioning. **Installing Talos permanently erases the system disk and requires explicit approval.** The agent manages the installed system through the Talos API over WireGuard.
 
+## Installing through a relay
+
+Declare the relay and dependent machines together. Chomage follows the management member’s WireGuard route. When that route uses a relay, provisioning waits for authenticated access and a working WireGuard configuration on the relay. The relay can still be waiting for etcd or Kubernetes. It must have a TalosEnrollment using the same management member.
+
+For a relayed GRUB boot, leave two host addresses unused in the WireGuard subnet. Both the workstation and the guest must be able to reach the relay’s UDP endpoint. The boot approval covers a four-minute Talos configuration trial on the relay. If necessary, Chomage first saves the unchanged initial active configuration. It checks forwarding before rebooting the guest. The maintenance tunnel uses disposable keys.
+
+Stay at the terminal for the separate disk erase prompt. Avoid other relay configuration changes during the trial. Talos rolls the temporary peers back automatically. If the trial expires before installation, inspect the guest console and return it to Debian before approving another handoff.
+
 ## WireGuard updates
 
 Chomage compares the declared topology with the configuration stored on the machine. An additive update can proceed while live peers are still catching up. Chomage checks the machine and interface identity, addresses and route conflicts before applying a change. Removing a stored peer, changing its endpoint or withdrawing an allowed IP requires confirmed withdrawal and recovery access. Removing a member from Git alone does not authorize that change.

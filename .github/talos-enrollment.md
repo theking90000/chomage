@@ -344,13 +344,33 @@ Erasure requires typing the machine, disk and current boot ID after
 reviewing the SSH fingerprint, hardware UUID, uplink MAC, disk capacity
 and selected configuration. Changed evidence invalidates the action.
 
-[GRUB](../packages/talosenrollment/maintenance.go) requires a direct UDP
-endpoint for the target. Its one-shot image contains only the uplink and
-disposable WireGuard peers. Temporary UDP ingress is restricted to the
-source IPv4 seen by the guest over SSH. The temporary peer authenticates
-the maintenance connection. Enrollment pins its TLS certificate and checks
-the new boot, hardware and original partitions again before sending the
-installation configuration.
+Before provisioning, Enrollment asks Network which published peer routes
+the target address. A direct peer has no dependency. An indirect peer
+must have its own enrollment using the same management member. Check
+authenticated access and the relay's live WireGuard configuration before
+inspection and again before dispatch. Neither etcd nor Kubernetes health
+is required. Each pass still visits independent enrollments.
+
+[GRUB](../packages/talosenrollment/maintenance.go) uses an end-to-end
+disposable WireGuard pair. Direct handoff limits temporary UDP ingress to
+the IPv4 address seen over SSH. For a relayed handoff, Network derives two
+spare /32s and a second pair of disposable peers. The guest contacts the
+relay through wg1. Only the temporary workstation address can send UDP to
+the inner wg0 listener. The relay never receives the inner key material.
+
+The boot prompt covers a four-minute Talos trial on the relay. If only
+active version 1 exists, first preview, save and read back that exact
+baseline so rollback can be distinguished from an unverified active edit.
+Preview the additive trial, then recheck the boot, declarations and
+configuration before applying. Test UDP forwarding between both temporary
+addresses from the workstation before dispatch. The guest still needs
+outbound UDP connectivity. Talos automatically restores the baseline.
+Avoid concurrent edits during the trial, as saving another configuration
+can cancel Talos rollback.
+
+The temporary peer authenticates the maintenance connection. Enrollment
+pins its TLS certificate and checks the new boot, hardware and original
+partitions again before sending the installation configuration.
 
 A lost reply can mean the handoff succeeded. Subsequent passes inspect
 the host and never reuse an erase approval. A dispatched change requests

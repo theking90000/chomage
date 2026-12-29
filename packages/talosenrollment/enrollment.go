@@ -109,7 +109,17 @@ func (r *reconciler) reconcile(ctx context.Context, req *memberCheck, all reques
 	if t.provisioning == nil {
 		return unknown("cannot reach Talos on Machine/%s through NetworkMember/%s", req.Machine, t.accessFrom)
 	}
-	return r.provision(ctx, t)
+	relay, err := t.relayForBoot(ctx, all)
+	if err != nil {
+		return err
+	}
+	if relay != nil {
+		defer clear(relay.config)
+		if err = relay.prepareRelay(ctx, r.boots[relay.name], nil); err != nil {
+			return err
+		}
+	}
+	return r.provision(ctx, t, relay)
 }
 
 type condition base.Result

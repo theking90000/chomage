@@ -27,6 +27,10 @@ type Network struct {
 // Open takes a view from network.Current and the member's wg genkey output.
 // The caller owns the returned network.
 func Open(view topology.View, text []byte) (*Network, error) {
+	return open(view, text, nil)
+}
+
+func open(view topology.View, text []byte, tunnel *tunnelBind) (*Network, error) {
 	privateKey, publicKey, err := topology.ParsePrivateKey(text)
 	defer clear(privateKey)
 	if err != nil || publicKey != view.PublicKey {
@@ -53,7 +57,7 @@ func Open(view topology.View, text []byte) (*Network, error) {
 		fmt.Fprintf(&config, "public_key=%x\n", public)
 		if peer.Endpoint != "" {
 			ep, err := netip.ParseAddrPort(peer.Endpoint)
-			if err != nil || !ep.Addr().Is4() || ep.Port() == 0 || view.Subnet.Contains(ep.Addr()) {
+			if err != nil || !ep.Addr().Is4() || ep.Port() == 0 || (tunnel == nil && view.Subnet.Contains(ep.Addr())) {
 				return nil, errors.New("invalid WireGuard peer endpoint")
 			}
 			fmt.Fprintf(&config, "endpoint=%s\n", ep)
@@ -68,11 +72,15 @@ func Open(view topology.View, text []byte) (*Network, error) {
 		}
 	}
 
-	tun, stack, err := netstack.CreateNetTUN([]netip.Addr{local}, nil, device.DefaultMTU)
+	bind, mtu := conn.NewDefaultBind(), device.DefaultMTU
+	if tunnel != nil {
+		bind, mtu = tunnel, TunnelMTU
+	}
+	tun, stack, err := netstack.CreateNetTUN([]netip.Addr{local}, nil, mtu)
 	if err != nil {
 		return nil, err
 	}
-	dev := device.NewDevice(tun, conn.NewDefaultBind(), device.NewLogger(device.LogLevelSilent, ""))
+	dev := device.NewDevice(tun, bind, device.NewLogger(device.LogLevelSilent, ""))
 	if err = dev.SetPrivateKey(device.NoisePrivateKey(privateKey)); err == nil {
 		err = dev.IpcSet(config.String())
 	}
@@ -109,4 +117,8 @@ func (n *Network) dial(ctx context.Context, protocol string, dst netip.AddrPort)
 }
 
 // Close releases the device and its UDP sockets after callers close their connections.
-func (n *Network) Close() { n.device.Close() }
+func (n *Network) Close() {
+	// Drain peer delivery before the userspace TUN closes its packet channel.
+	_ = n.device.Down()
+	n.device.Close()
+}

@@ -150,4 +150,9 @@ route. Opening the network or a UDP connection does not prove reachability.
 
 Callers close their own connections. Run cancellation or cleanup releases
 the devices. A temporary GRUB handoff uses its own disposable key pair
-and device.
+and device. For an indirect management route, [RelayMember](../packages/network/route.go)
+resolves the next hop from the published /32 and peer key. Network plans
+a pair of temporary outer addresses from the relay's unused host space.
+The userspace transport probes both directions, then carries the inner
+WireGuard session through a connected UDP socket on the outer device.
+Enrollment owns boot approval, Talos configuration and trial lifetime.
