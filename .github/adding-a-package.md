@@ -59,6 +59,11 @@ Keep CLI integration and resource creation helpers **only in**
 **`docs/` is exclusively for end-user documentation.** Keep contributor guides
 and internal design notes in `.github/`.
 
+Register the application guide in the Applications section of
+[`website/src/lib/docs.ts`](../website/src/lib/docs.ts) and link it from
+[the applications overview](../docs/applications/README.md). Verify that
+the sidebar and overview both open the published guide.
+
 Keep build, packaging and test instructions in `applications/<name>/README.md`.
 
 In `docs/`, explain how users install, configure, troubleshoot and remove the
