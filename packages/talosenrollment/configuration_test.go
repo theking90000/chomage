@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/netip"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -158,6 +159,22 @@ func TestEnrollmentConfiguration(t *testing.T) {
 		t.Fatal("freshly rendered installation requires a write")
 	}
 
+	// A matching stored configuration must not hide live drift or provoke
+	// a rewrite. A passive peer may learn an endpoint but sends no keepalives.
+	live := &o.Links["wg0"].Peers[0]
+	live.Endpoint = "192.0.2.2:51999"
+	_, err = target.compare(ctx, o)
+	check(err)
+	live.Keepalive = 25 * time.Second
+	if edit, err := target.compare(ctx, o); edit != nil || err == nil || !strings.Contains(err.Error(), "wg0 peer for 10.68.0.2/32: persistent keepalive: expected 0s, observed 25s") {
+		t.Fatalf("expected live keepalive diagnostic without write, got %v", err)
+	}
+	removed := target
+	removed.node.Topology.Peers = nil
+	if edit, err := removed.compare(ctx, o); edit != nil || err == nil || !strings.Contains(err.Error(), "confirmed withdrawal") {
+		t.Fatalf("expected withdrawal guard despite live drift, got %v", err)
+	}
+
 	// Use a real publication to distinguish a second control plane, a worker,
 	// an ordinary network member, the operator and a node of another cluster.
 	create("talos.chomage.dev", "talosconfigurations", "TalosConfiguration", "other", object{"type": "controlplane", "cluster": "other"})
@@ -199,13 +216,23 @@ func TestEnrollmentConfiguration(t *testing.T) {
 	if target.accessFrom != "laptop" || target.ingress.incomplete || len(target.ingress.roles) != 2 {
 		t.Fatal("unexpected cluster ingress membership")
 	}
-	// An additive live edit must yield the same documents as a new install.
+	// A competing route must still prevent an edit.
+	o.Routes[0].Link = "eth0"
+	if edit, err := target.compare(ctx, o); edit != nil || err == nil || !strings.Contains(err.Error(), "conflicting live WireGuard route") {
+		t.Fatalf("expected route conflict before edit, got %v", err)
+	}
+	o.Routes[0].Link = "wg0"
+	// The stale keepalive must not prevent an additive edit.
 	change, err = target.compare(ctx, o)
 	check(err)
 	fresh, err := target.installConfig(ctx, f)
 	check(err)
 	if !bytes.Equal(change, fresh) {
 		t.Fatal("live edit and fresh configuration disagree")
+	}
+	o.Active = change
+	if edit, err := target.compare(ctx, o); edit != nil || err == nil || !strings.Contains(err.Error(), "wg0 peer count") {
+		t.Fatalf("expected to wait for live peers after write, got %v", err)
 	}
 	docs, err = parse(fresh)
 	check(err)
@@ -288,5 +315,31 @@ func TestPodAccessToKubernetesAPI(t *testing.T) {
 	machine["type"] = "worker"
 	if ingress.rules(base, node).find("NetworkRuleConfig", kubeRule) != nil {
 		t.Fatal("worker received a Kubernetes API rule")
+	}
+}
+
+func TestWireGuardPeerDiagnostics(t *testing.T) {
+	const key = "key-material"
+	const ip = "10.68.0.2/32"
+	want := []network.Peer{{PublicKey: key, Endpoint: "192.0.2.2:51820", AllowedIPs: []string{ip}}}
+	peer := talos.Peer{PublicKey: key, Endpoint: want[0].Endpoint, AllowedIPs: []netip.Prefix{netip.MustParsePrefix(ip)}, Keepalive: 25 * time.Second}
+	if err := checkPeers([]talos.Peer{peer}, want); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		change  func(*talos.Peer)
+		message string
+	}{
+		{func(p *talos.Peer) { p.Preshared = true }, "unexpected preshared key"},
+		{func(p *talos.Peer) { p.Endpoint = "192.0.2.3:51820" }, `endpoint: expected 192.0.2.2:51820, observed "192.0.2.3:51820"`},
+		{func(p *talos.Peer) { p.AllowedIPs = nil }, "allowed IP count: expected 1, observed 0"},
+		{func(p *talos.Peer) { p.Keepalive = 0 }, "persistent keepalive: expected 25s, observed 0s"},
+	} {
+		actual := peer
+		tc.change(&actual)
+		err := checkPeers([]talos.Peer{actual}, want)
+		if err == nil || !strings.Contains(err.Error(), ip) || !strings.Contains(err.Error(), tc.message) || strings.Contains(err.Error(), key) {
+			t.Errorf("expected %q without keys, got %v", tc.message, err)
+		}
 	}
 }
