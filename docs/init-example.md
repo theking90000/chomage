@@ -1,17 +1,10 @@
 # Example: set up prod with one server
 
-After [installing the CLI](setup.md#install-the-cli), open a terminal in the
-directory where you want to keep your cluster repositories.
-
 ```sh
 mkdir prod
 cd prod
 chomage init
 ```
-
-Replace `192.0.2.10` with your server’s IPv4 address. Press **Enter** for
-defaults. When the public key appears, copy the full line to the server
-before continuing.
 
 ```text
   ◆  Chomage  /  init
@@ -107,9 +100,7 @@ The deploy key lets Flux read your repository. The `known_hosts` file lets
 it verify the Git server. Use a file containing the host key you verified
 with your Git provider.
 
-Confirm the commit. To publish it, replace the example URL below with your
-empty repository’s SSH URL. Skip the first command if you already have an
-`origin` remote.
+Git sync does not configure a local remote. Publish the branch separately.
 
 ```sh
 git remote add origin ssh://git@example.org/team/prod.git

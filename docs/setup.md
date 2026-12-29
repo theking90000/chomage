@@ -6,7 +6,6 @@ without a server. Nothing gets pushed or installed when you run these commands.
 ## Install the CLI
 
 You need Git with your name and email configured, and Go 1.27.
-Skip this step if you already have `chomage` on your PATH.
 
 ```sh
 mkdir -p "$HOME/.local/bin"
@@ -25,13 +24,10 @@ cd prod
 chomage init
 ```
 
-Press **Enter** to accept a suggested answer in brackets.
-
-- **Cluster and identity** — Keep `prod` and `personal`. Save your new passphrase in a password manager. You’ll need it to unlock your encrypted keys.
+- **Cluster and identity** — Your passphrase unlocks the encrypted keys.
 - **Private network** — Keep `10.68.0.0/24` unless it overlaps a network you use.
 - **First control plane** — This is the first server that will run Kubernetes. Answer **n** if you don’t have one yet. Otherwise, follow the [example with a server](init-example.md).
 - **In-cluster operator** — Answer **n** for now. You can set up automatic updates later.
-- **Commit** — Review the list and answer **y** to save.
 
 Run `git show --stat` to see what you saved. You’ll find shared settings in
 `cluster.yaml`, private network settings in `network.yaml`, your protected
