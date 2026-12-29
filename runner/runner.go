@@ -17,7 +17,11 @@ func Run(ctx context.Context, root base.Reconciler) (base.Result, error) {
 		return base.Result{}, err
 	}
 	for {
+		slog.DebugContext(ctx, "Reconciliation round started")
+		start := time.Now()
 		result, err := root.Reconcile(ctx)
+		slog.DebugContext(ctx, "Reconciliation round finished", "duration", time.Since(start),
+			"pending", result.State == base.Pending, "failed", err != nil)
 		if err != nil {
 			return result, err
 		}
@@ -70,7 +74,7 @@ func RunUntilSettled(ctx context.Context, root base.Reconciler, delay time.Durat
 		if err != nil || r.State != base.Unknown {
 			return r, err
 		}
-		slog.DebugContext(ctx, "Waiting for reconciliation", "message", r.Message)
+		slog.DebugContext(ctx, "Waiting for reconciliation", "delay", delay, "message", r.Message)
 		select {
 		case <-ctx.Done():
 			return r, ctx.Err()
