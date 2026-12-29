@@ -9,8 +9,10 @@ Use `chomage` to prepare **one cluster per Git repository**. It writes local com
 Install Git and configure your Git author name and email. With Go 1.27, run the following in the Chomage source checkout and put the resulting binary on your PATH.
 
 ```sh
-go install ./distribution/chomage
+go install ./cmd/chomage
 ```
+
+To build the helper alongside both distributions, run `make build` from the source checkout. The helper is available at `bin/chomage`.
 
 Choose a separate directory for the infrastructure repository.
 

@@ -4,7 +4,7 @@ A distribution combines Chomage packages for a particular job. Use **chomage-k8s
 
 ## Prepare a repository
 
-Use [chomage](setup.md) to create one cluster repository and add machines with interactive prompts. Each confirmed operation creates a local Git commit.
+Use the standalone [chomage CLI](setup.md) to create one cluster repository and add machines with interactive prompts. Each confirmed operation creates a local Git commit.
 
 ## From your computer
 
