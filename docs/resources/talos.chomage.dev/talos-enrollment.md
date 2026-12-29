@@ -26,6 +26,6 @@ In the example, the Machine and NetworkMember happen to have the same name. The 
 
 The distribution on your computer tries to reach Talos through the [Cluster](../chomage.dev/cluster.md)'s management connection. On a matching installation it can add peers and update supported settings without a reboot.
 
-If Talos does not answer and you supplied SSH access, Chomage can ask to inspect Debian. **Installing Talos erases the system disk and requires your approval.** A certificate mismatch stops the connection. Chomage does not try to reinstall the server to resolve that mismatch.
+If Talos does not answer and you supplied SSH access, Chomage can ask to inspect the machine. **Installing Talos erases the system disk and requires your approval.** A certificate mismatch stops the connection. Chomage does not try to reinstall the server to resolve that mismatch.
 
 [Check your server](../../guides/machines.md) · [API definition](../../../packages/talosenrollment/crds/talosenrollments.yaml)

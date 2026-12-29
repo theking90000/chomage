@@ -85,9 +85,9 @@ function Requirements() {
         <div>
           <div className="requirementsInner">
             <p>
-              Chomage can install Talos Linux on a Debian 13 virtual machine
-              running on KVM. <strong>Back up your files first.</strong>{" "}
-              Installing Talos erases the system disk.
+              Start with a VPS or another machine running Debian.{" "}
+              <strong>Back up your files first.</strong> Installing Talos erases
+              the system disk.
             </p>
             <Link
               prefetch={false}
