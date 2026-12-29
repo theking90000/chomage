@@ -27,7 +27,7 @@ func TestDNSWatchAndPolling(t *testing.T) {
 		client.PrependWatchReactor("*", func(a ktesting.Action) (bool, watch.Interface, error) {
 			return true, streams[a.GetResource()], nil
 		})
-		go dnsController.Run(ctx, reconciler{client: client}, client)
+		go dnsController.Run(ctx, reconciler{client: client, namespace: "system"}, client)
 		check := func(want int) {
 			t.Helper()
 			synctest.Wait()

@@ -18,9 +18,24 @@ Domain is cluster-scoped. Use the existing zone name as `metadata.name`,
 in lowercase without the final dot. Both `spec.provider` and
 `spec.credentials` are required. The CLI suggests `cloudflare`. YAML has
 no provider default. Use the ExternalDNS provider name and a
-[Credential](../../resources/credentials.chomage.dev/credential.md) listed in the DNS
-Package. The decrypted payload is a YAML map of environment variables.
-Quote values as strings. Keep the plaintext out of Git.
+[Credential](../../resources/credentials.chomage.dev/credential.md) shared
+with the cluster operator. Multiple Domains can reference the same Credential.
+
+## Provider credentials
+
+At the Credential prompt, type an existing name to reuse it. To create
+one, press Enter, name it, confirm sharing with the cluster operator and
+unlock your identity. The wizard encrypts the payload for both recipients
+and stages the Credential with the Domain for review.
+
+For Cloudflare, paste the token directly or press Enter for environment
+variables. Paste one `KEY=value` or `KEY: value` per line and finish with
+a blank line. For AWS and OVH you can press Enter before pasting to get
+individual prompts. Terminal input for secrets is hidden.
+
+The examples below show the decrypted payload format. Keep plaintext
+out of Git. If you use `chomage credential add` separately, encrypt a
+private YAML file containing a map of string values.
 
 ### Cloudflare (`cloudflare`)
 
@@ -55,8 +70,7 @@ DNS uses the [ExternalDNS v0.23.0 factory](https://github.com/kubernetes-sigs/ex
 Other provider integrations are experimental. Supply SDK variables and
 ExternalDNS options such as `EXTERNAL_DNS_OVH_ENDPOINT` in the same map.
 Providers requiring additional files or a webhook need those dependencies
-available separately. The chart supplies only the named credentials. Test
-in a disposable zone first. The in-memory test provider is disabled.
+available separately. Test in a disposable zone first. The in-memory test provider is disabled.
 
 ## Check the zone
 
@@ -66,8 +80,8 @@ Run `kubectl get domain.dns.chomage.dev example.com -o yaml`. Look for
 A ready zone can still have conflicting bindings.
 
 For `InvalidProvider`, check the ExternalDNS provider name. For
-`CredentialUnavailable`, check that the Package allows the Credential
-and the operator can decrypt it. For `ZoneUnavailable`, check the zone
+`CredentialUnavailable`, check the Credential name and confirm that
+the operator can decrypt it. For `ZoneUnavailable`, check the zone
 name, filters and list permissions. See [troubleshooting](README.md#verify-and-troubleshoot)
 for provider read and write failures.
 

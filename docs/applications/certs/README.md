@@ -67,9 +67,10 @@ For pending validation, inspect cert-manager Challenges and the generated
 [DNSBindings](../dns/dns-binding.md). Check public TXT visibility with
 `dig +short TXT _acme-challenge.example.com`.
 
-The solver marks temporary TXT bindings for [cleanup](../dns/dns-binding.md#ownership).
-Use a DNS release that supports `dns.chomage.dev/cleanup`. Older versions
-retain TXT values after deletion.
+The solver deletes its temporary DNSBinding after validation.
+[DNS retains published records](../dns/dns-binding.md#ownership) when a
+binding is deleted. Check for stale challenge values at the provider.
+Preserve any TXT values still in use.
 
 ## Removal
 

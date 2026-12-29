@@ -32,7 +32,8 @@ type wizard struct {
 	personal *age.HybridIdentity
 	op       *age.HybridIdentity
 	syncPlan *syncPlan
-	created  []editor.ID
+	changed  []editor.ID
+	updates  map[editor.ID]string
 
 	newRecipient func(string) (*age.ScryptRecipient, error)
 }
@@ -143,7 +144,10 @@ func (w *wizard) add(key editor.ID, fields spec) error {
 		return fmt.Errorf("%s/%s: %w", key.Kind, key.Name, err)
 	}
 	w.beside = &key
-	w.created = append(w.created, key)
+	w.changed = append(w.changed, key)
+	if key == id("packages", "Package", key.Name) && key.Name != updaterChart {
+		return w.offerPolicy(key)
+	}
 	return nil
 }
 

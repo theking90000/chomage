@@ -6,14 +6,12 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/ovh/go-ovh/ovh"
-	"k8s.io/apimachinery/pkg/util/validation"
 	"sigs.k8s.io/external-dns/endpoint"
 	externaldns "sigs.k8s.io/external-dns/pkg/apis/externaldns"
 	"sigs.k8s.io/external-dns/provider/aws"
@@ -26,14 +24,7 @@ var envName = regexp.MustCompile("^[A-Z][A-Z0-9_]*$")
 
 // SDKs read process-wide variables and some terminate the process on errors.
 // Never inherit the controller environment or forward SDK logs to diagnostics.
-func runProvider(ctx context.Context, z zone) string {
-	if len(validation.IsDNS1123Subdomain(z.Credential)) != 0 {
-		return "InvalidCredential"
-	}
-	data, err := os.ReadFile(filepath.Join("/providers", z.Credential))
-	if err != nil {
-		return "CredentialUnavailable"
-	}
+func runProvider(ctx context.Context, z zone, data []byte) string {
 	var vars map[string]string
 	if yaml.UnmarshalStrict(data, &vars) != nil || len(vars) == 0 {
 		return "InvalidCredential"

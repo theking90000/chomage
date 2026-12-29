@@ -56,9 +56,6 @@ func TestSolver(t *testing.T) {
 		}
 		for i := range pending.Items {
 			b := &pending.Items[i]
-			if b.GetAnnotations()["dns.chomage.dev/cleanup"] != "true" {
-				t.Fatal("missing cleanup request")
-			}
 			b.Object["status"] = map[string]any{"reason": "Published", "observedGeneration": b.GetGeneration()}
 			if _, err := api.UpdateStatus(t.Context(), b, metav1.UpdateOptions{}); err != nil {
 				t.Fatal(err)

@@ -32,6 +32,6 @@ CI also uses SOURCE=prebuilt with one certs binary per architecture.
 For an integration check use a disposable public zone and staging account.
 Start without cert-manager and declare Package/certs as in the guide. Request the apex
 and wildcard together. Verify the TLS Secret, inspect Challenge events
-and confirm temporary bindings and owned TXT values disappear. Check that the controller
+and confirm the solver deletes only its own DNSBindings. Check that the controller
 does not rewrite unchanged resources. Delete the owned cert-manager
 Certificate to test recovery. Delete the parent to check garbage collection.

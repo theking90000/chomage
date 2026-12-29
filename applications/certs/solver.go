@@ -52,7 +52,6 @@ func (s solver) apply(req *wh.ChallengeRequest, present bool) error {
 		obj = &u.Unstructured{Object: map[string]any{"apiVersion": "dns.chomage.dev/v1", "kind": "DNSBinding", "spec": spec}}
 		obj.SetName(name)
 		obj.SetLabels(map[string]string{manager: "dnsbinding"})
-		obj.SetAnnotations(map[string]string{"dns.chomage.dev/cleanup": "true"})
 		_, err = s.api.Create(ctx, obj, metav1.CreateOptions{})
 		if err != nil && !apierrors.IsAlreadyExists(err) {
 			return err

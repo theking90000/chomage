@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/signal"
 	"reflect"
-	"slices"
 	"syscall"
 	"time"
 
@@ -22,8 +21,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 )
-
-const cleanup = "dns.chomage.dev/cleanup"
 
 var (
 	domains  = schema.GroupVersionResource{Group: "dns.chomage.dev", Version: "v1", Resource: "domains"}
@@ -42,7 +39,11 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	if err := dnsController.Run(ctx, reconciler{client, runProvider}, watches); err != nil && ctx.Err() == nil {
+	c := reconciler{client: client, namespace: os.Getenv("POD_NAMESPACE"), run: runProvider}
+	if c.namespace == "" {
+		log.Fatal("POD_NAMESPACE is required")
+	}
+	if err := dnsController.Run(ctx, c, watches); err != nil && ctx.Err() == nil {
 		log.Fatal(err)
 	}
 }
@@ -59,8 +60,9 @@ var dnsController = controller.Config{
 }
 
 type reconciler struct {
-	client dynamic.Interface
-	run    func(context.Context, zone) string
+	client    dynamic.Interface
+	namespace string
+	run       func(context.Context, zone, []byte) string
 }
 
 type zone struct {
@@ -102,30 +104,17 @@ func (c reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 		d := &ds.Items[i]
 		all[d.GetName()] = d
 	}
-	pending := false
 	byDomain := map[string][]*u.Unstructured{}
 	var failures []error
 	for i := range bs.Items {
 		obj := &bs.Items[i]
-		finalizing := slices.Contains(obj.GetFinalizers(), cleanup)
-		if obj.GetDeletionTimestamp() != nil && !finalizing {
+		if obj.GetDeletionTimestamp() != nil {
 			continue
 		}
 		name := hostname(obj)
 		d := all[names.Domain(name, all)]
 		if d == nil || d.GetDeletionTimestamp() != nil {
 			failures = append(failures, c.status(ctx, bindings, obj, "DomainUnavailable", nil))
-			continue
-		}
-		// Only opt-in TXT bindings authorize withdrawal. Install the finalizer
-		// before the first provider write and re-read on the next pass.
-		if !finalizing && obj.GetAnnotations()[cleanup] == "true" && field(obj, "spec", "record", "type") == "TXT" {
-			obj.SetFinalizers(append(obj.GetFinalizers(), cleanup))
-			if _, err := c.client.Resource(bindings).Update(ctx, obj, metav1.UpdateOptions{}); err != nil {
-				failures = append(failures, err)
-			} else {
-				pending = true
-			}
 			continue
 		}
 		byDomain[d.GetName()] = append(byDomain[d.GetName()], obj)
@@ -139,16 +128,10 @@ func (c reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 	if err := errors.Join(failures...); err != nil {
 		return base.Result{}, err
 	}
-	if pending {
-		return base.Result{State: base.Pending}, nil
-	}
 	for _, list := range []*u.UnstructuredList{ds, bs} {
 		for i := range list.Items {
 			obj := &list.Items[i]
 			if obj.GetDeletionTimestamp() != nil {
-				if list == bs && slices.Contains(obj.GetFinalizers(), cleanup) {
-					return base.Result{State: base.Blocked, Message: "DNSBinding/" + obj.GetName() + ": " + field(obj, "status", "reason")}, nil
-				}
 				continue
 			}
 			reason := field(obj, "status", "reason")
@@ -201,16 +184,7 @@ func (c reconciler) syncDomain(ctx context.Context, d *u.Unstructured, objects [
 				b.Previous = nil
 			}
 		}
-		if obj.GetDeletionTimestamp() != nil {
-			// Leave Desired empty. The normal merge preserves unowned values and
-			// values still required by other bindings in this record set.
-			if field(obj, "status", "domainUID") != "" && b.Previous == nil {
-				b.Reason = "OwnershipUnknown"
-			}
-			if field(obj, "spec", "record", "type") != "TXT" || slices.ContainsFunc(b.Previous, func(r record) bool { return r.Type != "TXT" }) {
-				b.Reason = "OwnershipUnknown"
-			}
-		} else if edge := field(obj, "spec", "edge"); edge != "" {
+		if edge := field(obj, "spec", "edge"); edge != "" {
 			if _, ok := cache[edge]; !ok {
 				e, err := c.client.Resource(edges).Get(ctx, edge, metav1.GetOptions{})
 				if err != nil {
@@ -224,17 +198,12 @@ func (c reconciler) syncDomain(ctx context.Context, d *u.Unstructured, objects [
 		}
 		z.Bindings = append(z.Bindings, b)
 	}
-	reason := c.run(ctx, z)
-	failures = append(failures, c.status(ctx, domains, d, reason, nil))
+	reason, err := c.publish(ctx, d, z)
+	failures = append(failures, err, c.status(ctx, domains, d, reason, nil))
 	for i, b := range z.Bindings {
 		var verified map[string]any
 		if reason != "Ready" {
 			b.Reason = reason
-		} else if obj := objects[i]; obj.GetDeletionTimestamp() != nil && b.Reason == "Published" {
-			obj.SetFinalizers(slices.DeleteFunc(obj.GetFinalizers(), func(f string) bool { return f == cleanup }))
-			_, err := c.client.Resource(bindings).Update(ctx, obj, metav1.UpdateOptions{})
-			failures = append(failures, err)
-			continue
 		} else if b.Reason == "Published" || b.Reason == "PartialEdge" {
 			for j := range b.Desired {
 				b.Desired[j].Held = false
