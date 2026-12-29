@@ -1,6 +1,6 @@
-# Edge
+# Edge resource
 
-[Install Edge](../../applications/edge.md) before declaring this cluster-scoped
+[Install Edge](README.md) before declaring this cluster-scoped
 resource. Run `chomage add edge` with the Package present to create a group.
 
 ```yaml

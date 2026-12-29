@@ -1,7 +1,7 @@
 # Edge
 
-See the [installation guide](../../docs/applications/edge.md) and
-[member contract](../../docs/resources/edge.chomage.dev/edge.md).
+See the [installation guide](../../docs/applications/edge/README.md) and
+[member contract](../../docs/applications/edge/edge.md).
 
 Each DaemonSet pod reads its node name from the Downward API and polls
 cluster-scoped Edge declarations and the host network every ten seconds.

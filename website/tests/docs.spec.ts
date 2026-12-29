@@ -12,7 +12,7 @@ test("follow the system guide to a distribution and its setup", async ({
   await expect(article).toContainText("chomage-operator");
   await article.getByRole("link", { name: "Flux" }).click();
   await expect(page).toHaveURL(
-    /\/docs\/resources\/operator\.chomage\.dev\/operator#flux$/,
+    /\/docs\/resources\/packages\.chomage\.dev\/package#flux$/,
   );
   await expect(page.locator("#flux")).toBeInViewport();
 });
@@ -76,4 +76,25 @@ test("browse the API on a phone without JavaScript", async ({
     "Field",
   );
   await page.close();
+});
+
+test("find the Edge resource beside its installation guide", async ({
+  page,
+}) => {
+  await page.goto("/docs/resources");
+  const article = page.locator("article");
+  await article.getByRole("link", { name: "Edge", exact: true }).click();
+  await expect(page).toHaveURL(/\/docs\/applications\/edge\/edge$/);
+  const applications = page
+    .getByRole("navigation", { name: "Documentation" })
+    .locator("details")
+    .filter({ hasText: "Applications" });
+  await expect(applications.locator('[aria-current="page"]')).toHaveText(
+    "Edge resource",
+  );
+  await article.getByRole("link", { name: "Install Edge" }).click();
+  await expect(page).toHaveURL(/\/docs\/applications\/edge$/);
+  await expect(
+    article.getByRole("link", { name: "Edge", exact: true }),
+  ).toHaveAttribute("href", "/docs/applications/edge/edge");
 });

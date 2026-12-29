@@ -1,6 +1,6 @@
 # Edge
 
-An [Edge](../resources/edge.chomage.dev/edge.md) names a group of Kubernetes
+An [Edge](edge.md) names a group of Kubernetes
 nodes and tracks one address per member. You can use the same node in
 different groups, including LAN and WireGuard networks. Edge observes local
 addresses only. It never opens ports, changes the host network, publishes
