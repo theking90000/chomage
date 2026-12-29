@@ -63,6 +63,9 @@ type Session struct {
 	resources map[ID]*document
 }
 
+// Base returns the full commit hash the session was opened at.
+func (s *Session) Base() string { return s.commit.String() }
+
 type file struct {
 	mode     filemode.FileMode
 	original []byte
