@@ -6,14 +6,6 @@ Start with an empty directory and follow one run of [the setup wizard](setup.md)
 
 Install `chomage` as described in [Set up a cluster repository](setup.md). Start outside the Chomage source checkout. This example generates two independent SSH keys in the wizard. For a real setup, replace the example address and URL and prepare a verified `known_hosts` file for the Git server. You will need access to the machine’s SSH account and the repository’s deploy key settings to register the public keys.
 
-For an **offline rehearsal only**, simulate the Git server’s host key with OpenSSH in a fresh temporary directory. The simulated host key cannot authenticate a real Git server. Never deploy from this practice repository.
-
-```sh
-demo=$(mktemp -d) && cd "$demo" || exit 1
-ssh-keygen -q -t ed25519 -N '' -f host
-printf 'example.org %s\n' "$(cat host.pub)" > known_hosts
-```
-
 With the inputs ready, create the infrastructure directory and run the wizard once.
 
 ```sh
