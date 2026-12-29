@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
@@ -174,7 +175,10 @@ func (s *servers) dial(ctx context.Context, _, addr string) (net.Conn, error) {
 type Reconciler func(context.Context, dynamic.Interface) (base.Result, error)
 
 func (r Reconciler) Reconcile(ctx context.Context) (base.Result, error) {
+	slog.DebugContext(ctx, "Kubernetes client setup started")
+	start := time.Now()
 	client, err := ClientFromContext(ctx)
+	slog.DebugContext(ctx, "Kubernetes client setup finished", "duration", time.Since(start), "failed", err != nil && !errors.Is(err, talosenrollment.ErrNoKubernetes))
 	if errors.Is(err, talosenrollment.ErrNoKubernetes) {
 		return base.Result{State: base.Converged}, nil
 	}

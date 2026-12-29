@@ -6,8 +6,10 @@ import (
 	"embed"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
+	"time"
 
 	"github.com/theking90000/chomage/base"
 	"github.com/theking90000/chomage/packages/compose"
@@ -54,7 +56,10 @@ func (r *reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 			cluster := req.selection.Cluster
 			groups[cluster] = append(groups[cluster], check)
 		}
+		slog.DebugContext(ctx, "Talos enrollment started", "machine", req.Machine)
+		start := time.Now()
 		err := r.reconcile(ctx, check, all)
+		slog.DebugContext(ctx, "Talos enrollment finished", "machine", req.Machine, "duration", time.Since(start))
 		got, err := result(ctx, "TalosEnrollment/"+req.name, err)
 		if err != nil {
 			failures = append(failures, err)

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"net"
 	"net/netip"
 	"syscall"
@@ -90,6 +91,14 @@ func (t *target) openAPI(ctx context.Context, timeout time.Duration, enrolling b
 	return client, maintenance, nil
 }
 
+func (t *target) startCheck(ctx context.Context, check string) func(error) {
+	slog.DebugContext(ctx, "Talos check started", "machine", t.Machine, "check", check)
+	start := time.Now()
+	return func(err error) {
+		slog.DebugContext(ctx, "Talos check finished", "machine", t.Machine, "check", check, "duration", time.Since(start), "failed", err != nil)
+	}
+}
+
 func (r *reconciler) observeTarget(ctx context.Context, t *target, boot *attempt, check *memberCheck) error {
 	timeout := 6 * time.Second
 	if t.node.Endpoint == "" && t.from.Endpoint != "" {
@@ -102,12 +111,16 @@ func (r *reconciler) observeTarget(ctx context.Context, t *target, boot *attempt
 	}
 	probe, cancel := context.WithTimeout(ctx, timeout+45*time.Second)
 	defer cancel()
+	finish := t.startCheck(probe, "connect")
 	client, maintenance, err := t.openAPI(probe, timeout, t.provisioning != nil && (boot == nil || !boot.submitted))
+	finish(err)
 	if err != nil {
 		return err
 	}
 	defer client.Close()
+	finish = t.startCheck(probe, "observe")
 	o, err := observe(probe, client)
+	finish(err)
 	if err != nil {
 		return err
 	}
@@ -122,23 +135,34 @@ func (r *reconciler) observeTarget(ctx context.Context, t *target, boot *attempt
 	if err = verifyBoot(o, boot); err != nil {
 		return err
 	}
+	finish = t.startCheck(probe, "compare")
 	change, err := t.compare(probe, o)
+	finish(err)
 	if err != nil {
 		return err
 	}
 	defer clear(change)
 	if len(change) == 0 {
-		if err := t.recheck(probe); err != nil {
+		finish = t.startCheck(probe, "recheck")
+		err = t.recheck(probe)
+		finish(err)
+		if err != nil {
 			return err
 		}
 		if t.selection.Etcd != "" {
-			if err := check.observeEtcd(probe, t, client, o); err != nil {
+			finish = t.startCheck(probe, "etcd")
+			err = check.observeEtcd(probe, t, client, o)
+			finish(err)
+			if err != nil {
 				return err
 			}
 		}
 		// A waiting API server must not suppress the etcd observation.
 		if t.selection.Kubernetes != "" {
-			if err := client.KubernetesHealth(probe, t.selection.Type == "controlplane"); err != nil {
+			finish = t.startCheck(probe, "kubernetes-health")
+			err = client.KubernetesHealth(probe, t.selection.Type == "controlplane")
+			finish(err)
+			if err != nil {
 				if denied(err) {
 					return blocked("read Kubernetes health: access denied")
 				}
