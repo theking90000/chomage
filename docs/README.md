@@ -38,4 +38,6 @@ For example, when a new machine joins a private network, existing machines may a
 
 [Agents and packages](packages.md) covers the work you can entrust to Chomage. [Distributions](distributions.md) explains which work you initiate and which runs continuously.
 
+The [Applications guide](applications/README.md) explains how to install and update applications. [Git Editor](applications/git-editor.md) lets cluster components review and publish changes to Git over HTTP.
+
 See the [roadmap](roadmap.md) for planned features and their proposed order.

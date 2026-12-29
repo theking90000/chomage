@@ -39,8 +39,7 @@ func main() {
 		log.Fatal("cannot initialize Kubernetes client")
 	}
 	s := server{api.Resource(schema.GroupVersionResource{Group: "git.chomage.dev", Version: "v1", Resource: "gitsyncs"}), name}
-	// Access is through an authorized Kubernetes port-forward only.
-	srv := http.Server{Addr: "127.0.0.1:8080", Handler: s.routes(), ReadTimeout: 15 * time.Second, WriteTimeout: 90 * time.Second, IdleTimeout: 30 * time.Second}
+	srv := http.Server{Addr: ":8080", Handler: s.routes(), ReadTimeout: 15 * time.Second, WriteTimeout: 90 * time.Second, IdleTimeout: 30 * time.Second}
 	log.Fatal(srv.ListenAndServe())
 }
 

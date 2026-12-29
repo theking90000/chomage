@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"mime"
-	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -49,7 +48,7 @@ func (s server) routes() http.Handler {
 	for _, pattern := range []string{"GET /resources", "GET /resources/{version}/{kind}/{name}", "POST /preview", "POST /publish"} {
 		mux.HandleFunc(pattern, s.handle)
 	}
-	return mux
+	return http.NewCrossOriginProtection().Handler(mux)
 }
 
 func reply(w http.ResponseWriter, status int, data any) {
@@ -61,15 +60,6 @@ func reply(w http.ResponseWriter, status int, data any) {
 func (s server) handle(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	fail := func(status int, msg string) { reply(w, status, map[string]string{"error": msg}) }
-	// Reject browser requests and DNS rebinding through a local port-forward.
-	host, _, err := net.SplitHostPort(r.Host)
-	if err != nil {
-		host = r.Host
-	}
-	if (host != "localhost" && host != "127.0.0.1" && host != "::1") || r.Header.Get("Origin") != "" || r.Header.Get("Sec-Fetch-Site") != "" {
-		fail(403, "use a local Kubernetes port-forward")
-		return
-	}
 	ctx, cancel := context.WithTimeout(r.Context(), time.Minute)
 	defer cancel()
 	var req request

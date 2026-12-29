@@ -39,6 +39,20 @@ metadata:
     credentials.chomage.dev/ssh: {{ required "set credential to the writer Credential name" .Values.credential | quote }}
 type: Opaque
 ---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/instance: {{ $name }}
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -62,6 +76,9 @@ spec:
       containers:
         - name: git-editor
           image: {{ required "set image to the published Git Editor image" .Values.image | quote }}
+          ports:
+            - name: http
+              containerPort: 8080
           env:
             - name: GIT_SYNC
               value: {{ $sync | quote }}

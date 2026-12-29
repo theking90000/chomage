@@ -22,7 +22,7 @@ selects a Helm chart and its OCI manifest digest. Git Editor has its own image,
 chart and upgrade schedule. It can change independently of the operator.
 See [CI and publishing](ci/README.md).
 
-The first deployment would use two settings in `Package.spec.values`.
+The chart uses two settings in `Package.spec.values`.
 
 ```yaml
 gitSync: production
@@ -42,27 +42,14 @@ credential: production-write
   `known_hosts` and optional `password`. The app needs neither Secret API access
   nor an age identity. Revocation at the Git provider is separate work.
 
-### Next implementation steps
+### In-cluster access
 
-1. **Publish a reviewed edit.** Start with a library test against a local bare
-   remote. Use the existing session and diff. Bind review to repository, branch,
-   full base commit and exact changes. Recheck the target before publishing.
-   Create one child of the reviewed base in isolation and require the remote
-   tip to equal that base at push time. An ordinary push can recreate a deleted
-   branch or undo a rewind. A shared index can include unrelated staged edits.
-   Test those cases and verify the source checkout is untouched.
-2. **Serve requests.** Keep the proposed preview and publish operations
-   stateless. Fail on stale review, invalid input or rejected push. Report an
-   uncertain result if the response is lost. Leave retries, merging and renewed
-   approval to the caller. Keep credentials and diff contents out of logs.
-   Decide how callers authenticate and who may read or publish before exposing
-   an endpoint. The Go signature, HTTP routes and review representation remain
-   proposals.
-3. **Package and verify.** Publish a separate image and chart. Exercise a
-   reviewed Package digest change through GitSync and Flux, check the deployed
-   revision and verify that changing GitSync after preview invalidates review.
-   A successful push establishes publication alone.
+The [Git Editor application](../docs/applications/git-editor.md) serves HTTP through
+an internal Service. Kubernetes assigns the address and clients use Service DNS.
+The ServiceAccount grants access to the named GitSync. HTTP callers are
+unauthenticated in this release. Treat every client with network access as a
+repository writer.
 
-Later work includes provider-side credential rotation and revocation, then
-automatic chart digest updates in Git. Keep the [roadmap](../docs/roadmap.md)
-as the milestone list. No directory migration is planned.
+Preview and publish are stateless. The library checks the repository, branch,
+base commit and diff and requires the same tip at push time. A successful push
+establishes publication alone. Verify deployment separately through Flux.
