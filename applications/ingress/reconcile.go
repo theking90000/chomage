@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"maps"
@@ -154,6 +155,9 @@ func (p *pass) resolve(a *attachment, hosts map[string][]string) []site {
 			if err := p.certificate(&s); err != nil {
 				log.Print(err)
 				a.tlsIssue = "CertificateUnavailable"
+				if errors.Is(err, errAmbiguous) {
+					a.tlsIssue = "AmbiguousCertificate"
+				}
 			}
 		}
 		if len(rules) > 0 {
@@ -211,6 +215,7 @@ func (p *pass) run() (base.Result, error) {
 			unavailable[g.GetName()] = true
 		}
 	}
+	p.tlsIndex = p.discoverCertificates(existing)
 	hosts := map[string][]string{}
 	sites := map[string][]site{}
 	for _, a := range attachments {
@@ -226,7 +231,7 @@ func (p *pass) run() (base.Result, error) {
 	managed := map[string]*u.Unstructured{}
 	for _, edge := range slices.Sorted(maps.Keys(topology)) {
 		slices.Sort(hosts[edge])
-		gateway, err := p.ensure(gateways, "Gateway", edge, gatewaySpec(hosts[edge]))
+		gateway, err := p.ensure(gateways, "Gateway", edge, gatewaySpec(hosts[edge], p.tlsIndex.selected))
 		if err != nil {
 			log.Print(err)
 			waiting = true
@@ -268,6 +273,12 @@ func (p *pass) run() (base.Result, error) {
 				reason = "Pending"
 			}
 		}
+		if reason != "Programmed" {
+			// Retain the previous automatic request until the replacement reaches Envoy.
+			for _, h := range hosts[edge] {
+				p.keepAutomatic(h)
+			}
+		}
 		waiting = waiting || reason != "Programmed"
 		status["conditions"] = append(status["conditions"].([]any), conditions(gateway, old, "Programmed", reason, reason == "Programmed"))
 		if err := p.status(gateways, gateway, status); err != nil {
@@ -283,6 +294,9 @@ func (p *pass) run() (base.Result, error) {
 		}
 	}
 	for _, g := range []schema.GroupVersionResource{gateways, bindings, certificates} {
+		if g == certificates && p.tlsIndex.err != nil {
+			continue
+		}
 		if err := p.prune(g); err != nil {
 			if g == gateways {
 				return blocked, err

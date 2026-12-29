@@ -43,7 +43,7 @@ func TestEnvoy(t *testing.T) {
 	check(t, err)
 	defer listener.Close()
 	host := "app.example.com"
-	crt, key, err := cert.GenerateSelfSignedCertKey(host, []net.IP{net.ParseIP("127.0.0.1")}, nil)
+	crt, key, err := cert.GenerateSelfSignedCertKey("*.example.com", []net.IP{net.ParseIP("127.0.0.1")}, nil)
 	check(t, err)
 	pair, err := tls.X509KeyPair(crt, key)
 	check(t, err)
@@ -61,7 +61,10 @@ func TestEnvoy(t *testing.T) {
 	adsapi.RegisterAggregatedDiscoveryServiceServer(server, &ads{client: c, cache: snapshots, acks: &r.acks})
 	go server.Serve(listener)
 	b := backend{name: "test", targets: []object{{"endpoint": object{"address": socket("127.0.0.1", int32(port))}}}}
-	m := machine{"127.0.0.1": {{host: host, tls: true, cert: crt, key: key, rules: []rule{{path: "/", backends: []backend{b}, weights: []int32{1}}}}}}
+	m := machine{"127.0.0.1": {{host: host, secret: "shared/wildcard", tls: true, cert: crt, key: key, rules: []rule{{path: "/", backends: []backend{b}, weights: []int32{1}}}}}}
+	second := m["127.0.0.1"][0]
+	second.host = "another.example.com"
+	m["127.0.0.1"] = append(m["127.0.0.1"], second)
 	snapshot, err := m.snapshot("test")
 	check(t, err)
 	check(t, snapshots.SetSnapshot(t.Context(), "test", snapshot))
@@ -108,6 +111,15 @@ func TestEnvoy(t *testing.T) {
 			if string(data) == "routed" {
 				if !r.programmed("test") {
 					continue
+				}
+				other := &http.Client{Timeout: time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{ServerName: second.host, RootCAs: pool}}}
+				defer other.CloseIdleConnections()
+				req.Host = second.host
+				shared, err := other.Do(req)
+				check(t, err)
+				shared.Body.Close()
+				if shared.StatusCode != http.StatusOK || !shared.TLS.PeerCertificates[0].Equal(resp.TLS.PeerCertificates[0]) {
+					t.Fatal("second hostname did not use shared wildcard")
 				}
 				req, err := http.NewRequest("GET", "http://127.0.0.1/path", nil)
 				check(t, err)

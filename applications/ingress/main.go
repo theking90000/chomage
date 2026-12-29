@@ -46,6 +46,7 @@ var (
 	routes       = resource(group, "httproutes")
 	bindings     = resource("dns.chomage.dev", "dnsbindings")
 	certificates = resource("certs.chomage.dev", "certificates")
+	grants       = resource(group, "referencegrants")
 	services     = resource("", "services")
 	secrets      = resource("", "secrets")
 	endpoints    = resource("discovery.k8s.io", "endpointslices")
@@ -152,7 +153,7 @@ func main() {
 	go func() { log.Fatal(probe.ListenAndServe()) }()
 	cfg := controller.Config{Interval: 10 * time.Second, Timeout: 2 * time.Minute, Watches: []controller.Watch{
 		{Resource: edges}, {Resource: routes, GenerationOnly: true}, {Resource: services}, {Resource: endpoints},
-		{Resource: bindings}, {Resource: certificates, Namespace: ns}, {Resource: gateways, Namespace: ns, GenerationOnly: true},
+		{Resource: bindings}, {Resource: certificates}, {Resource: grants}, {Resource: gateways, Namespace: ns, GenerationOnly: true},
 	}}
 	if err := cfg.Run(ctx, r, watches); err != nil && ctx.Err() == nil {
 		log.Fatal(err)

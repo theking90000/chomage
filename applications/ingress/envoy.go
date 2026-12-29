@@ -37,6 +37,7 @@ type rule struct {
 }
 
 type site struct {
+	secret    string
 	host      string
 	rules     []rule
 	tls       bool
@@ -96,7 +97,7 @@ func secureChain(s site) object {
 	c["transport_socket"] = object{"name": "envoy.transport_sockets.tls", "typed_config": object{
 		"@type": typePrefix + "transport_sockets.tls.v3.DownstreamTlsContext",
 		"common_tls_context": object{"alpn_protocols": []string{"h2", "http/1.1"},
-			"tls_certificate_sds_secret_configs": []object{{"name": s.host, "sds_config": object{"ads": object{}, "resource_api_version": "V3"}}}},
+			"tls_certificate_sds_secret_configs": []object{{"name": s.secret, "sds_config": object{"ads": object{}, "resource_api_version": "V3"}}}},
 	}}
 	return c
 }
@@ -135,7 +136,7 @@ func (m machine) snapshot(node string) (*cache.Snapshot, error) {
 					continue
 				}
 				secure = append(secure, secureChain(s))
-				keys[s.host] = s
+				keys[s.secret] = s
 			}
 			for _, r := range s.rules {
 				for _, b := range r.backends {
@@ -164,9 +165,9 @@ func (m machine) snapshot(node string) (*cache.Snapshot, error) {
 			return nil, err
 		}
 	}
-	for _, host := range slices.Sorted(maps.Keys(keys)) {
-		s := keys[host]
-		if err := add(xds.SecretType, object{"name": host, "tls_certificate": object{
+	for _, name := range slices.Sorted(maps.Keys(keys)) {
+		s := keys[name]
+		if err := add(xds.SecretType, object{"name": name, "tls_certificate": object{
 			"certificate_chain": object{"inline_bytes": s.cert}, "private_key": object{"inline_bytes": s.key},
 		}}, &transport.Secret{}); err != nil {
 			return nil, err

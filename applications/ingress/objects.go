@@ -3,8 +3,6 @@ package main
 import (
 	"context"
 	"crypto/sha256"
-	"crypto/tls"
-	"encoding/base64"
 	"fmt"
 	"reflect"
 	"time"
@@ -21,8 +19,9 @@ const owner = "ingress.chomage.dev/managed"
 type pass struct {
 	*reconciler
 	context.Context
-	changed bool
-	wanted  map[schema.GroupVersionResource]map[string]bool
+	tlsIndex *certificateIndex
+	changed  bool
+	wanted   map[schema.GroupVersionResource]map[string]bool
 }
 
 func (p *pass) api(g schema.GroupVersionResource) dynamic.ResourceInterface {
@@ -131,37 +130,21 @@ func current(obj *u.Unstructured, reason string) bool {
 	return obj.GetGeneration() == gen && actual == reason
 }
 
-func (p *pass) certificate(s *site) error {
-	name := hostnameID(s.host)
-	obj, err := p.ensure(certificates, "Certificate", name, object{"secretName": name, "dnsNames": []any{s.host}})
-	if err != nil {
-		return err
-	}
-	if !current(obj, "Ready") {
-		return fmt.Errorf("waiting for Certificate/%s", name)
-	}
-	secret, err := p.api(secrets).Get(p, name, meta.GetOptions{})
-	if err != nil {
-		return err
-	}
-	data, _, _ := u.NestedStringMap(secret.Object, "data")
-	crt, _ := base64.StdEncoding.DecodeString(data["tls.crt"])
-	key, _ := base64.StdEncoding.DecodeString(data["tls.key"])
-	pair, err := tls.X509KeyPair(crt, key)
-	if err != nil || pair.Leaf == nil || time.Now().Before(pair.Leaf.NotBefore) || !time.Now().Before(pair.Leaf.NotAfter) || pair.Leaf.VerifyHostname(s.host) != nil {
-		return fmt.Errorf("invalid TLS Secret/%s for %s", name, s.host)
-	}
-	s.cert, s.key = crt, key
-	return nil
-}
-
-func gatewaySpec(hosts []string) object {
+func gatewaySpec(hosts []string, refs map[string]secretRef) object {
 	allowed := object{"namespaces": object{"from": "All"}, "kinds": []any{object{"group": group, "kind": "HTTPRoute"}}}
 	listeners := []any{object{"name": "http", "protocol": "HTTP", "port": int64(80), "allowedRoutes": allowed}}
 	for _, h := range hosts {
 		name := hostnameID(h)
+		ref := refs[h]
+		if ref.name == "" {
+			continue
+		}
+		target := object{"group": "", "kind": "Secret", "name": ref.name}
+		if ref.namespace != ns {
+			target["namespace"] = ref.namespace
+		}
 		listeners = append(listeners, object{"name": name, "hostname": h, "protocol": "HTTPS", "port": int64(443), "allowedRoutes": allowed, "tls": object{
-			"mode": "Terminate", "certificateRefs": []any{object{"group": "", "kind": "Secret", "name": name}},
+			"mode": "Terminate", "certificateRefs": []any{target},
 		}})
 	}
 	return object{"gatewayClassName": "chomage", "listeners": listeners}
