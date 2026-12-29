@@ -55,7 +55,11 @@ export function Security() {
           <b>New workstation?</b> Recover your keys with your private Git copy
           and master password. Back up app data separately.
         </p>
-        <Link prefetch={false} className="more" href="/docs/guides/access">
+        <Link
+          prefetch={false}
+          className="more"
+          href="/docs/resources/credentials.chomage.dev/identity"
+        >
           Recovery guide <Icon name="out" />
         </Link>
       </div>

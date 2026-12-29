@@ -10,29 +10,29 @@ export function Updates() {
   return (
     <section id="updates" aria-labelledby="release-title">
       <div className="wrap">
-        <Kicker number="07">With Flux</Kicker>
+        <Kicker number="07">Distributions</Kicker>
         <h2 id="release-title">
-          Your apps. <em>Your choice.</em>
+          One system. <em>Two roles.</em>
         </h2>
         <div className="editions" ref={ref} data-step={step}>
           <article>
             <Image
               width={887}
               height={887}
-              src="/images/story/site-release.webp"
+              src="/images/story/notebook.webp"
               alt=""
               unoptimized
             />
             <div>
-              <h3>Website</h3>
-              <p>Follow new releases</p>
+              <h3>chomage-k8s</h3>
+              <p>Manage your infrastructure</p>
               <span>
                 {
                   [
-                    "Version 1.0",
-                    "Update found",
-                    "Installing…",
-                    "Version 1.1 installed",
+                    "Reading resources",
+                    "Checking machines",
+                    "Applying settings…",
+                    "Settings verified",
                   ][step]
                 }
               </span>
@@ -42,14 +42,16 @@ export function Updates() {
             <Image
               width={886}
               height={887}
-              src="/images/story/album-release.webp"
+              src="/images/story/cluster.webp"
               alt=""
               unoptimized
             />
             <div>
-              <h3>Photos</h3>
-              <p>Keep a fixed version</p>
-              <span>{step === 0 ? "Version 1.0" : "1.1 available"}</span>
+              <h3>chomage-operator</h3>
+              <p>Maintain the operator and Flux</p>
+              <span>
+                {step === 0 ? "Reading resources" : "Checking the cluster"}
+              </span>
             </div>
           </article>
         </div>

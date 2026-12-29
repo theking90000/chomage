@@ -22,10 +22,17 @@ spec:
 
 In the example, the Machine and NetworkMember happen to have the same name. The fields link them. Each can belong to only one enrollment. Several machines can share `control`.
 
-## What can change?
+## Installation
 
-The distribution on your computer tries to reach Talos through the [Cluster](../chomage.dev/cluster.md)'s management connection. On a matching installation it can add peers and update supported settings without a reboot.
+```text
+TalosEnrollment "cedar-control"
+  +--> Machine "cedar"
+  +--> NetworkMember "cedar"
+  +--> TalosConfiguration "control"
+```
 
-If Talos does not answer and you supplied SSH access, Chomage can ask to inspect the machine. **Installing Talos erases the system disk and requires your approval.** A certificate mismatch stops the connection. Chomage does not try to reinstall the server to resolve that mismatch.
+For a new installation, supply [SSH access](../chomage.dev/machine.md) on the Machine. After installation, Chomage checks the server through the [Cluster](../chomage.dev/cluster.md)'s management connection. It can apply supported settings to an existing installation.
 
-[Check your server](../../guides/machines.md) · [API definition](../../../packages/talosenrollment/crds/talosenrollments.yaml)
+**Installing Talos permanently erases the system disk.** Back up your files and verify the machine and disk before approving installation. Permission to inspect the machine is separate from permission to erase it.
+
+[API definition](../../../packages/talosenrollment/crds/talosenrollments.yaml)

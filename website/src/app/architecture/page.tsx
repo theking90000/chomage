@@ -5,7 +5,7 @@ import { Kicker } from "@/components/Kicker";
 export const metadata = {
   title: "Architecture — Chomage",
   description:
-    "Meet the helpers behind your machines, private networks and apps.",
+    "Meet the agents behind your machines, private networks and apps.",
   alternates: { canonical: "/architecture" },
 };
 export default function Architecture() {
@@ -15,9 +15,9 @@ export default function Architecture() {
         label="Architecture"
         title="Meet the"
         accent="team."
-        text="Small helpers work together to look after your servers."
+        text="Independent agents work together to look after your servers."
         art="studio"
-        points={["Helpers", "Your server"]}
+        points={["Agents", "Your server"]}
       />
       <Gallery
         id="first"
@@ -45,9 +45,9 @@ export default function Architecture() {
       </Feature>
       <Feature
         number="03"
-        label="Your website"
-        title="One site. Two homes."
-        text="Each server runs a copy of your website. One private connection links them."
+        label="Your cluster"
+        title="One cluster. Two sites."
+        text="A server at home and a rented server share a private network and a cluster identity."
         scene="twins"
         tone="ice"
       >
@@ -62,12 +62,12 @@ export default function Architecture() {
         <div className="wrap">
           <div className="head spread">
             <div>
-              <Kicker number="04">Independence</Kicker>
-              <h2>Close your laptop.</h2>
+              <Kicker number="04">Distributions</Kicker>
+              <h2>Two distributions.</h2>
             </div>
             <p>
-              Set up the cluster from your computer. Kubernetes keeps your
-              services running while the Chomage operator looks after Flux.
+              One distribution manages your machines and network. The other
+              maintains Chomage and Flux inside Kubernetes.
             </p>
           </div>
           <div className="transfer">

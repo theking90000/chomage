@@ -31,14 +31,24 @@ Here `desk` starts the connection to `cedar`. Replace the example endpoint with 
 | --- | --- |
 | `network` | Name of the Network to join. |
 | `address` | One usable private address in that network, without a prefix length. |
-| `key` | Name of a [Credential](../credentials.chomage.dev/credential.md) containing a WireGuard private key in the text format produced by `wg genkey`. |
+| `key` | Name of a [Credential](../credentials.chomage.dev/credential.md) containing a WireGuard private key in base64 format. |
 | `endpoint` | Optional IPv4 address outside the network followed by a colon and port. |
 | `relay` | Set to `true` to forward traffic for two members that both lack endpoints. A relay needs an endpoint. |
 
 ## Connections
 
-Each member needs a distinct address and key. Endpoints must also be unique within the network. If several relays qualify, Chomage uses the one with the lowest private address.
+Each member needs a distinct address and key. Endpoints must also be unique within the network.
 
-Chomage needs to unlock every member's key to calculate the connections. It records the public key, the routes and their shared revision in `status`. Leave that section out of your files. A calculated route alone cannot tell you whether the server is online.
+```text
+Direct connection
 
-[Private networking](../../guides/network.md) · [API definition](../../../packages/network/crds/networkmembers.yaml)
+desk -----------------> cedar
+
+Connection through a relay
+
+desk ------> pine <------ cedar
+```
+
+When two members can only make outgoing connections, they can reach each other through a relay with a reachable endpoint.
+
+[API definition](../../../packages/network/crds/networkmembers.yaml)

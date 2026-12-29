@@ -2,6 +2,16 @@
 
 A TalosConfiguration describes a role that one or more servers can share. Each server gets its own name and address through a [TalosEnrollment](talos-enrollment.md).
 
+```text
+           Cluster "grove"
+             ^         ^
+             |         |
+          control    worker
+             ^         ^
+             |         |
+           cedar      pine
+```
+
 ## Control plane
 
 This role manages the cluster and runs etcd. On a single server it can also run your services.
@@ -44,4 +54,4 @@ spec:
 
 You can initially leave out both `etcd` and `kubernetes`. Removing these settings later does not uninstall an existing cluster.
 
-[Running services](../../guides/cluster.md) · [API definition](../../../packages/talos/crds/talosconfigurations.yaml)
+[API definition](../../../packages/talos/crds/talosconfigurations.yaml)

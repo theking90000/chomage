@@ -1,23 +1,68 @@
 # Chomage
 
-Chomage helps you manage the servers you use for self-hosting. You describe the setup you want. Chomage checks what is already there, makes the changes it can and tells you what still needs your attention.
+Chomage is a multi-agent system that continuously reconciles your infrastructure with the state you describe.
 
-## Suppose you want to host your photos
+You can treat machines in different places as a single installation. For example, a server at home and a rented server can share a private network and belong to the same cluster.
 
-You have a laptop and a rented server. You want your family to reach the photo library even when your laptop is off.
+```text
+              Cluster "grove"
+       +---------------------------+
+       |                           |
+       |    cedar          pine    |
+       |   at home        rented   |
+       |      |              |     |
+       +------|--------------|-----+
+              |              |
+       -------+--------------+------
+           Private network "home"
+```
 
-You can use Chomage from your laptop to prepare the server. It can install **Talos Linux**, the server's operating system, and set up **Kubernetes**, which runs the services you install. Chomage uses a private, encrypted connection to manage the server.
+The cluster tells you which machines work together. The network tells you how they reach one another. Each has its own description, so a connection to the network can also belong to a machine outside the cluster.
 
-You choose the photo service, install it, decide who can reach it and arrange backups. Once the service is running, you can close your laptop.
+## One description, several agents
 
-## How do I describe my setup?
+A **resource** describes one part of your infrastructure. An **agent** looks after a particular condition. Several agents can use the same resource for different purposes.
 
-Give each part a name. You might call your server `cedar` and your network `home`. Then you can say that `cedar` should join `home`. If you add another server, you can refer to the same network by name.
+For example, you give a server a private address once. The agent responsible for the network uses it to work out how other machines can reach the server. The agent responsible for the server uses that information to configure its connections.
 
-Chomage calls each description a **resource**. The [resource API](resources/README.md) shows how to write them and which choices are available.
+```text
+       Your description
+              |
+              v
+       Network members
+              |
+              v
+        Network agent
+              |
+              v
+    Connections for each member
+              |
+              v
+       Enrollment agent <---- Machine and role
+              |
+              v
+        Actual server
+```
 
-## Where do I start?
+## Reconciliation
 
-- [Compare the distributions](distributions.md) to see what runs on your computer and what runs on the server.
-- [Check your machine](guides/machines.md) before you install anything. Installing Talos erases the system disk.
-- [See what changes](changes.md) when you add a second server.
+Each agent compares what you want with what it can observe. It corrects differences within its authority and checks the result. This is called **reconciliation**.
+
+```text
+    Desired state
+          |
+          v
+        Compare <----- Observe
+          |               ^
+          +-- differs --> Act
+          |
+          +-- matches --> Done
+```
+
+A server that stops responding may still be configured correctly. If an agent cannot verify its state, it reports what remains uncertain. Other agents can continue work that does not depend on that server.
+
+## Putting the system together
+
+See [Agents and packages](packages.md) for how responsibilities fit together. [Distributions](distributions.md) select which agents work together and which resources they can see.
+
+The [resource API](resources/README.md) describes each part of the system, the choices you can make and how to connect them by name.

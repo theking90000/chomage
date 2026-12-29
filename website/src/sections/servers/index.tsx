@@ -85,14 +85,14 @@ function Requirements() {
         <div>
           <div className="requirementsInner">
             <p>
-              Start with a VPS or another machine running Debian.{" "}
+              Describe a physical server or a virtual machine.{" "}
               <strong>Back up your files first.</strong> Installing Talos erases
               the system disk.
             </p>
             <Link
               prefetch={false}
               className="more"
-              href="/docs/guides/machines"
+              href="/docs/resources/talos.chomage.dev/talos-enrollment"
             >
               Setup guide <Icon name="out" />
             </Link>

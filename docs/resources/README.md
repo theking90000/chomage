@@ -2,6 +2,28 @@
 
 A resource describes one part of your setup. The API is the set of names and fields Chomage understands. You can read the examples here without knowing a programming language.
 
+## How resources fit together
+
+An arrow points to a resource named by the one on its left. Start with an enrollment to see how a server gets its role and address.
+
+```text
+TalosEnrollment
+  |
+  +--> Machine
+  |      +--> Credential
+  |
+  +--> NetworkMember
+  |      +--> Network
+  |      +--> Credential
+  |
+  +--> TalosConfiguration
+         +--> Cluster
+         +--> EtcdConfiguration
+         +--> KubernetesConfiguration
+```
+
+Several machines can use the same configuration. Each has its own enrollment and network member.
+
 ## Reading an example
 
 ```yaml
@@ -9,17 +31,22 @@ apiVersion: chomage.dev/v1
 kind: Machine
 metadata:
   name: cedar
-spec: {}
+spec:
+  provisioning:
+    ssh:
+      address: 192.0.2.10
+      user: root
+      key: cedar-ssh
 ```
 
-This says “I have a machine called cedar.” The format is called YAML. Indentation shows which details belong together.
+This example names a server `cedar` and tells Chomage how to reach it for installation. The format is called YAML. Indentation shows which settings belong together.
 
 | Field | Meaning |
 | --- | --- |
 | `apiVersion` | Which set of definitions to use. Copy it from the example for that kind. |
 | `kind` | What you are describing. |
 | `metadata.name` | The name other resources use to refer to it. |
-| `spec` | Your choices for this resource. Here `{}` means no extra settings. |
+| `spec` | Settings for this resource. Here they describe the SSH connection. |
 
 Every kind listed here applies across the whole inventory, the collection of resources for one setup. Leave out `metadata.namespace`. Names must be unique within a kind. A Machine and a NetworkMember can both be called `cedar`.
 
@@ -60,9 +87,3 @@ The examples describe one setup. Replace the sample addresses, keys, cluster ide
 
 - [TalosConfiguration](talos.chomage.dev/talos-configuration.md) defines a role you can share across servers.
 - [TalosEnrollment](talos.chomage.dev/talos-enrollment.md) assigns a role and a network member to a particular server.
-
-## Following a name
-
-Start at [TalosEnrollment](talos.chomage.dev/talos-enrollment.md). Its `machine` field names the Machine, `configuration` names the TalosConfiguration and `network.member` names the NetworkMember. You can change a shared setting in one place. Check who uses it first.
-
-The [distribution on your computer](../distributions.md) reads committed `.yaml` and `.yml` files throughout the repository. Keep one description per resource. You can put several in the same file with `---` between them. Check the spelling of `apiVersion` and `kind` carefully. Chomage can skip types it does not recognize.

@@ -1,29 +1,59 @@
 # Distributions
 
-A **distribution** is a selection of Chomage features packaged together for a particular job. Chomage comes with two. You can start with just the one on your computer.
+A distribution brings together a set of agents and gives them an environment in which to work. The same packages can be used in different distributions.
+
+Chomage includes two distributions. Each has its own source of information and its own responsibilities.
 
 ## From your computer
 
-Use **chomage-k8s** to prepare your first server. It can set up a private network, install Talos Linux and bring up a Kubernetes cluster. A **cluster** is a group of machines managed together. It can start with one server.
+**chomage-k8s** can prepare and maintain an installation starting with existing machines. It reads a saved version of your descriptions from a local Git repository. Git lets you keep the history of those descriptions.
 
-You describe your setup in text files. Git keeps track of the folder where you store them. That folder is your **repository**. Each saved version is called a **commit**. You choose which version Chomage should use.
+```text
+    Local Git repository
+             |
+             v
+       chomage-k8s
+             |
+             +--> Private connections
+             +--> Talos machines
+             +--> Kubernetes cluster
+             +--> Optional operator
+```
 
-Chomage checks your servers against that version, makes the changes it can and stops. When you want to add a machine or change the network, use this distribution again.
+This distribution checks the selected setup, makes the changes it can and stops. You choose when to use it again.
 
-## Inside your cluster
+## Inside Kubernetes
 
-You can also ask the first distribution to install **chomage-operator**. This distribution stays in Kubernetes and checks its own installation regularly. It keeps the Chomage resource types available there and looks after [Flux](guides/cluster.md#what-flux-adds), a tool that can deliver applications from Git.
+**chomage-operator** runs continuously in a cluster. It reads resources from Kubernetes and maintains its own installation, the Chomage resource definitions and [Flux](resources/operator.chomage.dev/operator.md#flux).
 
-The operator reads what is in Kubernetes. It does not read your laptop's files, install machines or change their private network.
+```text
+      Kubernetes API
+          |      ^
+          v      |
+     chomage-operator
+          |
+          +--> Operator installation
+          +--> Resource definitions
+          +--> Flux
+```
 
-## Can I close my laptop?
+## Using both
 
-Yes. Once setup is complete, the server and its services keep running. The operator is optional.
+An [Operator](resources/operator.chomage.dev/operator.md) resource describes the distribution you want in the cluster. Both distributions understand it.
 
-| What you want to do | What you need |
-| --- | --- |
-| Add another server or change the network | The distribution on your computer |
-| Keep Chomage and Flux installed in Kubernetes | The operator in the cluster |
-| Have the cluster follow changes in a Git repository | A separate connection between Flux and that repository |
+```text
+      chomage-k8s
+           |
+           | installs
+           v
+    +-----------------------+
+    | Kubernetes cluster    |
+    |                       |
+    |  Operator resource    |
+    |          |            |
+    |          v            |
+    |  chomage-operator     |
+    +-----------------------+
+```
 
-See [how changes take effect](changes.md) when you edit your setup.
+Installing the operator delegates the work shown inside the cluster. Machine enrollment and private network configuration remain with **chomage-k8s**.

@@ -56,8 +56,8 @@ export default function Packages() {
         title="What would you build?"
         variant="places"
         items={[
-          ["house", "A home server", "Keep family photos close to home."],
-          ["router", "A private network", "Reach home from your laptop."],
+          ["house", "A home server", "Start with one machine."],
+          ["router", "A private network", "Link machines across sites."],
           ["cluster", "A cluster", "Manage several servers from one place."],
         ]}
       />

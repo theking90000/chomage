@@ -24,12 +24,12 @@ Replace the entire example block with your protected identity. The dots stand fo
 
 **With `none`, anyone who can read the file, repository history or inventory can use the private key.**
 
-## When asked for a passphrase
+## Protecting access
 
-Enter the passphrase to unlock this identity for the current run. Press Enter to skip it and continue with any other identities. A wrong passphrase blocks the work that depends on unlocking identities.
+```text
+Passphrase --> Identity --> Credential
+```
 
-If `CHOMAGE_IDENTITY_personal` is set, Chomage uses its value instead of asking. The part after `CHOMAGE_IDENTITY_` must match the name exactly. An empty value skips the identity.
+Keep your passphrase and a recoverable copy of your identity somewhere you can reach independently of the cluster. A new identity cannot unlock credentials encrypted only for the original key.
 
-The in-cluster distribution does not prompt for passphrases. See [Operator](../operator.chomage.dev/operator.md) for its optional key.
-
-[Access and backups](../../guides/access.md) · [API definition](../../../packages/identity/crds/identities.yaml)
+[API definition](../../../packages/identity/crds/identities.yaml)

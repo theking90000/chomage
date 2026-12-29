@@ -25,15 +25,16 @@ spec:
 
 Choose separate ranges for pods, services, WireGuard and the machines' existing networks. For both IPv4 and IPv6, put one range of each type in each list, in the same order.
 
-## What belongs in the credential?
+## Shared settings
 
-Keep these entries from the Talos secrets bundle together in one YAML document, preserving the original nesting under `certs` and `secrets`.
+```text
+Control plane --+
+                +--> KubernetesConfiguration
+Worker ---------+              |
+                               v
+                    Kubernetes credentials
+```
 
-- `certs.k8s` and `certs.k8saggregator` each contain a certificate and signing key.
-- `certs.k8sserviceaccount.key` signs service account tokens.
-- `secrets.bootstraptoken` lets new nodes join.
-- `secrets.secretboxencryptionsecret` protects Kubernetes Secrets stored in etcd.
-
-Keep the Talos and etcd authorities in their own Credentials. Preserve the original encryption key with your recovery material. A new key cannot read old backups encrypted with the previous one.
+The cluster uses these credentials to identify its members, sign tokens and protect data stored in etcd. Keep the original encryption key with your backups.
 
 [TalosConfiguration](../talos.chomage.dev/talos-configuration.md) · [API definition](../../../packages/kubernetes/crds/kubernetesconfigurations.yaml)

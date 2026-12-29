@@ -1,6 +1,6 @@
 # Operator
 
-An Operator asks Chomage to keep a distribution running inside Kubernetes. It is optional. Your services can keep running without it.
+An Operator asks Chomage to keep a distribution running inside Kubernetes.
 
 **The operator has full administrative access to the cluster.** Choose an image you trust. Use an exact image digest if you want to control precisely which build runs.
 
@@ -20,14 +20,18 @@ spec:
 
 ## Installation
 
-Declare at most one Operator. The distribution on your computer needs a single Kubernetes cluster it can reach through the declared control planes. It installs the operator in `chomage-system` and checks that one up-to-date copy is available.
+One Operator describes the installation for a cluster. Changing its image selects a new build. Removing the declaration leaves the installation in place.
 
-The operator maintains its installation and [Flux](../../guides/cluster.md#what-flux-adds). Changing the declared image requests an update. Removing the declaration does not uninstall the operator.
+Only supply an identity if you intend to share that key with the cluster. Removing the reference later leaves the stored key in Kubernetes.
 
-## Optional identity
+## Flux
 
-If supplied, the distribution on your computer unlocks the Credential and stores the private key in the Kubernetes Secret `chomage-identity`. Kubernetes makes the key available to the operator as a file. Anyone who can read that Secret has the key.
+Flux can keep selected resources in Kubernetes in sync with a Git repository. You choose the repository, grant access and select the files to follow separately.
 
-The current in-cluster distribution does not use this key to unlock your other Credentials. Leaving out `identity` avoids copying it into Kubernetes. Removing the setting later stops supplying the file but leaves the Secret in the cluster.
+```text
+Operator --> installs Flux
+
+Repository --> Flux --> Kubernetes
+```
 
 [Distributions](../../distributions.md) · [API definition](../../../packages/operator/crds/operators.yaml)

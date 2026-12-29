@@ -66,13 +66,13 @@ export default function Home() {
       <Gallery
         id="apps"
         number="04"
-        label="Applications"
-        title="Make room for your favorites."
+        label="Clusters"
+        title="One cluster across sites."
         variant="pastimes"
         items={[
-          ["camera", "Your photos", "Share an album with family."],
-          ["tape", "Your music", "Take your collection anywhere."],
-          ["web", "Your website", "Open it up to the world."],
+          ["house", "At home", "Start with one server."],
+          ["rack", "Off site", "Add a rented machine."],
+          ["cluster", "Together", "Give each server a role."],
         ]}
       />
       <Feature
@@ -80,7 +80,7 @@ export default function Home() {
         number="05"
         label="Configuration"
         title="One plan. Every change."
-        text="Keep your setup in a private Git repository and see how it evolved."
+        text="Describe your machines, their roles and the network they share."
         scene="timeline"
       >
         <Art name="history" />

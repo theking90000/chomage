@@ -94,7 +94,7 @@ function UpdateSteps({ active, paused }: { active: boolean; paused: boolean }) {
         <span className="micro">
           Step {selected + 1} of {stages.length}
         </span>
-        <Link prefetch={false} className="more" href="/docs/changes">
+        <Link prefetch={false} className="more" href="/docs/packages">
           How changes work <Icon name="out" />
         </Link>
       </div>

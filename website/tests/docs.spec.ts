@@ -6,15 +6,15 @@ test("follow the system guide to a distribution and its setup", async ({
   await page.goto("/");
   await page.getByRole("link", { name: "Read the docs" }).click();
   const article = page.locator("article");
-  await article
-    .getByRole("link", { name: "Compare the distributions" })
-    .click();
+  await article.getByRole("link", { name: "Distributions" }).click();
   await expect(page).toHaveURL(/\/docs\/distributions$/);
   await expect(article).toContainText("chomage-k8s");
   await expect(article).toContainText("chomage-operator");
   await article.getByRole("link", { name: "Flux" }).click();
-  await expect(page).toHaveURL(/\/docs\/guides\/cluster#what-flux-adds$/);
-  await expect(page.locator("#what-flux-adds")).toBeInViewport();
+  await expect(page).toHaveURL(
+    /\/docs\/resources\/operator\.chomage\.dev\/operator#flux$/,
+  );
+  await expect(page.locator("#flux")).toBeInViewport();
 });
 
 test("search a resource, check its schema and follow a reference", async ({

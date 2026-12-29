@@ -6,7 +6,7 @@ import { Technologies } from "./Technologies";
 const layers = [
   {
     href: "#apps",
-    label: "Applications",
+    label: "Clusters",
     x: 347,
     y: 123,
     lead: "400 70H480",
@@ -78,8 +78,8 @@ export function Hero() {
             Your stack, <span>in sync.</span>
           </h1>
           <p>
-            Connect your servers over a private network and set up Kubernetes
-            for your favorite apps.
+            Describe your infrastructure. Chomage agents keep your machines,
+            networks and clusters in sync.
           </p>
           <div className="actions row">
             <a className="btn" href="#cluster">
