@@ -16,7 +16,10 @@ import (
 // Review identifies the destination and exact patch shown to the caller.
 // The diff may contain sensitive values.
 type Review struct {
-	URL, Branch, Base, Diff string
+	URL    string `json:"url"`
+	Branch string `json:"branch"`
+	Base   string `json:"base"`
+	Diff   string `json:"diff"`
 }
 
 // Branch is a private in-memory checkout for one publication attempt.
@@ -70,6 +73,9 @@ func (b *Branch) preview() (Review, object.Changes, error) {
 	return Review{b.url, b.name, b.commit.String(), string(diff)}, changes, nil
 }
 
+// ErrReview indicates that the caller must review the changes again.
+var ErrReview = errors.New("expected a matching nonempty review")
+
 // Publish commits only the reviewed blobs. A push error returns the candidate
 // hash so the caller can check the remote before deciding what to do next.
 func (b *Branch) Publish(ctx context.Context, reviewed Review, message string, author object.Signature) (string, error) {
@@ -81,7 +87,7 @@ func (b *Branch) Publish(ctx context.Context, reviewed Review, message string, a
 		return "", err
 	}
 	if current.Diff == "" || reviewed != current {
-		return "", errors.New("expected a matching nonempty review")
+		return "", ErrReview
 	}
 
 	repo := b.repo
