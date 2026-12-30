@@ -49,10 +49,9 @@ func main() {
 		flux.New(),
 		consumers,
 	})
-	// Both writers apply full Talos configurations. Keep the existing lease
-	// across rolling upgrades and run their passes serially under one leader.
+	// Both writers apply full Talos configurations. Run them serially under one leader.
 	writers := compose.Group{firewall.New(), storagepool.New()}
-	if err := election.Start(ctx, "chomage-system", "chomage-firewall", incluster.New(writers)); err != nil {
+	if err := election.Start(ctx, "chomage-system", "chomage-talos", incluster.New(writers)); err != nil {
 		log.Fatal(err)
 	}
 	if err := runner.RunContinuously(ctx, root, 30*time.Second, 5*time.Minute); err != nil && ctx.Err() == nil {
