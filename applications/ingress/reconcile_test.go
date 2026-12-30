@@ -44,6 +44,12 @@ func client() *fake.FakeDynamicClient {
 }
 
 func TestLateAPIsAndOverlappingEdges(t *testing.T) {
+	for _, failure := range []string{"Edge discovery", "Gateway read"} {
+		t.Run(failure, func(t *testing.T) { testRevocationDuringOutage(t, failure == "Gateway read") })
+	}
+}
+
+func testRevocationDuringOutage(t *testing.T, gatewayFailure bool) {
 	c := client()
 	ctx := t.Context()
 	missing := map[string]bool{"edges": true, "certificates": true, "dnsbindings": true}
@@ -199,7 +205,23 @@ func TestLateAPIsAndOverlappingEdges(t *testing.T) {
 	before, err := r.cache.GetSnapshot("vps")
 	check(t, err)
 	check(t, c.Resource(grants).Namespace("shared").Delete(ctx, "allow", meta.DeleteOptions{}))
-	run()
+	if gatewayFailure {
+		// Discovery succeeds, but a later API error prevents normal publication.
+		delete(missing, "edges")
+		failRead := true
+		c.PrependReactor("get", "gateways", func(kt.Action) (bool, runtime.Object, error) {
+			if failRead {
+				return true, nil, apierrors.NewServiceUnavailable("Gateway read unavailable")
+			}
+			return false, nil, nil
+		})
+		if _, err := r.Reconcile(ctx); !apierrors.IsServiceUnavailable(err) {
+			t.Fatalf("expected Gateway error, got %v", err)
+		}
+		failRead = false
+	} else {
+		run()
+	}
 	verify("vps", 2, 0, 1)
 	verify("storage", 2, 1, 2)
 	after, err := r.cache.GetSnapshot("vps")

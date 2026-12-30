@@ -192,9 +192,11 @@ func (p *pass) resolve(a *attachment, hosts map[string][]string) ([]site, error)
 
 func (r *reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 	p := &pass{reconciler: r, Context: ctx, wanted: map[schema.GroupVersionResource]map[string]bool{}}
+	// Withdraw revoked access before unrelated API calls can block publication.
+	revokeErr := r.revokeServices(ctx)
 	result, err := p.run()
-	if err != nil || p.retry != nil {
-		return base.Result{}, errors.Join(err, p.retry)
+	if err := errors.Join(revokeErr, err, p.retry); err != nil {
+		return base.Result{}, err
 	}
 	if p.changed {
 		return base.Result{State: base.Pending}, nil
@@ -202,7 +204,7 @@ func (r *reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 	return result, nil
 }
 
-// Discovery outages freeze placement. Recheck only previously allowed
+// Keep placement unchanged. Recheck only previously allowed
 // references, without opening new listeners or resolving new endpoints.
 func (r *reconciler) revokeServices(ctx context.Context) error {
 	refs := map[serviceRef][]*backend{}
@@ -221,6 +223,7 @@ func (r *reconciler) revokeServices(ctx context.Context) error {
 		}
 	}
 	var retry error
+	changed := false
 	for ref, backends := range refs {
 		err := r.authorizeService(ctx, ref.source, ref.target, ref.name)
 		if err == nil {
@@ -230,12 +233,15 @@ func (r *reconciler) revokeServices(ctx context.Context) error {
 			retry = errors.Join(retry, err)
 			continue
 		}
+		changed = true
 		log.Printf("withdraw Service reference from %s: %v", ref.source, err)
 		for _, b := range backends {
 			*b = backend{name: invalidBackend, filters: b.filters}
 		}
 	}
-	// Retry a failed publication even if the cached entries are already denied.
+	if !changed {
+		return retry
+	}
 	return errors.Join(retry, r.publishMachines(ctx, r.previous))
 }
 
@@ -261,11 +267,10 @@ func (p *pass) run() (base.Result, error) {
 	}
 	list, err := p.api(edges).List(p, meta.ListOptions{})
 	if err != nil {
-		revokeErr := p.revokeServices(p)
 		if apierrors.IsNotFound(err) {
-			return base.Result{State: base.Blocked, Message: "waiting for the Edge API"}, revokeErr
+			return base.Result{State: base.Blocked, Message: "waiting for the Edge API"}, nil
 		}
-		return blocked, errors.Join(fmt.Errorf("list edges.edge.chomage.dev/v1: %w", err), revokeErr)
+		return blocked, fmt.Errorf("list edges.edge.chomage.dev/v1: %w", err)
 	}
 	topology := map[string][]address{}
 	for i := range list.Items {

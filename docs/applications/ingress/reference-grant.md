@@ -111,7 +111,8 @@ references need no grant. Removing the last matching grant sets
 `ResolvedRefs=False` with reason `RefNotPermitted` on reconciliation.
 The denied backend's share of traffic receives HTTP 500.
 
-If Edge discovery becomes unavailable, Ingress keeps the last published
-listeners and rechecks their cross-namespace Service grants. Revocation
-still withdraws the affected backend. New grants take effect after discovery
-recovers. Route status updates also wait for discovery to recover.
+Ingress rechecks published cross-namespace Service grants before looking
+up Edges, Gateways or routes. When it observes a revocation, it withdraws
+the affected backend even if a later API call fails. Unrelated listeners
+keep their previous configuration during an outage. New grants and route
+status updates require the normal reconciliation pass to succeed.
