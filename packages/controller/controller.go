@@ -114,16 +114,20 @@ func (w Watch) watchOnce(ctx context.Context, api dynamic.ResourceInterface, cha
 		return err
 	}
 	defer stream.Stop()
-	// A resource may already have changed while the stream was down or
-	// before its CRD was served. Re-read once when access returns.
+	// A watch can open and immediately fail. Give a quiet stream a second
+	// before re-reading state missed during the gap. A change covers it too.
+	var reconnect <-chan time.Time
 	if reconnecting {
-		notify(changes)
+		reconnect = time.After(time.Second)
 	}
 	revisions := make(map[types.UID]string)
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case <-reconnect:
+			reconnect = nil
+			notify(changes)
 		case event, ok := <-stream.ResultChan():
 			if !ok {
 				return nil
@@ -135,6 +139,7 @@ func (w Watch) watchOnce(ctx context.Context, api dynamic.ResourceInterface, cha
 				if !w.changed(event, revisions) {
 					continue
 				}
+				reconnect = nil
 				notify(changes)
 			}
 		}
