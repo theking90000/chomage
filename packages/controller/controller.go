@@ -53,6 +53,9 @@ type Watch struct {
 	// Revision selects the non-sensitive fields that matter for modifications.
 	// Use instead of GenerationOnly for dependencies such as Node addresses.
 	Revision func(*unstructured.Unstructured) string
+	// IgnoreEmptyRevision filters out objects whose Revision returns "".
+	// Leaving the selection wakes once, like a deletion.
+	IgnoreEmptyRevision bool
 	// GenerationOnly suppresses repeated modifications at the same generation.
 	// The first observation on each connection always wakes the reconciler.
 	GenerationOnly bool
@@ -154,27 +157,34 @@ func notify(changes chan<- struct{}) {
 }
 
 // Remember only the selected revision for this connection. The first
-// observation after reconnect always wakes the reconciler.
+// matching observation after reconnect always wakes the reconciler.
 func (w Watch) changed(event watch.Event, revisions map[types.UID]string) bool {
 	if !w.GenerationOnly && w.Revision == nil {
 		return true
 	}
 	obj, ok := event.Object.(*unstructured.Unstructured)
-	if !ok || obj.GetUID() == "" {
+	if !ok {
 		return true
 	}
 	id := obj.GetUID()
-	if event.Type == watch.Deleted {
-		delete(revisions, id)
-		return true
-	}
+	old, seen := revisions[id]
 	var revision string
 	if w.Revision != nil {
 		revision = w.Revision(obj)
 	} else {
 		revision = strconv.FormatInt(obj.GetGeneration(), 10)
 	}
-	old, seen := revisions[id]
+	if w.IgnoreEmptyRevision && revision == "" {
+		delete(revisions, id)
+		return seen
+	}
+	if event.Type == watch.Deleted {
+		delete(revisions, id)
+		return true
+	}
+	if id == "" {
+		return true
+	}
 	revisions[id] = revision
 	return event.Type == watch.Added || !seen || old != revision
 }

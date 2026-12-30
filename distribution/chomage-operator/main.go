@@ -73,6 +73,9 @@ func main() {
 		Timeout:         5 * time.Minute,
 		Watches:         slices.Concat(chart.Watches(), flux.Watches(), gitsync.Watches(), credentials.Watches()),
 	}
+	if os.Getenv("CHOMAGE_IDENTITY_FILE") != "" {
+		config.Watches = append(config.Watches, secrets.Watches()...)
+	}
 	if err := config.Run(ctx, root, watches); err != nil && ctx.Err() == nil {
 		log.Fatal(err)
 	}

@@ -11,6 +11,7 @@ import (
 	"github.com/theking90000/chomage/packages/flux"
 	"github.com/theking90000/chomage/packages/kubernetes"
 	"github.com/theking90000/chomage/packages/resources/server"
+	"github.com/theking90000/chomage/packages/secrets"
 )
 
 // Release access before rechecking Git and identity, even when either
@@ -57,7 +58,7 @@ func (t *watchedTarget) listen(ctx context.Context) {
 	defer client.Close()
 	config := controller.Config{
 		WakeOnReconnect: true,
-		Watches:         slices.Concat(chart.Watches(), flux.Watches()),
+		Watches:         slices.Concat(chart.Watches(), flux.Watches(), secrets.Watches()),
 	}
 	stop := config.Listen(ctx, client, t.changes)
 	defer stop()

@@ -18,6 +18,17 @@ type observation func(context.Context) (base.Result, error)
 func (f observation) Reconcile(ctx context.Context) (base.Result, error) { return f(ctx) }
 
 func TestManagedReleaseWakesBootstrap(t *testing.T) {
+	testManagedEvent(t, "/apis/helm.toolkit.fluxcd.io/v2/namespaces/chomage-system/helmreleases",
+		`{"type":"MODIFIED","object":{"apiVersion":"helm.toolkit.fluxcd.io/v2","kind":"HelmRelease","metadata":{"name":"example"},"status":{"observedGeneration":1}}}`)
+}
+
+func TestAnnotatedSecretWakesBootstrap(t *testing.T) {
+	testManagedEvent(t, "/api/v1/secrets",
+		`{"type":"ADDED","object":{"apiVersion":"v1","kind":"Secret","metadata":{"uid":"example","annotations":{"credentials.chomage.dev/token":"example"}}}}`)
+}
+
+func testManagedEvent(t *testing.T, path, event string) {
+	t.Helper()
 	closed := make(chan struct{})
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("watch") != "true" {
@@ -26,9 +37,9 @@ func TestManagedReleaseWakesBootstrap(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
-		if r.URL.Path == "/apis/helm.toolkit.fluxcd.io/v2/namespaces/chomage-system/helmreleases" {
+		if r.URL.Path == path {
 			defer close(closed)
-			fmt.Fprintln(w, `{"type":"MODIFIED","object":{"apiVersion":"helm.toolkit.fluxcd.io/v2","kind":"HelmRelease","metadata":{"name":"example"},"status":{"observedGeneration":1}}}`)
+			fmt.Fprintln(w, event)
 		}
 		w.(http.Flusher).Flush()
 		<-r.Context().Done()
@@ -68,6 +79,6 @@ current-context: test
 	select {
 	case <-closed:
 	case <-ctx.Done():
-		t.Fatal("release watch still open after retry")
+		t.Fatal("watch still open after retry")
 	}
 }
