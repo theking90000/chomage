@@ -34,6 +34,55 @@ func (c reconciler) get(ctx context.Context, r resource, name string) (*object, 
 	return o, err
 }
 
+// A retained volume outlives its claim and class. A pool name alone
+// cannot identify a replacement. Older PVs need a surviving pool link.
+func usesPool(pv, p *object) bool {
+	a := pv.GetAnnotations()
+	id := a[owner]
+	if id == "" || pv.GetName() != "pvc-"+id || a["pv.kubernetes.io/provisioned-by"] != provisioner {
+		return false
+	}
+	if uid := a[poolUID]; uid != "" {
+		return uid == string(p.GetUID())
+	}
+	return field(p, "metadata", "annotations", reservation+id) != "" || slices.Contains(p.GetFinalizers(), provisioner+"/consumer-"+id)
+}
+
+func (c reconciler) protect(ctx context.Context, p *object, pvs map[string]*object) (base.Result, error) {
+	annotations := p.GetAnnotations()
+	root := field(p, "status", "mountPath")
+	for name, pv := range pvs {
+		if !usesPool(pv, p) {
+			continue
+		}
+		id := pv.GetAnnotations()[owner]
+		held := slices.Contains(p.GetFinalizers(), provisioner+"/consumer-"+id)
+		relative, reserved := annotations[reservation+id]
+		if p.GetDeletionTimestamp() != nil && !held {
+			return blocked("Cannot restore consumer hold during deletion for PV/" + name)
+		}
+		if root != "" {
+			dir, ok := strings.CutPrefix(field(pv, "spec", "local", "path"), root+"/")
+			if !ok || !config.ValidPath(dir) {
+				return blocked("Check mount path for PV/" + name)
+			}
+			relative = dir
+		}
+		if held && reserved && annotations[reservation+id] == relative {
+			continue
+		}
+		live, err := c.get(ctx, volumes, name)
+		if err != nil {
+			return base.Result{}, err
+		}
+		if live == nil || live.GetUID() != pv.GetUID() || live.GetResourceVersion() != pv.GetResourceVersion() {
+			return pending, nil
+		}
+		return c.reserve(ctx, p, id, relative)
+	}
+	return done, nil
+}
+
 // Reserve the directory and protect the mount in one optimistic write.
 // Competing controllers must re-read every reservation after a conflict.
 func (c reconciler) reserve(ctx context.Context, p *object, id string, value any) (base.Result, error) {
@@ -49,7 +98,7 @@ func (c reconciler) reserve(ctx context.Context, p *object, id string, value any
 	return pending, err
 }
 
-func (c reconciler) provision(ctx context.Context, pvc, sc *object) (base.Result, error) {
+func (c reconciler) provision(ctx context.Context, pvc, sc *object, pvs map[string]*object) (base.Result, error) {
 	id := string(pvc.GetUID())
 	name := sc.GetName()
 	pool, parent := field(sc, "parameters", "pool"), field(sc, "parameters", "basePath")
@@ -87,15 +136,19 @@ func (c reconciler) provision(ctx context.Context, pvc, sc *object) (base.Result
 	if !config.ValidPath(relative) {
 		return blocked("Invalid pool-relative directory")
 	}
-	pv, err := c.get(ctx, volumes, pvName)
-	if err != nil {
-		return base.Result{}, err
-	}
-	if pv != nil {
-		if pv.GetAnnotations()[owner] != id || field(pv, "spec", "claimRef", "uid") != id || field(pv, "spec", "local", "path") != path.Join(t.root, relative) {
+	if pv := pvs[pvName]; pv != nil {
+		if !usesPool(pv, t.pool) || field(pv, "spec", "claimRef", "uid") != id || field(pv, "spec", "local", "path") != path.Join(t.root, relative) {
 			return blocked("Conflicting PV " + pvName)
 		}
 		return done, nil
+	}
+	// PVs protect published paths even when pool metadata has been lost.
+	// Reservations also cover competing requests before a PV exists.
+	fullPath := path.Join(t.root, relative)
+	for name, pv := range pvs {
+		if usesPool(pv, t.pool) && config.Overlap(field(pv, "spec", "local", "path"), fullPath) {
+			return blocked("Directory overlaps PV/" + name)
+		}
 	}
 	annotations := t.pool.GetAnnotations()
 	for k, v := range annotations {
@@ -140,12 +193,12 @@ func (c reconciler) provision(ctx context.Context, pvc, sc *object) (base.Result
 	}
 	volume := &object{Object: fields{
 		"apiVersion": "v1", "kind": "PersistentVolume",
-		"metadata": fields{"name": pvName, "annotations": fields{owner: id, "pv.kubernetes.io/provisioned-by": provisioner}},
+		"metadata": fields{"name": pvName, "annotations": fields{owner: id, poolUID: string(t.pool.GetUID()), "pv.kubernetes.io/provisioned-by": provisioner}},
 		"spec": fields{
 			"storageClassName": name, "persistentVolumeReclaimPolicy": "Retain",
 			"capacity": fields{"storage": request.String()}, "volumeMode": "Filesystem", "accessModes": spec["accessModes"],
 			"claimRef": fields{"apiVersion": "v1", "kind": "PersistentVolumeClaim", "namespace": pvc.GetNamespace(), "name": pvc.GetName(), "uid": id},
-			"local":    fields{"path": path.Join(t.root, relative)},
+			"local":    fields{"path": fullPath},
 			"nodeAffinity": fields{"required": fields{"nodeSelectorTerms": []any{fields{
 				"matchExpressions": []any{fields{"key": hostname, "operator": "In", "values": []any{t.host}}},
 			}}}},

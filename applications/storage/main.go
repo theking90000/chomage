@@ -38,6 +38,7 @@ var (
 const (
 	provisioner  = "storage.chomage.dev"
 	owner        = provisioner + "/claim"
+	poolUID      = provisioner + "/pool-uid"
 	existingPath = provisioner + "/existingPath"
 	selectedNode = "volume.kubernetes.io/selected-node"
 	hostname     = "kubernetes.io/hostname"
@@ -104,18 +105,64 @@ func (c reconciler) api(r resource) dynamic.ResourceInterface {
 }
 
 func (c reconciler) Reconcile(ctx context.Context) (base.Result, error) {
-	var results []base.Result
-	var errs []error
-	record := func(name string, r base.Result, err error) {
-		if err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", name, err))
-			return
-		}
-		if r.Message != "" {
-			r.Message = name + ": " + r.Message
-		}
-		results = append(results, r)
+	return compose.Group{classReconciler{c}, claimReconciler{c}}.Reconcile(ctx)
+}
+
+type classReconciler struct{ reconciler }
+type claimReconciler struct{ reconciler }
+
+type results struct {
+	items []base.Result
+	errs  []error
+}
+
+func (out *results) record(name string, r base.Result, err error) {
+	if err != nil {
+		out.errs = append(out.errs, fmt.Errorf("%s: %w", name, err))
+		return
 	}
+	if r.Message != "" {
+		r.Message = name + ": " + r.Message
+	}
+	out.items = append(out.items, r)
+}
+
+func (out results) result() (base.Result, error) {
+	return compose.Merge(out.items...), errors.Join(out.errs...)
+}
+
+func (c classReconciler) Reconcile(ctx context.Context) (base.Result, error) {
+	var out results
+	list, err := c.api(locals).List(ctx, meta.ListOptions{})
+	if err != nil {
+		return base.Result{}, err
+	}
+	for i := range list.Items {
+		o := &list.Items[i]
+		if o.GetDeletionTimestamp() != nil {
+			continue
+		}
+		r, err := c.syncClass(ctx, o)
+		out.record("LocalStorageClass/"+o.GetName(), r, err)
+	}
+	return out.result()
+}
+
+func (c reconciler) byName(ctx context.Context, r resource) (map[string]*object, error) {
+	list, err := c.api(r).List(ctx, meta.ListOptions{})
+	if err != nil {
+		return nil, err
+	}
+	items := make(map[string]*object, len(list.Items))
+	for i := range list.Items {
+		o := &list.Items[i]
+		items[o.GetName()] = o
+	}
+	return items, nil
+}
+
+func (c claimReconciler) Reconcile(ctx context.Context) (base.Result, error) {
+	var out results
 	// Read reservations before claims so a new claim cannot look abandoned.
 	inventory, err := c.api(pools).List(ctx, meta.ListOptions{})
 	if err != nil {
@@ -125,6 +172,15 @@ func (c reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 	if err != nil {
 		return base.Result{}, err
 	}
+	pvs, err := c.byName(ctx, volumes)
+	if err != nil {
+		return base.Result{}, err
+	}
+	workers, err := c.byName(ctx, jobs)
+	if err != nil {
+		return base.Result{}, err
+	}
+
 	waiting := map[string]string{}
 	for i := range pvcs.Items {
 		o := &pvcs.Items[i]
@@ -146,32 +202,29 @@ func (c reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 			continue
 		}
 		waiting[string(o.GetUID())] = field(sc, "parameters", "pool")
-		r, err := c.provision(ctx, o, sc)
-		record("PVC/"+o.GetNamespace()+"/"+o.GetName(), r, err)
+		r, err := c.provision(ctx, o, sc, pvs)
+		out.record("PVC/"+o.GetNamespace()+"/"+o.GetName(), r, err)
 	}
 	for i := range inventory.Items {
 		pool := &inventory.Items[i]
+		r, err := c.protect(ctx, pool, pvs)
+		if err != nil || r.State != base.Converged {
+			out.record("StoragePool/"+pool.GetName(), r, err)
+			continue
+		}
 		for key := range pool.GetAnnotations() {
 			if id, ok := strings.CutPrefix(key, reservation); ok {
+				// Most retained PVs have no worker and need no individual reads.
+				if pvs["pvc-"+id] != nil && workers["pvc-"+id] == nil {
+					continue
+				}
 				r, err := c.cleanup(ctx, pool, id, waiting[id] == pool.GetName())
-				record("StoragePool/"+pool.GetName()+"/"+id, r, err)
+				out.record("StoragePool/"+pool.GetName()+"/"+id, r, err)
 				if r.State == base.Pending {
 					break
 				}
 			}
 		}
 	}
-	list, err := c.api(locals).List(ctx, meta.ListOptions{})
-	if err != nil {
-		return base.Result{}, errors.Join(err, errors.Join(errs...))
-	}
-	for i := range list.Items {
-		o := &list.Items[i]
-		if o.GetDeletionTimestamp() != nil {
-			continue
-		}
-		r, err := c.syncClass(ctx, o)
-		record("LocalStorageClass/"+o.GetName(), r, err)
-	}
-	return compose.Merge(results...), errors.Join(errs...)
+	return out.result()
 }

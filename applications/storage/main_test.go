@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"slices"
 	"strings"
@@ -19,6 +20,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic/fake"
+	ktesting "k8s.io/client-go/testing"
 )
 
 type inventory struct{ ctx context.Context }
@@ -272,6 +274,74 @@ func TestExclusiveUntilPVRemoval(t *testing.T) {
 	f.settle()
 	if f.read(jobs, "pvc-second") != nil || len(f.read(pools, "data").GetFinalizers()) != 0 {
 		t.Fatal("orphaned reservation")
+	}
+}
+
+func TestRecoverRetainedVolumes(t *testing.T) {
+	f := setup(t)
+	for _, id := range []string{"photos", "other"} {
+		f.claim(id, id)
+		f.settle()
+		f.finish(id)
+		f.remove(claims, id)
+	}
+	p := f.read(pools, "data")
+	p.SetAnnotations(nil)
+	p.SetFinalizers([]string{"example.org/unrelated"})
+	f.save(pools, p)
+	f.claim("new", "photos/trip")
+	if r := f.settle(); !strings.Contains(r.Message, "overlaps") || f.read(jobs, "pvc-new") != nil {
+		t.Fatal(r)
+	}
+	f.remove(claims, "new")
+	f.remove(locals, "photos")
+	f.remove(classes, "photos")
+	p = f.read(pools, "data")
+	p.SetFinalizers([]string{"example.org/unrelated"})
+	f.save(pools, p)
+	f.settle()
+	p = f.read(pools, "data")
+	for _, id := range []string{"photos", "other"} {
+		if p.GetAnnotations()[reservation+id] != id || !slices.Contains(p.GetFinalizers(), provisioner+"/consumer-"+id) {
+			t.Fatal(p)
+		}
+	}
+	if !slices.Contains(p.GetFinalizers(), "example.org/unrelated") {
+		t.Fatal("lost unrelated finalizer")
+	}
+	f.k.ClearActions()
+	f.settle()
+	reads := map[resource]int{}
+	for _, a := range f.k.Actions() {
+		if a.GetVerb() != "list" {
+			t.Fatal(a)
+		}
+		reads[a.GetResource()]++
+	}
+	if reads[volumes] != 1 || reads[jobs] != 1 {
+		t.Fatal(reads)
+	}
+	p.SetUID("replacement")
+	p.SetAnnotations(nil)
+	p.SetFinalizers(nil)
+	f.save(pools, p)
+	f.settle()
+	if len(f.read(pools, "data").GetFinalizers()) != 0 {
+		t.Fatal("protected a replacement pool")
+	}
+}
+
+func TestClassIndependentOfClaimInventory(t *testing.T) {
+	f := setup(t)
+	denied := errors.New("PVC list denied")
+	f.k.PrependReactor("list", "persistentvolumeclaims", func(ktesting.Action) (bool, runtime.Object, error) { return true, nil, denied })
+	for range 2 {
+		if _, err := f.Reconcile(t.Context()); !errors.Is(err, denied) {
+			t.Fatal(err)
+		}
+	}
+	if f.read(classes, "photos") == nil || condition(f.read(locals, "photos"), "Ready")["status"] != "True" {
+		t.Fatal("class reconciliation stalled")
 	}
 }
 
