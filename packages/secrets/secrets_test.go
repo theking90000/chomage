@@ -3,6 +3,10 @@ package secrets
 import (
 	"context"
 	"encoding/base64"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"filippo.io/age"
@@ -68,14 +72,22 @@ func TestRotateAndRepair(t *testing.T) {
 		secret.SetAnnotations(map[string]string{prefix + "identity": "mine", prefix + "foreign": "theirs"})
 		client := fake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{secrets: "SecretList"}, secret)
 		target := client.Resource(secrets).Namespace("default")
-		verify := func(state base.State, want string) *unstructured.Unstructured {
+		verify := func(state base.State, want string, staleReason ...string) *unstructured.Unstructured {
 			t.Helper()
 			client.ClearActions()
 			result, err := reconcile(ctx, client)
 			if err != nil || result.State != state {
 				t.Fatalf("got %+v %v", result, err)
 			}
-			if state == base.Converged && len(client.Actions()) != 1 {
+			const identity = "Secret default/consumer key identity:"
+			if len(staleReason) > 0 {
+				if !strings.Contains(result.Message, identity+" "+staleReason[0]+" (existing data may be stale)") {
+					t.Fatalf("missing stale delivery report: %s", result.Message)
+				}
+			} else if strings.Contains(result.Message, identity) {
+				t.Fatalf("unexpected report for recovered key: %s", result.Message)
+			}
+			if state != base.Pending && len(client.Actions()) != 1 {
 				t.Fatal("unexpected write")
 			}
 			live, err := target.Get(ctx, "consumer", metav1.GetOptions{})
@@ -99,6 +111,30 @@ func TestRotateAndRepair(t *testing.T) {
 		verify(base.Pending, "second")
 		verify(base.Converged, "second")
 
+		// The same Secret may be seen by agents with different identities or
+		// inventories. Neither lost access nor a missing input grants removal.
+		authorized := ctx
+		ctx = credentials.WithIdentities(ctx)
+		verify(base.Converged, "second", "needs another identity for Credential/mine")
+		ctx = authorized
+		if err := api.Delete(ctx, "mine", metav1.DeleteOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		verify(base.Blocked, "second", "Credential/mine is missing from the current inventory")
+		write("mine", "inaccessible", other)
+		verify(base.Converged, "second", "needs another identity for Credential/mine")
+		write("mine", "third", key)
+		live = verify(base.Pending, "third")
+		verify(base.Converged, "third")
+
+		// Dropping the request leaves its data alone and stops reporting it.
+		live.SetAnnotations(nil)
+		if _, err := target.Update(ctx, live, metav1.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		write("mine", "fourth", key)
+		verify(base.Converged, "third")
+
 		// A Docker pull Secret must already have valid JSON at creation.
 		pull := &unstructured.Unstructured{Object: map[string]any{
 			"apiVersion": "v1", "kind": "Secret", "type": "kubernetes.io/dockerconfigjson",
@@ -110,10 +146,13 @@ func TestRotateAndRepair(t *testing.T) {
 		if _, err := target.Create(ctx, pull, metav1.CreateOptions{}); err != nil {
 			t.Fatal(err)
 		}
+		ctx = credentials.WithIdentities(ctx)
+		verify(base.Unknown, "third")
+		ctx = authorized
 		for _, value := range []string{`{"auths":{"registry.example":{"auth":"YTpz"}}}`, `{"auths":{"registry.example":{"auth":"Yjpy"}}}`} {
 			write("registry", value, key)
-			verify(base.Pending, "second")
-			verify(base.Converged, "second")
+			verify(base.Pending, "third")
+			verify(base.Converged, "third")
 			live, err := target.Get(ctx, "registry", metav1.GetOptions{})
 			if err != nil {
 				t.Fatal(err)
@@ -126,5 +165,56 @@ func TestRotateAndRepair(t *testing.T) {
 	})})
 	if result, err := runner.Run(ctx, &host); err != nil || result.State != base.Converged {
 		t.Fatalf("%+v %v", result, err)
+	}
+}
+
+func TestUnreadableCredential(t *testing.T) {
+	key, err := age.GenerateX25519Identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		status int
+		want   string
+	}{
+		{http.StatusForbidden, "get Credential mine: permission denied"},
+		{http.StatusServiceUnavailable, "get Credential mine: read failed"},
+		{http.StatusOK, "invalid or inaccessible Credential"},
+	} {
+		t.Run(http.StatusText(tc.status), func(t *testing.T) {
+			source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.status)
+				fmt.Fprint(w, `{"apiVersion":"credentials.chomage.dev/v1","kind":"Credential","metadata":{"name":"mine"},"spec":{"encrypted":"sensitive-source"}}`)
+			}))
+			defer source.Close()
+			config := []byte(fmt.Sprintf(`apiVersion: v1
+kind: Config
+clusters:
+- name: test
+  cluster: {server: %q}
+contexts:
+- name: test
+  context: {cluster: test}
+current-context: test
+`, source.URL))
+			ctx := credentials.WithIdentities(resources.WithKubeconfig(t.Context(), config), key)
+			secret := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "v1", "kind": "Secret"}}
+			secret.SetName("consumer")
+			secret.SetNamespace("default")
+			secret.SetAnnotations(map[string]string{prefix + "token": "mine"})
+			for _, filled := range []bool{false, true} {
+				want := "Secret default/consumer key token: " + tc.want
+				if filled {
+					secret.Object["data"] = map[string]any{"token": "c2Vuc2l0aXZl"}
+					want += " (existing data may be stale)"
+				}
+				client := fake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{secrets: "SecretList"}, secret)
+				result, err := reconcile(ctx, client)
+				if err != nil || result.State != base.Blocked || result.Message != want || len(client.Actions()) != 1 {
+					t.Fatalf("filled=%t: got %+v %v", filled, result, err)
+				}
+			}
+		})
 	}
 }
