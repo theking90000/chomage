@@ -183,3 +183,67 @@ func TestSharedHostAdmission(t *testing.T) {
 		t.Fatal("incorrect hostname or listener accounting")
 	}
 }
+
+func checkRejected(t *testing.T, route *u.Unstructured, reason string) {
+	t.Helper()
+	parents, _, _ := u.NestedSlice(route.Object, "status", "parents")
+	if len(parents) != 1 {
+		t.Fatalf("expected one parent, got %v", parents)
+	}
+	for _, item := range parents[0].(object)["conditions"].([]any) {
+		c := item.(object)
+		if c["type"] == "Accepted" && c["status"] == "False" && c["reason"] == reason {
+			return
+		}
+	}
+	t.Fatalf("expected %s on %s, got %v", reason, route.GetName(), parents)
+}
+
+func TestGatewayReplacementPreservesClaim(t *testing.T) {
+	c, ctx := client(), t.Context()
+	const host = "review.example.org"
+	api := c.Resource(routes).Namespace("apps")
+	for _, edge := range []string{"a-private", "b-public"} {
+		_, err := c.Resource(edges).Create(ctx, &u.Unstructured{Object: object{"apiVersion": "edge.chomage.dev/v1", "kind": "Edge", "metadata": object{"name": edge}}}, meta.CreateOptions{})
+		check(t, err)
+		_, err = api.Create(ctx, &u.Unstructured{Object: object{
+			"apiVersion": group + "/v1", "kind": "HTTPRoute", "metadata": object{"name": edge, "namespace": "apps"},
+			"spec": object{"parentRefs": []any{object{"name": edge, "namespace": ns}}, "hostnames": []any{host},
+				"rules": []any{object{"backendRefs": []any{object{"name": "web", "port": int64(80)}}}}},
+		}}, meta.CreateOptions{})
+		check(t, err)
+	}
+	// Start with no in-memory state every time.
+	run := func(want string) {
+		t.Helper()
+		r := reconciler{client: c, cache: cache.NewSnapshotCache(false, cache.IDHash{}, nil)}
+		_, err := r.Reconcile(ctx)
+		check(t, err)
+		obj, err := c.Resource(bindings).Get(ctx, hostnameID(host), meta.GetOptions{})
+		check(t, err)
+		if got, _, _ := u.NestedString(obj.Object, "spec", "edge"); got != want {
+			t.Fatalf("DNSBinding points at %s, want %s", got, want)
+		}
+		if want == "a-private" {
+			other, err := api.Get(ctx, "b-public", meta.GetOptions{})
+			check(t, err)
+			checkRejected(t, other, "HostnameConflict")
+		}
+	}
+	run("a-private")
+	gwAPI := c.Resource(gateways).Namespace(ns)
+	gateway, err := gwAPI.Get(ctx, "a-private", meta.GetOptions{})
+	check(t, err)
+	now := meta.Now()
+	gateway.SetDeletionTimestamp(&now)
+	_, err = gwAPI.Update(ctx, gateway, meta.UpdateOptions{})
+	check(t, err)
+	run("a-private")
+	first, err := api.Get(ctx, "a-private", meta.GetOptions{})
+	check(t, err)
+	checkRejected(t, first, "GatewayUnavailable")
+	check(t, gwAPI.Delete(ctx, "a-private", meta.DeleteOptions{}))
+	run("a-private")
+	check(t, api.Delete(ctx, "a-private", meta.DeleteOptions{}))
+	run("b-public")
+}

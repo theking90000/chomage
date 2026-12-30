@@ -68,8 +68,9 @@ For example, two routes can match `/git/prod` and `/git/dev` on
 share one DNSBinding, certificate selection and HTTPS listener. Each route
 keeps its own filters, backend permissions and ResolvedRefs condition.
 
-The oldest accepted route sets the Edge, DNS and HTTPS
-settings. A conflicting route gets `Accepted=False` with reason
+The oldest valid route sets the Edge, DNS and HTTPS settings. Gateway
+replacement preserves the existing DNS request. An unavailable Gateway
+or missing Edge does not transfer the claim to another route. A conflicting route gets `Accepted=False` with reason
 `HostnameConflict` for the whole route, including any other hostnames.
 Ingress evaluates matches across all compatible routes. Exact paths win,
 followed by longer non-root prefixes, regular expressions and the root

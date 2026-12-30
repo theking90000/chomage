@@ -62,7 +62,7 @@ func (a *attachment) report(p *pass) error {
 	return p.status(routes, a.item, object{"parents": keep})
 }
 
-func (p *pass) attachments(edges map[string][]address) ([]*attachment, error) {
+func (p *pass) attachments() ([]*attachment, error) {
 	list, err := p.api(routes).List(p, meta.ListOptions{})
 	if err != nil {
 		return nil, err
@@ -87,9 +87,6 @@ func (p *pass) attachments(edges map[string][]address) ([]*attachment, error) {
 			a.parent, err = convert.ToUnstructured(&ref)
 			if err != nil {
 				return nil, err
-			}
-			if _, exists := edges[a.edge]; !exists {
-				a.rejected = "NoMatchingParent"
 			}
 			if len(refs) != 1 || ref.SectionName != nil || ref.Port != nil || len(a.route.Spec.Hostnames) == 0 || !supported(&a.route) {
 				a.rejected = "UnsupportedValue"
@@ -323,7 +320,7 @@ func (p *pass) run() (base.Result, error) {
 			topology[edge.GetName()] = addresses(edge, time.Now())
 		}
 	}
-	attachments, err := p.attachments(topology)
+	attachments, err := p.attachments()
 	if err != nil {
 		return blocked, err
 	}
@@ -338,24 +335,36 @@ func (p *pass) run() (base.Result, error) {
 		}
 	}
 	p.tlsIndex = p.discoverCertificates(existing)
-	for _, a := range attachments {
-		if unavailable[a.edge] {
-			a.rejected = "GatewayUnavailable"
-		}
-	}
+	// Decide claims from declarations before checking runtime availability.
+	// An outage must never promote an incompatible route on another Edge.
 	groups := groupHosts(attachments)
 	for _, a := range attachments {
-		if a.parent != nil && a.rejected == "" {
-			if err := p.resolveRules(a); err != nil {
-				return blocked, err
-			}
+		if a.parent == nil || a.rejected != "" {
+			continue
+		}
+		if _, ok := topology[a.edge]; !ok {
+			a.rejected = "NoMatchingParent"
+		} else if unavailable[a.edge] {
+			a.rejected = "GatewayUnavailable"
+		} else if err := p.resolveRules(a); err != nil {
+			return blocked, err
 		}
 	}
+	p.wanted[bindings] = map[string]bool{}
 	hosts := map[string][]string{}
 	sites := map[string][]site{}
 	for _, host := range slices.Sorted(maps.Keys(groups)) {
 		members := groups[host]
-		edge := members[0].edge
+		first := members[0]
+		edge := first.edge
+		if first.rejected != "" {
+			// Keep the existing DNS request during Gateway replacement. Do not
+			// create new records pointing at an unavailable Gateway.
+			if first.rejected == "GatewayUnavailable" && first.dns() {
+				p.wanted[bindings][hostnameID(host)] = true
+			}
+			continue
+		}
 		s, err := p.resolveHost(host, members)
 		if err != nil {
 			return blocked, err
@@ -387,7 +396,7 @@ func (p *pass) run() (base.Result, error) {
 			}
 			waiting = true
 			for _, a := range attachments {
-				if a.edge == edge {
+				if a.edge == edge && a.rejected == "" {
 					a.rejected = "GatewayUnavailable"
 				}
 			}
