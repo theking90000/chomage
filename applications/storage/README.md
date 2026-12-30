@@ -1,10 +1,10 @@
 # Storage
 
 The [application guide](../../docs/applications/storage/README.md) covers
-installation through a Package. The [LocalStorage reference](../../docs/applications/storage/local-storage.md)
+installation through a Package. The [LocalStorageClass reference](../../docs/applications/storage/local-storage-class.md)
 describes the API, worker permissions and recovery procedure.
 
-The controller watches LocalStorage, StoragePool, Node, Job and PV changes.
+The controller watches LocalStorageClass, StorageClass, StoragePool, Node, PVC, Job and PV changes.
 The same image runs a Linux directory worker. Only the worker gets the
 selected host directory. It has no Kubernetes API token or Talos credentials.
 

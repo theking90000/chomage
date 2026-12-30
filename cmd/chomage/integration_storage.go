@@ -14,7 +14,7 @@ import (
 func addStorage(w *wizard) error {
 	key := id("packages", "Package", "storage")
 	if _, err := w.Get(key); err == nil {
-		return w.addLocalStorage()
+		return w.addLocalStorageClass()
 	} else if !errors.Is(err, editor.ErrNotFound) {
 		return err
 	}
@@ -26,7 +26,7 @@ func addStorage(w *wizard) error {
 	return w.add(key, pkg)
 }
 
-func (w *wizard) addLocalStorage() error {
+func (w *wizard) addLocalStorageClass() error {
 	pkg, err := w.Get(id("packages", "Package", "storage"))
 	if err != nil || pkg.Spec()["chart"] != "storage" {
 		return errors.New("declare Package/storage with chomage add storage first")
@@ -49,24 +49,16 @@ func (w *wizard) addLocalStorage() error {
 	if !slices.Contains(names, pool) {
 		return errors.New("select a writable StoragePool")
 	}
-	name := w.ask("LocalStorage name", "")
+	name := w.ask("LocalStorageClass name", "")
 	if len(validation.IsDNS1123Subdomain(name)) != 0 {
-		return errors.New("invalid LocalStorage name")
+		return errors.New("invalid LocalStorageClass name")
 	}
 	sp := spec{"pool": pool}
-	relative := w.ask("Relative directory (existing contents will be exposed)", name)
-	if relative != name {
-		sp["path"] = relative
-	}
-	if capacity := strings.TrimSpace(w.read("PV capacity (blank for pool size, no quota)", false)); capacity != "" {
-		sp["capacity"] = capacity
-	}
-	target := w.ask("PersistentVolume name", name)
-	if target != name {
-		sp["target"] = spec{"name": target}
+	if parent := strings.TrimSpace(w.read("Base directory (blank for pool root)", false)); parent != "" {
+		sp["basePath"] = parent
 	}
 	w.stem = "storage"
-	if err := w.add(id("storage", "LocalStorage", name), sp); err != nil {
+	if err := w.add(id("storage", "LocalStorageClass", name), sp); err != nil {
 		return err
 	}
 	return doctorStorage(w)
@@ -84,32 +76,30 @@ func doctorStorage(w *wizard) error {
 	if err != nil {
 		return err
 	}
-	seen := map[string]config.Allocation{}
+
 	for _, item := range all {
 		name := item.ID().Name
-		if item.ID() != id("storage", "LocalStorage", name) {
+		if item.ID() != id("storage", "LocalStorageClass", name) {
 			continue
 		}
 		if pkg == nil {
 			return errors.New("declare Package/storage with chomage add storage first")
 		}
-		a, err := config.Parse(name, item.Spec())
-		if err != nil {
-			return fmt.Errorf("LocalStorage/%s: %w", name, err)
-		}
-		pool, err := w.Get(id("storage", "StoragePool", a.Pool))
-		if err != nil {
-			return fmt.Errorf("LocalStorage/%s: check StoragePool/%s: %w", name, a.Pool, err)
-		}
-		if pool.Spec()["readOnly"] == true {
-			return fmt.Errorf("StoragePool/%s is read-only", a.Pool)
-		}
-		for other, b := range seen {
-			if err := a.Conflict(b); err != nil {
-				return fmt.Errorf("LocalStorage/%s and %s: %w", name, other, err)
+		sp := item.Spec()
+		poolName, _ := sp["pool"].(string)
+		if v, ok := sp["basePath"]; ok {
+			parent, _ := v.(string)
+			if !config.ValidPath(parent) {
+				return fmt.Errorf("LocalStorageClass/%s: use a relative basePath without dot or empty components", name)
 			}
 		}
-		seen[name] = a
+		pool, err := w.Get(id("storage", "StoragePool", poolName))
+		if err != nil {
+			return fmt.Errorf("LocalStorageClass/%s: check StoragePool/%s: %w", name, poolName, err)
+		}
+		if pool.Spec()["readOnly"] == true {
+			return fmt.Errorf("StoragePool/%s is read-only", poolName)
+		}
 	}
 	return nil
 }

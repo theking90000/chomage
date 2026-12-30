@@ -4,4 +4,4 @@ package main
 
 import "errors"
 
-func prepare(string, string) error { return errors.New("directory preparation requires Linux") }
+func prepare(string, string, bool) error { return errors.New("directory preparation requires Linux") }

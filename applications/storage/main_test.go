@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/theking90000/chomage/base"
@@ -12,9 +13,11 @@ import (
 	"github.com/theking90000/chomage/packages/resources/server"
 	batch "k8s.io/api/batch/v1"
 	core "k8s.io/api/core/v1"
+	storage "k8s.io/api/storage/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic/fake"
 )
 
@@ -26,7 +29,7 @@ func (i *inventory) Reconcile(ctx context.Context) (base.Result, error) {
 }
 
 func local() *object {
-	return &object{Object: fields{"apiVersion": "storage.chomage.dev/v1", "kind": "LocalStorage", "metadata": fields{"name": "photos"}, "spec": fields{"pool": "data"}}}
+	return &object{Object: fields{"apiVersion": "storage.chomage.dev/v1", "kind": "LocalStorageClass", "metadata": fields{"name": "photos"}, "spec": fields{"pool": "data"}}}
 }
 
 func TestAdmission(t *testing.T) {
@@ -36,7 +39,7 @@ func TestAdmission(t *testing.T) {
 	var host server.Reconciler
 	defer host.Destroy()
 	var inv inventory
-	ctx := server.WithChild(t.Context(), compose.Group{resources.Definitions(os.DirFS("chart/crds")), &inv})
+	ctx := server.WithChild(t.Context(), compose.Group{resources.Definitions(os.DirFS("chart/crds")), resources.Definitions(os.DirFS("../../packages/storagepool/crds")), &inv})
 	for _, want := range []base.State{base.Pending, base.Converged} {
 		if res, err := host.Reconcile(ctx); err != nil || res.State != want {
 			t.Fatal(res, err)
@@ -47,7 +50,7 @@ func TestAdmission(t *testing.T) {
 		t.Fatal(err)
 	}
 	api := client.Resource(locals)
-	for _, spec := range []fields{{}, {"pool": "data", "path": "../other"}, {"pool": "data", "path": "dir//nested"}, {"pool": "data", "capacity": "-2Gi"}, {"pool": "data", "capacity": "oops"}, {"pool": "data", "target": fields{"name": "X"}}} {
+	for _, spec := range []fields{{}, {"pool": "data", "basePath": "../other"}, {"pool": "data", "basePath": "/tmp"}, {"pool": "data", "basePath": "dir//nested"}} {
 		o := local()
 		o.Object["spec"] = spec
 		if _, err := api.Create(ctx, o, meta.CreateOptions{}); !apierrors.IsInvalid(err) {
@@ -58,16 +61,36 @@ func TestAdmission(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	o.Object["spec"].(fields)["capacity"] = "1Gi"
+	o.Object["spec"].(fields)["basePath"] = "dir"
 	if _, err := api.Update(ctx, o, meta.UpdateOptions{}); !apierrors.IsInvalid(err) {
 		t.Fatal("mutable", err)
 	}
 	o = local()
 	o.SetName("second")
-	o.Object["spec"] = fields{"pool": "data", "capacity": "20Gi", "path": "family/photos", "target": fields{"name": "family-photos"}}
+	o.Object["spec"] = fields{"pool": "data", "basePath": "family/photos"}
 	if _, err := api.Create(ctx, o, meta.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
+	// Two provisioners observe the same free directory before either writes.
+	pool, err := client.Resource(pools).Create(ctx, &object{Object: fields{
+		"apiVersion": "storage.chomage.dev/v1", "kind": "StoragePool", "metadata": fields{"name": "data"},
+		"spec": fields{"machine": "beacon", "system": fields{}},
+	}}, meta.CreateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := reconciler{client: client}
+	if _, err = c.reserve(ctx, pool, "one", "photos"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = c.reserve(ctx, pool, "two", "photos/child"); !apierrors.IsConflict(err) {
+		t.Fatal("stale reservation succeeded", err)
+	}
+	live, err := c.get(ctx, pools, "data")
+	if err != nil || live.GetAnnotations()[reservation+"one"] != "photos" || !slices.Contains(live.GetFinalizers(), provisioner+"/consumer-one") {
+		t.Fatal(live, err)
+	}
+
 }
 
 type fixture struct {
@@ -78,11 +101,12 @@ type fixture struct {
 
 func setup(t *testing.T) *fixture {
 	o := local()
-	o.SetUID("unique")
+	o.SetUID("class")
+	o.Object["spec"].(fields)["basePath"] = "applications"
 	o.SetGeneration(1)
 	pool := &object{Object: fields{"apiVersion": "storage.chomage.dev/v1", "kind": "StoragePool", "metadata": fields{"name": "data", "uid": "pool", "generation": int64(1)}, "spec": fields{"machine": "beacon"}, "status": fields{"mountPath": "/srv/volumes/custom", "capacity": "40Gi", "conditions": []any{fields{"type": "Ready", "status": "True", "observedGeneration": int64(1), "lastTransitionTime": "2026-01-01T00:00:00Z"}}}}}
 	node := &object{Object: fields{"apiVersion": "v1", "kind": "Node", "metadata": fields{"name": "beacon", "uid": "node", "labels": fields{"kubernetes.io/hostname": "host-1"}}}}
-	k := fake.NewSimpleDynamicClient(runtime.NewScheme(), o, pool, node)
+	k := fake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{nodes: "NodeList", volumes: "PersistentVolumeList", jobs: "JobList", claims: "PersistentVolumeClaimList", locals: "LocalStorageClassList", pools: "StoragePoolList"}, o, pool, node)
 	return &fixture{t, reconciler{k, "chomage-storage", "storage:test"}, k}
 }
 func (f *fixture) read(r resource, name string) *object {
@@ -99,201 +123,221 @@ func (f *fixture) save(r resource, o *object) {
 		f.Fatal(err)
 	}
 }
-func (f *fixture) settle(reason string) {
+func (f *fixture) settle() base.Result {
 	f.Helper()
-	for range 12 {
-		res, err := f.Reconcile(f.Context())
+	for range 20 {
+		r, err := f.Reconcile(f.Context())
 		if err != nil {
 			f.Fatal(err)
 		}
-		if res.State == base.Pending {
-			continue
+		if r.State != base.Pending {
+			return r
 		}
-		if o := f.read(locals, "photos"); reason != "" && condition(o, "Ready")["reason"] != reason {
-			f.Fatalf("want %s, got %v", reason, o.Object["status"])
-		}
-		return
 	}
 	f.Fatal("did not settle")
-}
-func (f *fixture) finish(kind string) {
-	f.Helper()
-	j := f.read(jobs, "storage-unique")
-	if j == nil {
-		f.Fatal("missing job")
-	}
-	j.Object["status"] = fields{"conditions": []any{fields{"type": kind, "status": "True"}}}
-	f.save(jobs, j)
+	return base.Result{}
 }
 
-func TestLifecycle(t *testing.T) {
-	f := setup(t)
-	f.settle("DirectoryPending")
-	if f.read(volumes, "photos") != nil || !slices.Contains(f.read(pools, "data").GetFinalizers(), "storage.chomage.dev/consumer-unique") {
-		t.Fatal("unprotected or premature publication")
+func (f *fixture) claim(id, relative string) *object {
+	f.Helper()
+	o := &object{Object: fields{
+		"apiVersion": "v1", "kind": "PersistentVolumeClaim",
+		"metadata": fields{"namespace": "apps", "name": id, "uid": id},
+		"spec":     fields{"storageClassName": "photos", "accessModes": []any{"ReadWriteOnce"}, "resources": fields{"requests": fields{"storage": "5Gi"}}},
+		"status":   fields{"phase": "Pending"},
+	}}
+	a := map[string]string{selectedNode: "beacon", "volume.kubernetes.io/storage-provisioner": provisioner}
+	if relative != "" {
+		a[existingPath] = relative
 	}
-	var job batch.Job
-	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(f.read(jobs, "storage-unique").Object, &job); err != nil {
+	o.SetAnnotations(a)
+	if _, err := f.k.Resource(claims).Namespace("apps").Create(f.Context(), o, meta.CreateOptions{}); err != nil {
+		f.Fatal(err)
+	}
+	return o
+}
+
+func (f *fixture) finish(id string) {
+	f.Helper()
+	j := f.read(jobs, "pvc-"+id)
+	if j == nil {
+		f.Fatal("missing worker")
+	}
+	j.Object["status"] = fields{"conditions": []any{fields{"type": "Complete", "status": "True"}}}
+	f.save(jobs, j)
+	f.settle()
+}
+func (f *fixture) remove(r resource, name string) {
+	f.Helper()
+	api := f.api(r)
+	if r == claims {
+		api = f.k.Resource(r).Namespace("apps")
+	}
+	if err := api.Delete(f.Context(), name, meta.DeleteOptions{}); err != nil {
+		f.Fatal(err)
+	}
+}
+
+func TestDynamic(t *testing.T) {
+	f := setup(t)
+	pvc := f.claim("one", "")
+	save := func() {
+		if _, err := f.k.Resource(claims).Namespace("apps").Update(t.Context(), pvc, meta.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, selected := range []string{"", "wrong"} {
+		pvc.SetAnnotations(map[string]string{selectedNode: selected})
+		save()
+		f.settle()
+		if f.read(jobs, "pvc-one") != nil || len(f.read(pools, "data").GetFinalizers()) > 0 {
+			t.Fatal("provisioned on wrong node")
+		}
+	}
+	sc := f.read(classes, "photos")
+	var class storage.StorageClass
+	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(sc.Object, &class); err != nil {
 		t.Fatal(err)
 	}
-	pod := job.Spec.Template.Spec
-	if pod.NodeName != "beacon" || *pod.AutomountServiceAccountToken || pod.Volumes[0].HostPath.Path != "/srv/volumes/custom" || *pod.Volumes[0].HostPath.Type != core.HostPathDirectory || !slices.Equal(pod.Containers[0].Args, []string{"worker", "photos"}) {
+	if !meta.IsControlledBy(sc, f.read(locals, "photos")) || field(sc, "parameters", "pool") != "data" || field(sc, "parameters", "basePath") != "applications" || field(sc, "volumeBindingMode") != "WaitForFirstConsumer" || field(sc, "reclaimPolicy") != "Retain" || class.AllowedTopologies[0].MatchLabelExpressions[0].Values[0] != "host-1" {
+		t.Fatal(sc)
+	}
+	pvc.SetAnnotations(map[string]string{selectedNode: "beacon"})
+	save()
+	f.settle()
+	var j batch.Job
+	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(f.read(jobs, "pvc-one").Object, &j); err != nil {
+		t.Fatal(err)
+	}
+	pod := j.Spec.Template.Spec
+	if pod.NodeName != "beacon" || pod.Volumes[0].HostPath.Path != "/srv/volumes/custom" || !slices.Equal(pod.Containers[0].Args, []string{"create", "applications/pvc-one"}) || f.read(volumes, "pvc-one") != nil {
 		t.Fatal(pod)
 	}
-	f.finish("Complete")
-	f.settle("Provisioned")
-	pv := f.read(volumes, "photos")
+	f.finish("one")
 	var v core.PersistentVolume
-	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(pv.Object, &v); err != nil {
+	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(f.read(volumes, "pvc-one").Object, &v); err != nil {
 		t.Fatal(err)
 	}
 	s := v.Spec
-	if s.Local.Path != "/srv/volumes/custom/photos" || s.NodeAffinity.Required.NodeSelectorTerms[0].MatchExpressions[0].Values[0] != "host-1" || s.Capacity.Storage().String() != "40Gi" || s.StorageClassName != "" || *s.VolumeMode != "Filesystem" || s.PersistentVolumeReclaimPolicy != "Retain" || !slices.Equal(s.AccessModes, []core.PersistentVolumeAccessMode{core.ReadWriteOnce}) {
+	if s.Local.Path != "/srv/volumes/custom/applications/pvc-one" || s.StorageClassName != "photos" || s.PersistentVolumeReclaimPolicy != "Retain" || s.Capacity.Storage().String() != "5Gi" || s.ClaimRef.UID != "one" || s.ClaimRef.Namespace != "apps" || s.NodeAffinity.Required.NodeSelectorTerms[0].MatchExpressions[0].Values[0] != "host-1" || f.read(jobs, "pvc-one") != nil {
 		t.Fatal(s)
 	}
-	pool := f.read(pools, "data")
-	pool.Object["status"].(fields)["capacity"] = "80Gi"
-	f.save(pools, pool)
 	f.k.ClearActions()
-	f.settle("Provisioned")
-	for _, action := range f.k.Actions() {
-		if action.GetVerb() != "get" && action.GetVerb() != "list" {
-			t.Fatal("write at convergence", action)
+	if r := f.settle(); r.State != base.Converged {
+		t.Fatal(r)
+	}
+	for _, a := range f.k.Actions() {
+		if a.GetVerb() != "list" && a.GetVerb() != "get" {
+			t.Fatal(a)
 		}
 	}
-	pv.Object["status"] = fields{"phase": "Bound"}
-	pv.Object["spec"].(fields)["claimRef"] = fields{"name": "consumer", "namespace": "default"}
-	f.save(volumes, pv)
-	f.settle("Provisioned")
-	o := f.read(locals, "photos")
-	now := meta.Now()
-	o.SetDeletionTimestamp(&now)
-	f.save(locals, o)
-	f.settle("VolumeBound")
-	if f.read(volumes, "photos") == nil {
-		t.Fatal("deleted bound volume")
+}
+
+func TestExclusiveUntilPVRemoval(t *testing.T) {
+	f := setup(t)
+	f.claim("first", "photos/vacation")
+	f.settle()
+	var j batch.Job
+	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(f.read(jobs, "pvc-first").Object, &j); err != nil {
+		t.Fatal(err)
 	}
+	c := j.Spec.Template.Spec.Containers[0]
+	if !c.VolumeMounts[0].ReadOnly || !slices.Equal(c.Args, []string{"verify", "photos/vacation"}) {
+		t.Fatal(c)
+	}
+	for id, p := range map[string]string{"same": "photos/vacation", "child": "photos/vacation/a", "parent": "photos"} {
+		f.claim(id, p)
+		if r := f.settle(); !strings.Contains(r.Message, "overlaps") || f.read(jobs, "pvc-"+id) != nil {
+			t.Fatal(r)
+		}
+		f.remove(claims, id)
+	}
+	f.finish("first")
+	f.remove(claims, "first")
+	pv := f.read(volumes, "pvc-first")
 	pv.Object["status"] = fields{"phase": "Released"}
 	f.save(volumes, pv)
-	f.settle("")
-	if f.read(volumes, "photos") != nil || f.read(jobs, "storage-unique") != nil || len(f.read(pools, "data").GetFinalizers()) != 0 || len(f.read(locals, "photos").GetFinalizers()) != 0 {
-		t.Fatal("withdrawal incomplete")
+	f.claim("second", "photos/vacation")
+	f.remove(locals, "photos")
+	f.settle()
+	if f.read(jobs, "pvc-second") != nil || f.read(volumes, "pvc-first") == nil || len(f.read(pools, "data").GetFinalizers()) != 1 {
+		t.Fatal("lost retained volume protection")
+	}
+	f.remove(volumes, "pvc-first")
+	f.settle()
+	if f.read(jobs, "pvc-second") == nil {
+		t.Fatal("reservation did not drain")
+	}
+	f.remove(claims, "second")
+	f.settle()
+	if f.read(jobs, "pvc-second") != nil || len(f.read(pools, "data").GetFinalizers()) != 0 {
+		t.Fatal("orphaned reservation")
 	}
 }
 
 func TestProtection(t *testing.T) {
-	for reason, change := range map[string]func(*fixture){
-		"InvalidCapacity": func(f *fixture) {
-			o := f.read(locals, "photos")
-			o.Object["spec"].(fields)["capacity"] = "41Gi"
-			f.save(locals, o)
-		},
-		"PoolReadOnly": func(f *fixture) {
-			p := f.read(pools, "data")
-			p.Object["spec"].(fields)["readOnly"] = true
-			f.save(pools, p)
-		},
-		"PoolNotReady": func(f *fixture) { p := f.read(pools, "data"); p.SetGeneration(2); f.save(pools, p) },
-		"PoolNotFound": func(f *fixture) {
-			if err := f.api(pools).Delete(f.Context(), "data", meta.DeleteOptions{}); err != nil {
-				f.Fatal(err)
-			}
-		},
-		"PathConflict": func(f *fixture) {
-			o := local()
-			o.SetUID("other")
-			o.SetName("other")
-			o.Object["spec"].(fields)["path"] = "photos/private"
-			if _, err := f.api(locals).Create(f.Context(), o, meta.CreateOptions{}); err != nil {
-				f.Fatal(err)
-			}
-		},
-		"VolumeConflict": func(f *fixture) {
-			v := &object{Object: fields{"apiVersion": "v1", "kind": "PersistentVolume", "metadata": fields{"name": "photos"}}}
-			if _, err := f.api(volumes).Create(f.Context(), v, meta.CreateOptions{}); err != nil {
-				f.Fatal(err)
-			}
-		},
-	} {
-		t.Run(reason, func(t *testing.T) {
-			f := setup(t)
-			change(f)
-			f.settle(reason)
-			if f.read(jobs, "storage-unique") != nil || len(f.read(locals, "photos").GetFinalizers()) != 0 {
-				t.Fatal("created effects")
-			}
-		})
+	for _, relative := range []string{"../outside", "/absolute", "a//b"} {
+		f := setup(t)
+		f.claim("test", relative)
+		if r := f.settle(); r.State != base.Blocked || f.read(jobs, "pvc-test") != nil {
+			t.Fatal(relative, r)
+		}
 	}
-}
-
-func TestRetainAndRecovery(t *testing.T) {
 	f := setup(t)
-	o := f.read(locals, "photos")
-	o.Object["spec"] = fields{"pool": "data", "capacity": "10Gi", "path": "a/b", "target": fields{"name": "custom"}}
-	f.save(locals, o)
-	f.settle("DirectoryPending")
-	f.finish("Failed")
-	f.settle("DirectoryFailed")
-	if err := f.api(jobs).Delete(t.Context(), "storage-unique", meta.DeleteOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	f.settle("DirectoryPending")
-	f.finish("Complete")
-	f.settle("Provisioned")
-	pv := f.read(volumes, "custom")
-	if field(pv, "spec", "local", "path") != "/srv/volumes/custom/a/b" || field(pv, "spec", "capacity", "storage") != "10Gi" {
-		t.Fatal(pv)
-	}
-	if err := f.api(volumes).Delete(t.Context(), "custom", meta.DeleteOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	f.settle("DirectoryPending")
-	f.finish("Complete")
-	f.settle("Provisioned")
-	p := f.read(pools, "data")
-	p.SetUID("replacement-pool")
-	f.save(pools, p)
-	f.settle("IdentityMismatch")
-	p.SetUID("pool")
-	f.save(pools, p)
-	pv = f.read(volumes, "custom")
-	pv.Object["status"] = fields{"phase": "Released"}
-	pv.Object["spec"].(fields)["claimRef"] = fields{"name": "former"}
-	f.save(volumes, pv)
-	f.settle("Released")
-	if field(f.read(volumes, "custom"), "spec", "claimRef", "name") != "former" {
-		t.Fatal("lost claim history")
-	}
-	if err := f.api(volumes).Delete(t.Context(), "custom", meta.DeleteOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	f.settle("VolumeConflict")
-}
-
-func TestRemountAndReplacement(t *testing.T) {
-	f := setup(t)
-	f.settle("DirectoryPending")
-	f.finish("Complete")
-	f.settle("Provisioned")
-	p := f.read(pools, "data")
-	p.Object["status"].(fields)["conditions"].([]any)[0].(fields)["lastTransitionTime"] = "2026-02-01T00:00:00Z"
-	f.save(pools, p)
-	f.settle("DirectoryPending")
-	if f.read(volumes, "photos") == nil {
-		t.Fatal("removed PV during recheck")
-	}
-	f.finish("Complete")
-	f.settle("Provisioned")
-	pv := f.read(volumes, "photos")
-	pv.SetUID("replacement")
-	f.save(volumes, pv)
-	f.settle("VolumeConflict")
-	o := f.read(locals, "photos")
+	f.claim("test", "")
+	f.settle()
+	job := f.read(jobs, "pvc-test")
+	job.SetLabels(nil)
+	f.save(jobs, job)
+	pool := f.read(pools, "data")
 	now := meta.Now()
-	o.SetDeletionTimestamp(&now)
-	f.save(locals, o)
-	f.settle("VolumeConflict")
-	if f.read(volumes, "photos") == nil || len(f.read(pools, "data").GetFinalizers()) == 0 {
-		t.Fatal("deleted replacement or released its backing pool")
+	pool.SetDeletionTimestamp(&now)
+	f.save(pools, pool)
+	f.settle()
+	if !slices.Contains(f.read(pools, "data").GetFinalizers(), provisioner+"/consumer-test") {
+		t.Fatal("released ambiguous worker")
+	}
+}
+
+func TestConcurrentRequestsAndClassWithdrawal(t *testing.T) {
+	f := setup(t)
+	f.settle()
+	f.claim("a", "media")
+	f.claim("b", "media/sub")
+	f.claim("c", "media2")
+	if r := f.settle(); !strings.Contains(r.Message, "overlaps") {
+		t.Fatal(r)
+	}
+	if (f.read(jobs, "pvc-a") == nil) == (f.read(jobs, "pvc-b") == nil) || f.read(jobs, "pvc-c") == nil {
+		t.Fatal("expected one overlapping request and one sibling to prepare")
+	}
+	// Simulate garbage collection after the class is withdrawn.
+	f.remove(locals, "photos")
+	f.remove(classes, "photos")
+	f.settle()
+	if len(f.read(pools, "data").GetFinalizers()) != 0 {
+		t.Fatal("stale worker holds")
+	}
+}
+
+func TestUnavailablePoolAndClassDrift(t *testing.T) {
+	f := setup(t)
+	f.settle()
+	f.claim("test", "")
+	p := f.read(pools, "data")
+	p.SetGeneration(2)
+	f.save(pools, p)
+	f.settle()
+	if condition(f.read(locals, "photos"), "Ready")["reason"] != "PoolNotReady" || f.read(jobs, "pvc-test") != nil {
+		t.Fatal("used stale pool")
+	}
+	p.SetGeneration(1)
+	f.save(pools, p)
+	sc := f.read(classes, "photos")
+	sc.Object["reclaimPolicy"] = "Delete"
+	f.save(classes, sc)
+	f.settle()
+	if condition(f.read(locals, "photos"), "Ready")["reason"] != "ClassConflict" || f.read(jobs, "pvc-test") != nil {
+		t.Fatal("used incompatible class")
 	}
 }

@@ -17,7 +17,7 @@ Each resource describes one part of your installation. Use the same name to refe
 
 [Storage](../applications/storage/README.md) publishes local persistent volumes.
 
-- [LocalStorage](../applications/storage/local-storage.md) prepares a directory on a StoragePool and publishes one PV.
+- [LocalStorageClass](../applications/storage/local-storage-class.md) offers a StoragePool through a Kubernetes StorageClass.
 
 [Backup](../applications/backup/README.md) provides a cluster-wide repository and two namespaced operations.
 

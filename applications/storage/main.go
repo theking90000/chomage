@@ -1,4 +1,4 @@
-// Storage reconciles LocalStorage declarations into static local PVs.
+// Storage provisions local PVs for scheduled claims.
 package main
 
 import (
@@ -8,8 +8,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
-	"reflect"
-	"slices"
+	"strings"
 	"syscall"
 	"time"
 
@@ -27,16 +26,22 @@ type fields = map[string]any
 type resource = schema.GroupVersionResource
 
 var (
-	locals  = resource{Group: "storage.chomage.dev", Version: "v1", Resource: "localstorages"}
+	locals  = resource{Group: "storage.chomage.dev", Version: "v1", Resource: "localstorageclasses"}
 	pools   = resource{Group: locals.Group, Version: "v1", Resource: "storagepools"}
+	classes = resource{Group: "storage.k8s.io", Version: "v1", Resource: "storageclasses"}
+	claims  = resource{Version: "v1", Resource: "persistentvolumeclaims"}
 	nodes   = resource{Version: "v1", Resource: "nodes"}
 	volumes = resource{Version: "v1", Resource: "persistentvolumes"}
 	jobs    = resource{Group: "batch", Version: "v1", Resource: "jobs"}
 )
 
 const (
-	finalizer = "storage.chomage.dev/local"
-	owner     = "storage.chomage.dev/local-uid"
+	provisioner  = "storage.chomage.dev"
+	owner        = provisioner + "/claim"
+	existingPath = provisioner + "/existingPath"
+	selectedNode = "volume.kubernetes.io/selected-node"
+	hostname     = "kubernetes.io/hostname"
+	reservation  = provisioner + "/path-"
 )
 
 type reconciler struct {
@@ -46,10 +51,10 @@ type reconciler struct {
 
 func main() {
 	if len(os.Args) > 1 {
-		if len(os.Args) != 3 || os.Args[1] != "worker" {
-			log.Fatal("expected worker PATH")
+		if len(os.Args) != 3 || os.Args[1] != "create" && os.Args[1] != "verify" {
+			log.Fatal("expected create|verify PATH")
 		}
-		if err := prepare("/pool", os.Args[2]); err != nil {
+		if err := prepare("/pool", os.Args[2], os.Args[1] == "create"); err != nil {
 			log.Fatal(err)
 		}
 		return
@@ -65,9 +70,7 @@ func main() {
 		log.Fatal("WORKER_NAMESPACE and IMAGE required")
 	}
 	cfg := controller.Config{Interval: 30 * time.Second, Timeout: 5 * time.Minute, WakeOnReconnect: true, Watches: []controller.Watch{
-		{Resource: locals, Revision: func(o *object) string {
-			return fmt.Sprintf("%d/%t/%t", o.GetGeneration(), o.GetDeletionTimestamp() != nil, slices.Contains(o.GetFinalizers(), finalizer))
-		}},
+		{Resource: locals, GenerationOnly: true}, {Resource: classes}, {Resource: claims},
 		{Resource: pools}, {Resource: volumes},
 		{Resource: nodes, Revision: func(o *object) string { return o.GetLabels()["kubernetes.io/hostname"] }},
 		{Resource: jobs, Namespace: c.namespace, LabelSelector: owner},
@@ -101,49 +104,74 @@ func (c reconciler) api(r resource) dynamic.ResourceInterface {
 }
 
 func (c reconciler) Reconcile(ctx context.Context) (base.Result, error) {
-	list, err := c.api(locals).List(ctx, meta.ListOptions{})
+	var results []base.Result
+	var errs []error
+	record := func(name string, r base.Result, err error) {
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", name, err))
+			return
+		}
+		if r.Message != "" {
+			r.Message = name + ": " + r.Message
+		}
+		results = append(results, r)
+	}
+	// Read reservations before claims so a new claim cannot look abandoned.
+	inventory, err := c.api(pools).List(ctx, meta.ListOptions{})
 	if err != nil {
 		return base.Result{}, err
 	}
-	var results []base.Result
-	var errs []error
+	pvcs, err := c.api(claims).List(ctx, meta.ListOptions{})
+	if err != nil {
+		return base.Result{}, err
+	}
+	waiting := map[string]string{}
+	for i := range pvcs.Items {
+		o := &pvcs.Items[i]
+		if o.GetDeletionTimestamp() != nil || field(o, "spec", "volumeName") != "" || o.GetAnnotations()[selectedNode] == "" || field(o, "status", "phase") != "Pending" {
+			continue
+		}
+		if driver := o.GetAnnotations()["volume.kubernetes.io/storage-provisioner"]; driver != "" && driver != provisioner {
+			continue
+		}
+		name := field(o, "spec", "storageClassName")
+		if name == "" || o.GetUID() == "" {
+			continue
+		}
+		sc, err := c.get(ctx, classes, name)
+		if err != nil {
+			return base.Result{}, err
+		}
+		if sc == nil || sc.GetDeletionTimestamp() != nil || field(sc, "provisioner") != provisioner {
+			continue
+		}
+		waiting[string(o.GetUID())] = field(sc, "parameters", "pool")
+		r, err := c.provision(ctx, o, sc)
+		record("PVC/"+o.GetNamespace()+"/"+o.GetName(), r, err)
+	}
+	for i := range inventory.Items {
+		pool := &inventory.Items[i]
+		for key := range pool.GetAnnotations() {
+			if id, ok := strings.CutPrefix(key, reservation); ok {
+				r, err := c.cleanup(ctx, pool, id, waiting[id] == pool.GetName())
+				record("StoragePool/"+pool.GetName()+"/"+id, r, err)
+				if r.State == base.Pending {
+					break
+				}
+			}
+		}
+	}
+	list, err := c.api(locals).List(ctx, meta.ListOptions{})
+	if err != nil {
+		return base.Result{}, errors.Join(err, errors.Join(errs...))
+	}
 	for i := range list.Items {
 		o := &list.Items[i]
-		if ctx.Err() != nil {
-			return base.Result{}, ctx.Err()
+		if o.GetDeletionTimestamp() != nil {
+			continue
 		}
-		result, err := c.sync(ctx, o, list.Items)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("LocalStorage/%s: %w", o.GetName(), err))
-		}
-		results = append(results, result)
+		r, err := c.syncClass(ctx, o)
+		record("LocalStorageClass/"+o.GetName(), r, err)
 	}
 	return compose.Merge(results...), errors.Join(errs...)
-}
-
-// Preserve pinned identities across outages. Only transition the timestamp
-// when readiness changes, and never write an unchanged status.
-func (c reconciler) report(ctx context.Context, o *object, status fields, reason, message string) (base.Result, error) {
-	ready, state := "False", base.Blocked
-	switch reason {
-	case "Provisioned":
-		ready, state = "True", base.Converged
-	case "ObservationFailed":
-		ready, state = "Unknown", base.Unknown
-	}
-	old := condition(o, "Ready")
-	transition := old["lastTransitionTime"]
-	if old["status"] != ready || transition == nil {
-		transition = time.Now().UTC().Format(time.RFC3339)
-	}
-	status["conditions"] = []any{fields{"type": "Ready", "status": ready, "reason": reason, "message": message, "observedGeneration": o.GetGeneration(), "lastTransitionTime": transition}}
-	if reflect.DeepEqual(o.Object["status"], status) {
-		if state == base.Converged {
-			return base.Result{State: state}, nil
-		}
-		return base.Result{State: state, Message: "LocalStorage/" + o.GetName() + ": " + message}, nil
-	}
-	o.Object["status"] = status
-	_, err := c.api(locals).UpdateStatus(ctx, o, meta.UpdateOptions{})
-	return base.Result{State: base.Pending}, err
 }

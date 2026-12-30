@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-func TestLocalStorageWizard(t *testing.T) {
+func TestLocalStorageClassWizard(t *testing.T) {
 	repo(t)
 	_, err := git(nil, "init", "-b", "main")
 	check(t, err)
@@ -24,29 +24,22 @@ func TestLocalStorageWizard(t *testing.T) {
 	if pkg.Spec()["chart"] != "storage" || pkg.Spec()["digest"] != testDigest {
 		t.Fatal(pkg)
 	}
-	invoke(t, "storage local add", "2", "data", "docs", "", "", "", "n")
-	s = invoke(t, "storage local add", "3", "data", "docs", "", "", "", "y")
-	r, err := s.Get(id("storage", "LocalStorage", "docs"))
+	invoke(t, "storage class add", "2", "data", "docs", "", "n")
+	s = invoke(t, "storage class add", "3", "data", "docs", "", "y")
+	r, err := s.Get(id("storage", "LocalStorageClass", "docs"))
 	check(t, err)
 	if len(r.Spec()) != 1 || r.Spec()["pool"] != "data" {
 		t.Fatal(r)
 	}
-	s = invoke(t, "storage local add", "4", "data", "photos", "family/photos", "20Gi", "family-photos", "y")
-	r, err = s.Get(id("storage", "LocalStorage", "photos"))
+	s = invoke(t, "storage class add", "4", "data", "photos", "family/photos", "y")
+	r, err = s.Get(id("storage", "LocalStorageClass", "photos"))
 	check(t, err)
-	if r.Spec()["path"] != "family/photos" || r.Spec()["capacity"] != "20Gi" || r.Spec()["target"].(spec)["name"] != "family-photos" {
+	if r.Spec()["basePath"] != "family/photos" || len(r.Spec()) != 2 {
 		t.Fatal(r)
 	}
 	check(t, doctorStorage(&wizard{Session: s}))
-	for input, want := range map[string]string{
-		"data\nx\nfamily\n\n\n": "overlapping paths",
-		"data\nx\n../bad\n\n\n": "relative directory",
-		"data\nx\n\n\ndocs\n":   "duplicate PV",
-		"data\nx\n\n0Gi\n\n":    "positive",
-	} {
-		var out bytes.Buffer
-		if err := run("storage local add", strings.NewReader(input), &out); err == nil || !strings.Contains(err.Error(), want) {
-			t.Fatalf("%v: %s", err, out.String())
-		}
+	var out bytes.Buffer
+	if err := run("storage class add", strings.NewReader("data\nx\n../bad\n"), &out); err == nil || !strings.Contains(err.Error(), "relative basePath") {
+		t.Fatal(err, out.String())
 	}
 }

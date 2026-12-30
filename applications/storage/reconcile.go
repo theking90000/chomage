@@ -3,10 +3,10 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"path"
 	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/theking90000/chomage/applications/storage/config"
 	"github.com/theking90000/chomage/base"
@@ -17,11 +17,13 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 )
 
-var pending = base.Result{State: base.Pending}
+var (
+	pending = base.Result{State: base.Pending}
+	done    = base.Result{State: base.Converged}
+)
 
-func allocation(o *object) (config.Allocation, error) {
-	spec, _ := o.Object["spec"].(fields)
-	return config.Parse(o.GetName(), spec)
+func blocked(msg string) (base.Result, error) {
+	return base.Result{State: base.Blocked, Message: msg}, nil
 }
 
 func (c reconciler) get(ctx context.Context, r resource, name string) (*object, error) {
@@ -32,320 +34,154 @@ func (c reconciler) get(ctx context.Context, r resource, name string) (*object, 
 	return o, err
 }
 
-func (c reconciler) hold(ctx context.Context, r resource, o *object, key string, add bool) error {
-	fs := slices.DeleteFunc(slices.Clone(o.GetFinalizers()), func(f string) bool { return f == key })
-	if add {
+// Reserve the directory and protect the mount in one optimistic write.
+// Competing controllers must re-read every reservation after a conflict.
+func (c reconciler) reserve(ctx context.Context, p *object, id string, value any) (base.Result, error) {
+	key := provisioner + "/consumer-" + id
+	fs := slices.DeleteFunc(slices.Clone(p.GetFinalizers()), func(s string) bool { return s == key })
+	if value != nil {
 		fs = append(fs, key)
 	}
-	patch, _ := json.Marshal(fields{"metadata": fields{"uid": string(o.GetUID()), "resourceVersion": o.GetResourceVersion(), "finalizers": fs}})
-	_, err := c.api(r).Patch(ctx, o.GetName(), types.MergePatchType, patch, meta.PatchOptions{})
-	return err
+	patch, _ := json.Marshal(fields{"metadata": fields{"uid": string(p.GetUID()), "resourceVersion": p.GetResourceVersion(),
+		"finalizers": fs, "annotations": fields{reservation + id: value},
+	}})
+	_, err := c.api(pools).Patch(ctx, p.GetName(), types.MergePatchType, patch, meta.PatchOptions{})
+	return pending, err
 }
 
-func (c reconciler) remove(ctx context.Context, r resource, o *object) error {
-	uid, rv := o.GetUID(), o.GetResourceVersion()
-	opts := meta.DeleteOptions{Preconditions: &meta.Preconditions{UID: &uid, ResourceVersion: &rv}}
-	if r == jobs {
-		opts.PropagationPolicy = new(meta.DeletePropagationForeground)
+func (c reconciler) provision(ctx context.Context, pvc, sc *object) (base.Result, error) {
+	id := string(pvc.GetUID())
+	name := sc.GetName()
+	pool, parent := field(sc, "parameters", "pool"), field(sc, "parameters", "basePath")
+	if pool == "" {
+		return blocked("Missing StorageClass pool")
 	}
-	return c.api(r).Delete(ctx, o.GetName(), opts)
-}
-
-func (c reconciler) sync(ctx context.Context, o *object, items []object) (base.Result, error) {
-	if o.GetDeletionTimestamp() != nil && !slices.Contains(o.GetFinalizers(), finalizer) {
-		return base.Result{State: base.Converged}, nil
-	}
-	status, _, _ := u.NestedMap(o.Object, "status")
-	if status == nil {
-		status = fields{}
-	}
-	result, err := c.reconcile(ctx, o, items, status)
-	if err == nil || apierrors.IsConflict(err) || apierrors.IsAlreadyExists(err) {
-		return result, err
-	}
-	// A failed observation must never leave the last Ready=True visible.
-	current, _, _ := u.NestedMap(o.Object, "status")
-	if current == nil {
-		current = fields{}
-	}
-	result, writeErr := c.report(ctx, o, current, "ObservationFailed", err.Error())
-	return result, errors.Join(err, writeErr)
-}
-
-func (c reconciler) reconcile(ctx context.Context, o *object, items []object, status fields) (base.Result, error) {
-	report := func(reason, msg string) (base.Result, error) { return c.report(ctx, o, status, reason, msg) }
-	a, err := allocation(o)
-	if err != nil {
-		return report("InvalidSpec", err.Error())
-	}
-	if o.GetUID() == "" {
-		return report("InvalidSpec", "Missing LocalStorage UID.")
-	}
-	if o.GetDeletionTimestamp() != nil {
-		return c.withdraw(ctx, o, a, status)
-	}
-	for i := range items {
-		other := &items[i]
-		if other.GetUID() == o.GetUID() {
-			continue
-		}
-		b, err := allocation(other)
-		if err != nil {
-			continue
-		}
-		if a.Volume == b.Volume {
-			return report("VolumeConflict", "PV name also requested by "+other.GetName())
-		}
-		if a.Pool == b.Pool && config.Overlap(a.Path, b.Path) {
-			return report("PathConflict", "Directory overlaps LocalStorage/"+other.GetName())
-		}
-	}
-	pool, err := c.get(ctx, pools, a.Pool)
+	t, msg, err := c.resolve(ctx, pool)
 	if err != nil {
 		return base.Result{}, err
 	}
-	if pool == nil {
-		return report("PoolNotFound", "Missing StoragePool/"+a.Pool)
+	if msg != "" {
+		return blocked(msg)
 	}
-	if ro, _, _ := u.NestedBool(pool.Object, "spec", "readOnly"); ro {
-		return report("PoolReadOnly", "Select a writable pool.")
+	if !t.matches(sc, parent) || pvc.GetAnnotations()[selectedNode] != t.machine {
+		return blocked("StorageClass or selected node disagrees with pool " + pool)
 	}
-	ready := condition(pool, "Ready")
-	if pool.GetDeletionTimestamp() != nil || ready["lastTransitionTime"] == nil || ready["status"] != "True" || ready["observedGeneration"] != pool.GetGeneration() {
-		return report("PoolNotReady", "Waiting for a current, ready StoragePool.")
+	spec, _, _ := u.NestedMap(pvc.Object, "spec")
+	if !reflect.DeepEqual(spec["accessModes"], []any{"ReadWriteOnce"}) ||
+		spec["volumeMode"] != nil && spec["volumeMode"] != "Filesystem" ||
+		spec["selector"] != nil || spec["dataSource"] != nil || spec["dataSourceRef"] != nil || spec["volumeAttributesClassName"] != nil {
+		return blocked("Expected a plain ReadWriteOnce filesystem claim")
 	}
-	root := field(pool, "status", "mountPath")
-	machine := field(pool, "spec", "machine")
-	// StoragePool owns mount verification. Only accept a usable hostPath.
-	if pool.GetUID() == "" || machine == "" || !path.IsAbs(root) || root == "/" || path.Clean(root) != root {
-		return report("PoolNotReady", "Pool identity or mount path is missing or invalid.")
+	size, err := quantity.ParseQuantity(field(t.pool, "status", "capacity"))
+	request, e := quantity.ParseQuantity(field(pvc, "spec", "resources", "requests", "storage"))
+	if err != nil || e != nil || request.Sign() <= 0 || request.Cmp(size) > 0 {
+		return blocked("Invalid request or insufficient pool capacity")
 	}
-	node, err := c.get(ctx, nodes, machine)
+	pvName := "pvc-" + id
+	relative, exists := pvc.GetAnnotations()[existingPath]
+	mode := "verify"
+	if !exists {
+		relative = path.Join(parent, pvName)
+		mode = "create"
+	}
+	if !config.ValidPath(relative) {
+		return blocked("Invalid pool-relative directory")
+	}
+	pv, err := c.get(ctx, volumes, pvName)
 	if err != nil {
 		return base.Result{}, err
 	}
-	if node == nil || node.GetDeletionTimestamp() != nil || node.GetUID() == "" {
-		return report("PoolNotReady", "Waiting for Node/"+machine)
-	}
-	hostname := node.GetLabels()["kubernetes.io/hostname"]
-	if hostname == "" {
-		return report("PoolNotReady", "Node lacks kubernetes.io/hostname.")
-	}
-	matchesNode, err := c.api(nodes).List(ctx, meta.ListOptions{LabelSelector: "kubernetes.io/hostname=" + hostname})
-	if err != nil {
-		return base.Result{}, err
-	}
-	if len(matchesNode.Items) != 1 || matchesNode.Items[0].GetUID() != node.GetUID() {
-		return report("PoolNotReady", "Expected a unique hostname label for the selected Node.")
-	}
-	identity := fields{
-		"machine": machine, "hostname": hostname,
-		"mountPath": path.Join(root, a.Path), "persistentVolume": a.Volume,
-		"poolUID": string(pool.GetUID()), "nodeUID": string(node.GetUID()),
-	}
-	for k, v := range identity {
-		if status["poolUID"] != nil && status[k] != v {
-			return report("IdentityMismatch", "Storage identity changed. Check the original pool, mount path and node.")
-		}
-	}
-	size, err := quantity.ParseQuantity(field(pool, "status", "capacity"))
-	if err != nil || size.Sign() <= 0 {
-		return report("PoolNotReady", "Waiting for pool capacity.")
-	}
-	capacity := a.Capacity
-	if pinned, ok := status["capacity"].(string); ok {
-		capacity = pinned
-	}
-	if capacity == "" {
-		capacity = size.String()
-	}
-	q, err := quantity.ParseQuantity(capacity)
-	if err != nil || q.Sign() <= 0 || q.Cmp(size) > 0 {
-		return report("InvalidCapacity", "Requested capacity exceeds the pool or is invalid.")
-	}
-	pv, err := c.get(ctx, volumes, a.Volume)
-	if err != nil {
-		return base.Result{}, err
-	}
-	if pv != nil && (pv.GetAnnotations()[owner] != string(o.GetUID()) || status["poolUID"] == nil) {
-		return report("VolumeConflict", "PV already exists outside this allocation.")
-	}
-	// Install the local finalizer before acquiring any external holds.
-	if !slices.Contains(o.GetFinalizers(), finalizer) {
-		return pending, c.hold(ctx, locals, o, finalizer, true)
-	}
-	if status["poolUID"] == nil {
-		for k, v := range identity {
-			status[k] = v
-		}
-		status["capacity"] = q.String()
-		return report("DirectoryPending", "Recorded storage identity and capacity.")
-	}
-	key := consumer(o)
-	if !slices.Contains(pool.GetFinalizers(), key) {
-		return pending, c.hold(ctx, pools, pool, key, true)
-	}
-	return c.provision(ctx, o, pool, a, pv, status)
-}
-
-// Only publish a PV after the Job for this particular mount has succeeded.
-func (c reconciler) provision(ctx context.Context, o, pool *object, a config.Allocation, pv *object, status fields) (base.Result, error) {
-	report := func(reason, msg string) (base.Result, error) { return c.report(ctx, o, status, reason, msg) }
-	rev, _ := condition(pool, "Ready")["lastTransitionTime"].(string)
-	desired := volume(o, status)
 	if pv != nil {
-		if pv.GetDeletionTimestamp() != nil || !matches(pv, desired, status) {
-			return report("VolumeConflict", "Managed PV identity or configuration changed.")
+		if pv.GetAnnotations()[owner] != id || field(pv, "spec", "claimRef", "uid") != id || field(pv, "spec", "local", "path") != path.Join(t.root, relative) {
+			return blocked("Conflicting PV " + pvName)
 		}
-		status["volumeUID"] = string(pv.GetUID())
-		if field(pv, "status", "phase") == "Released" {
-			status["released"] = true
-			return report("Released", "PV retained. Reclaim it explicitly before reuse.")
-		}
-		if field(pv, "status", "phase") == "Failed" {
-			return report("VolumeConflict", "Kubernetes reports a failed PV.")
-		}
-		status["claimed"] = field(pv, "spec", "claimRef", "name") != "" || field(pv, "status", "phase") == "Bound"
-		delete(status, "released")
-	} else if status["released"] == true || status["claimed"] == true {
-		return report("VolumeConflict", "Previously claimed PV is missing. Review retained data before reusing this path.")
+		return done, nil
 	}
-	job, err := c.get(ctx, jobs, jobName(o))
+	annotations := t.pool.GetAnnotations()
+	for k, v := range annotations {
+		if strings.HasPrefix(k, reservation) && k != reservation+id && config.Overlap(v, relative) {
+			return blocked("Directory overlaps " + strings.TrimPrefix(k, reservation))
+		}
+	}
+	if held, ok := annotations[reservation+id]; ok && held != relative {
+		return blocked("Directory changed after reservation. Recreate the claim.")
+	}
+	if annotations[reservation+id] == "" || !slices.Contains(t.pool.GetFinalizers(), provisioner+"/consumer-"+id) {
+		return c.reserve(ctx, t.pool, id, relative)
+	}
+	job, err := c.get(ctx, jobs, pvName)
 	if err != nil {
 		return base.Result{}, err
 	}
-	if job != nil && !ownedJob(job, o) {
-		return report("DirectoryFailed", "Job name is already in use.")
+	if job != nil {
+		if !matchesJob(job, t, id, mode, relative) {
+			return blocked("Conflicting worker " + pvName)
+		}
+		if condition(job, "Failed")["status"] == "True" {
+			return blocked("Inspect and delete failed Job/" + pvName + " to retry")
+		}
+		if job.GetDeletionTimestamp() != nil || condition(job, "Complete")["status"] != "True" {
+			return blocked("Waiting for Job/" + pvName)
+		}
 	}
-	if job != nil && job.GetDeletionTimestamp() != nil {
-		return report("DirectoryPending", "Waiting for directory Job cleanup.")
-	}
-	// A new pool mount or missing PV invalidates old preparation evidence.
-	if job != nil && (job.GetAnnotations()[mountRevision] != rev || pv == nil && status["volumeUID"] != nil) {
-		if err := c.remove(ctx, jobs, job); err != nil {
+	// A scheduling change or withdrawal invalidates the preparation request.
+	for r, old := range map[resource]*object{claims: pvc, classes: sc, pools: t.pool, nodes: t.node} {
+		live, err := c.client.Resource(r).Namespace(old.GetNamespace()).Get(ctx, old.GetName(), meta.GetOptions{})
+		if err != nil {
 			return base.Result{}, err
 		}
-		return pending, nil
+		if live.GetUID() != old.GetUID() || live.GetResourceVersion() != old.GetResourceVersion() || live.GetDeletionTimestamp() != nil {
+			return pending, nil
+		}
 	}
 	if job == nil {
-		if pv == nil && status["volumeUID"] != nil {
-			delete(status, "volumeUID")
-			return report("DirectoryPending", "Verifying the directory before recreating the PV.")
-		}
-		if err := c.checkCurrent(ctx, o, pool, status); err != nil {
-			return base.Result{}, err
-		}
-		root := field(pool, "status", "mountPath")
-		machine := field(pool, "spec", "machine")
-		_, err = c.api(jobs).Create(ctx, c.job(o, a, root, machine, rev), meta.CreateOptions{})
-		if err != nil {
-			return base.Result{}, err
-		}
-		return report("DirectoryPending", "Started directory preparation.")
-	}
-	if condition(job, "Failed")["status"] == "True" {
-		return report("DirectoryFailed", "Inspect Job/"+job.GetName()+" and delete the failed Job to retry.")
-	}
-	if condition(job, "Complete")["status"] != "True" {
-		return report("DirectoryPending", "Waiting for the directory worker.")
-	}
-	if pv == nil {
-		if err := c.checkCurrent(ctx, o, pool, status); err != nil {
-			return base.Result{}, err
-		}
-		_, err = c.api(volumes).Create(ctx, desired, meta.CreateOptions{})
+		_, err = c.api(jobs).Create(ctx, c.job(t, id, mode, relative), meta.CreateOptions{})
 		return pending, err
 	}
-	return report("Provisioned", "Directory and persistent volume verified.")
-}
-
-func consumer(o *object) string { return "storage.chomage.dev/consumer-" + string(o.GetUID()) }
-
-func (c reconciler) checkCurrent(ctx context.Context, o, pool *object, status fields) error {
-	node, err := c.get(ctx, nodes, field(pool, "spec", "machine"))
-	if err != nil {
-		return err
-	}
-	if node == nil || node.GetDeletionTimestamp() != nil || string(node.GetUID()) != status["nodeUID"] || node.GetLabels()["kubernetes.io/hostname"] != status["hostname"] {
-		return errors.New("node changed during reconciliation")
-	}
-	for r, old := range map[resource]*object{locals: o, pools: pool} {
-		live, err := c.get(ctx, r, old.GetName())
-		if err != nil {
-			return err
-		}
-		if live == nil || live.GetDeletionTimestamp() != nil || live.GetResourceVersion() != old.GetResourceVersion() || live.GetUID() != old.GetUID() {
-			return errors.New("allocation or pool changed during reconciliation")
-		}
-	}
-	return nil
-}
-
-func volume(o *object, s fields) *object {
-	return &object{Object: fields{
+	volume := &object{Object: fields{
 		"apiVersion": "v1", "kind": "PersistentVolume",
-		"metadata": fields{"name": s["persistentVolume"], "annotations": fields{owner: string(o.GetUID())}},
+		"metadata": fields{"name": pvName, "annotations": fields{owner: id, "pv.kubernetes.io/provisioned-by": provisioner}},
 		"spec": fields{
-			"capacity": fields{"storage": s["capacity"]}, "volumeMode": "Filesystem", "accessModes": []any{"ReadWriteOnce"},
-			"persistentVolumeReclaimPolicy": "Retain", "storageClassName": "",
-			"local": fields{"path": s["mountPath"]},
+			"storageClassName": name, "persistentVolumeReclaimPolicy": "Retain",
+			"capacity": fields{"storage": request.String()}, "volumeMode": "Filesystem", "accessModes": spec["accessModes"],
+			"claimRef": fields{"apiVersion": "v1", "kind": "PersistentVolumeClaim", "namespace": pvc.GetNamespace(), "name": pvc.GetName(), "uid": id},
+			"local":    fields{"path": path.Join(t.root, relative)},
 			"nodeAffinity": fields{"required": fields{"nodeSelectorTerms": []any{fields{
-				"matchExpressions": []any{fields{"key": "kubernetes.io/hostname", "operator": "In", "values": []any{s["hostname"]}}},
+				"matchExpressions": []any{fields{"key": hostname, "operator": "In", "values": []any{t.host}}},
 			}}}},
 		},
 	}}
+	_, err = c.api(volumes).Create(ctx, volume, meta.CreateOptions{})
+	return pending, err
 }
 
-func matches(pv, desired *object, s fields) bool {
-	if id, ok := s["volumeUID"].(string); ok && id != string(pv.GetUID()) {
-		return false
-	}
-	got, _, _ := u.NestedMap(pv.Object, "spec")
-	delete(got, "claimRef")
-	if got["storageClassName"] == nil {
-		got["storageClassName"] = ""
-	}
-	return reflect.DeepEqual(got, desired.Object["spec"])
-}
-
-func (c reconciler) withdraw(ctx context.Context, o *object, a config.Allocation, s fields) (base.Result, error) {
-	block := func(reason, msg string) (base.Result, error) { return c.report(ctx, o, s, reason, msg) }
-	pv, err := c.get(ctx, volumes, a.Volume)
+// The retained PV outlives both its class and its claim. Never delete data,
+// delete a PV, or edit claimRef. Drain workers before releasing the pool.
+func (c reconciler) cleanup(ctx context.Context, p *object, id string, waiting bool) (base.Result, error) {
+	name := "pvc-" + id
+	pv, err := c.get(ctx, volumes, name)
 	if err != nil {
 		return base.Result{}, err
 	}
-	if pv != nil && (pv.GetAnnotations()[owner] == string(o.GetUID()) || s["volumeUID"] != nil) {
-		if pv.GetAnnotations()[owner] != string(o.GetUID()) || s["poolUID"] == nil || !matches(pv, volume(o, s), s) {
-			return block("VolumeConflict", "Refusing to delete a changed PV.")
-		}
-		phase := field(pv, "status", "phase")
-		if phase == "Bound" || phase != "Released" && field(pv, "spec", "claimRef", "name") != "" {
-			return block("VolumeBound", "Remove the consuming PVC before withdrawing storage.")
-		}
-		if pv.GetDeletionTimestamp() != nil {
-			return block("Deleting", "Waiting for PV deletion.")
-		}
-		return pending, c.remove(ctx, volumes, pv)
+	if pv == nil && waiting && p.GetDeletionTimestamp() == nil {
+		return done, nil
 	}
-	job, err := c.get(ctx, jobs, jobName(o))
+	job, err := c.get(ctx, jobs, name)
 	if err != nil {
 		return base.Result{}, err
 	}
-	if job != nil && ownedJob(job, o) {
+	if job != nil {
+		if job.GetLabels()[owner] != id || !meta.IsControlledBy(job, p) {
+			return blocked("Ambiguous ownership of Job/" + name)
+		}
 		if job.GetDeletionTimestamp() != nil {
-			return block("Deleting", "Waiting for Job deletion.")
+			return blocked("Waiting for worker cleanup")
 		}
-		return pending, c.remove(ctx, jobs, job)
+		uid, rv := job.GetUID(), job.GetResourceVersion()
+		return pending, c.api(jobs).Delete(ctx, name, meta.DeleteOptions{PropagationPolicy: new(meta.DeletePropagationForeground), Preconditions: &meta.Preconditions{UID: &uid, ResourceVersion: &rv}})
 	}
-	pool, err := c.get(ctx, pools, a.Pool)
-	if err != nil {
-		return base.Result{}, err
+	if pv != nil {
+		return done, nil
 	}
-	if pool != nil && slices.Contains(pool.GetFinalizers(), consumer(o)) {
-		if s["poolUID"] != string(pool.GetUID()) {
-			return block("IdentityMismatch", "Refusing to release a different pool.")
-		}
-		return pending, c.hold(ctx, pools, pool, consumer(o), false)
-	}
-	return pending, c.hold(ctx, locals, o, finalizer, false)
+	return c.reserve(ctx, p, id, nil)
 }

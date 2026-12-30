@@ -23,7 +23,7 @@ See the [Edge resource](edge/edge.md) for member selectors and status.
 [Ingress](ingress/README.md) routes HTTP and HTTPS traffic from Edge addresses
 to Kubernetes Services through Envoy.
 
-[Storage](storage/README.md) publishes local PVs from StoragePool directories.
+[Storage](storage/README.md) provisions local PVs for scheduled claims.
 
 [Backup](backup/README.md) saves a filesystem PV to a Restic repository
 and restores a selected snapshot into an empty PVC.

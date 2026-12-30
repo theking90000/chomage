@@ -19,16 +19,22 @@ metadata:
   name: {{ $role }}
 rules:
   - apiGroups: ["storage.chomage.dev"]
-    resources: ["localstorages", "storagepools"]
+    resources: ["localstorageclasses"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["storage.chomage.dev"]
+    resources: ["storagepools"]
     verbs: ["get", "list", "watch", "patch"]
   - apiGroups: ["storage.chomage.dev"]
-    resources: ["localstorages/status"]
+    resources: ["localstorageclasses/status"]
     verbs: ["update"]
+  - apiGroups: ["storage.k8s.io"]
+    resources: ["storageclasses"]
+    verbs: ["get", "list", "watch", "create"]
   - apiGroups: [""]
     resources: ["persistentvolumes"]
-    verbs: ["get", "list", "watch", "create", "delete"]
+    verbs: ["get", "list", "watch", "create"]
   - apiGroups: [""]
-    resources: ["nodes"]
+    resources: ["nodes", "persistentvolumeclaims"]
     verbs: ["get", "list", "watch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
