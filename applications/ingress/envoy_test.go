@@ -86,7 +86,12 @@ func TestEnvoy(t *testing.T) {
 	if !ok {
 		t.Fatal("invalid match")
 	}
+	pattern, ok := (rule{backends: []backend{{name: invalidBackend}}, weights: []int32{1}}).requestMatch(regexConditions())
+	if !ok {
+		t.Fatal("invalid regex")
+	}
 	first.rules = append([]rule{
+		pattern,
 		{path: "/slow", timeout: "0.050s", backends: []backend{b}, weights: []int32{1}},
 		conditional,
 		{path: "/split", backends: []backend{b, canary}, weights: []int32{1, 1}, filters: []gw.HTTPRouteFilter{
@@ -230,7 +235,8 @@ func TestEnvoy(t *testing.T) {
 					t.Fatalf("prefix redirect %v", moved)
 				}
 				req.URL.Path, req.URL.RawQuery = "/", ""
-				for path, want := range map[string]int{"/?mode=v1": 200, "/?mode=v2": 500, "/?Mode=v2": 200, "/": 200} {
+				for path, want := range map[string]int{"/?mode=v1": 200, "/?mode=v2": 500, "/?Mode=v2": 200,
+					"/items/42?mode=prod": 500, "/items/42/sub?mode=prod": 200, "/items/42?mode=production": 200, "/": 200} {
 					req, err := http.NewRequest("GET", "https://127.0.0.1"+path, nil)
 					check(t, err)
 					req.Host = host

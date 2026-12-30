@@ -150,3 +150,17 @@ must be at least as long as the backend limit.
 Ingress makes one upstream attempt. Envoy applies the shorter enabled limit
 after receiving the request body and waits for the full backend response.
 A timeout before response headers arrive returns HTTP 504.
+
+### Regular expressions
+
+Set `type: RegularExpression` on a path, header or query parameter to match
+the entire value with Envoy RE2. For example, `/items/[0-9]+` matches
+`/items/42` and excludes `/items/42/edit`. Paths exclude the query string.
+Header and query names remain literal.
+
+Path priority is exact, longest non-root prefix, regular expression, then
+the root prefix. Regex ties use method, header count, query count and rule
+order. Prefix replacement still requires a PathPrefix match.
+
+Ingress checks syntax and limits the Go regex program to 100 instructions.
+Envoy independently enforces its RE2 program size limit.
