@@ -8,12 +8,10 @@ import (
 	"syscall"
 	"time"
 
-	coordination "k8s.io/client-go/kubernetes/typed/coordination/v1"
-	"k8s.io/client-go/rest"
-
 	"github.com/theking90000/chomage/packages/chart"
 	"github.com/theking90000/chomage/packages/compose"
 	"github.com/theking90000/chomage/packages/credentials"
+	"github.com/theking90000/chomage/packages/election"
 	"github.com/theking90000/chomage/packages/etcd"
 	"github.com/theking90000/chomage/packages/firewall"
 	"github.com/theking90000/chomage/packages/flux"
@@ -34,14 +32,6 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	cfg, err := rest.InClusterConfig()
-	if err != nil {
-		log.Fatal(err)
-	}
-	leases, err := coordination.NewForConfig(cfg)
-	if err != nil {
-		log.Fatal(err)
-	}
 	consumers := gitsync.New()
 	if path := os.Getenv("CHOMAGE_IDENTITY_FILE"); path != "" {
 		consumers = identity.Mounted(path, compose.Group{consumers, secrets.New()})
@@ -62,7 +52,7 @@ func main() {
 	// Both writers apply full Talos configurations. Keep the existing lease
 	// across rolling upgrades and run their passes serially under one leader.
 	writers := compose.Group{firewall.New(), storagepool.New()}
-	if err := startTalosWriters(ctx, leases, incluster.New(writers)); err != nil {
+	if err := election.Start(ctx, "chomage-system", "chomage-firewall", incluster.New(writers)); err != nil {
 		log.Fatal(err)
 	}
 	if err := runner.RunContinuously(ctx, root, 30*time.Second, 5*time.Minute); err != nil && ctx.Err() == nil {

@@ -1,4 +1,5 @@
-package main
+// Package election runs a reconciler on the holder of a Kubernetes Lease.
+package election
 
 import (
 	"context"
@@ -8,6 +9,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/uuid"
 	coordination "k8s.io/client-go/kubernetes/typed/coordination/v1"
+	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/leaderelection"
 	"k8s.io/client-go/tools/leaderelection/resourcelock"
 
@@ -15,16 +17,28 @@ import (
 	"github.com/theking90000/chomage/runner"
 )
 
-// Only the lease holder may apply Talos changes or release finalizers.
-// Keep the original lease name to coordinate with older operator replicas.
+// Start uses the Pod's ServiceAccount to compete for the named Lease.
+// It returns after starting the election and stops on context cancellation.
 // Leave the lease to expire on shutdown so outstanding calls can drain.
-func startTalosWriters(ctx context.Context, leases coordination.LeasesGetter, writers base.Reconciler) error {
+func Start(ctx context.Context, namespace, name string, root base.Reconciler) error {
+	cfg, err := rest.InClusterConfig()
+	if err != nil {
+		return err
+	}
+	leases, err := coordination.NewForConfig(cfg)
+	if err != nil {
+		return err
+	}
+	return start(ctx, leases, namespace, name, root)
+}
+
+func start(ctx context.Context, leases coordination.LeasesGetter, namespace, name string, root base.Reconciler) error {
 	// Client-go cancels the previous callback asynchronously on lease loss.
 	// Drain it before reusing the reconciler after a rapid reacquisition.
 	var writer sync.Mutex
-	election, err := leaderelection.NewLeaderElector(leaderelection.LeaderElectionConfig{
+	elector, err := leaderelection.NewLeaderElector(leaderelection.LeaderElectionConfig{
 		Lock: &resourcelock.LeaseLock{
-			LeaseMeta:  metav1.ObjectMeta{Name: "chomage-firewall", Namespace: "chomage-system"},
+			LeaseMeta:  metav1.ObjectMeta{Name: name, Namespace: namespace},
 			Client:     leases,
 			LockConfig: resourcelock.ResourceLockConfig{Identity: string(uuid.NewUUID())},
 		},
@@ -35,7 +49,7 @@ func startTalosWriters(ctx context.Context, leases coordination.LeasesGetter, wr
 			OnStartedLeading: func(leader context.Context) {
 				writer.Lock()
 				defer writer.Unlock()
-				_ = runner.RunContinuously(leader, writers, 30*time.Second, time.Minute)
+				_ = runner.RunContinuously(leader, root, 30*time.Second, time.Minute)
 			},
 			OnStoppedLeading: func() {},
 		},
@@ -45,7 +59,7 @@ func startTalosWriters(ctx context.Context, leases coordination.LeasesGetter, wr
 	}
 	go func() {
 		for ctx.Err() == nil {
-			election.Run(ctx)
+			elector.Run(ctx)
 		}
 	}()
 	return nil

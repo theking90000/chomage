@@ -1,4 +1,4 @@
-package main
+package election
 
 import (
 	"context"
@@ -6,6 +6,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
 
 	"github.com/theking90000/chomage/base"
@@ -21,7 +22,7 @@ func (p pass) Reconcile(ctx context.Context) (base.Result, error) {
 
 // An old pod can be between the last configuration read and Apply when
 // its replacement sees a deletion. Cleanup must wait for the writer.
-func TestTalosWriterRollout(t *testing.T) {
+func TestLeaderRollout(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		leases := fake.NewSimpleClientset().CoordinationV1()
 		old, stop := context.WithCancel(t.Context())
@@ -29,19 +30,22 @@ func TestTalosWriterRollout(t *testing.T) {
 		writing := make(chan struct{})
 		drained := make(chan struct{})
 		cleanup := make(chan struct{})
-		start := func(ctx context.Context, work pass) {
+		launch := func(ctx context.Context, work pass) {
 			t.Helper()
-			if err := startTalosWriters(ctx, leases, work); err != nil {
+			if err := start(ctx, leases, "system", "writers", work); err != nil {
 				t.Fatal(err)
 			}
 		}
-		start(old, func(ctx context.Context) {
+		launch(old, func(ctx context.Context) {
 			close(writing)
 			<-ctx.Done()
 			close(drained)
 		})
 		<-writing
-		start(t.Context(), func(ctx context.Context) {
+		if _, err := leases.Leases("system").Get(t.Context(), "writers", metav1.GetOptions{}); err != nil {
+			t.Fatalf("expected the caller-selected lease: %v", err)
+		}
+		launch(t.Context(), func(ctx context.Context) {
 			select {
 			case <-drained:
 			default:
@@ -65,7 +69,7 @@ func TestTalosWriterRollout(t *testing.T) {
 	})
 }
 
-func TestTalosWritersCannotStarveOperator(t *testing.T) {
+func TestLeaderWorkCannotStarveOtherReconcilers(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		leases := fake.NewSimpleClientset().CoordinationV1()
 		rounds, expired := 0, 0
@@ -76,7 +80,7 @@ func TestTalosWritersCannotStarveOperator(t *testing.T) {
 				expired++
 			}
 		})
-		if err := startTalosWriters(t.Context(), leases, stalled); err != nil {
+		if err := start(t.Context(), leases, "system", "writers", stalled); err != nil {
 			t.Fatal(err)
 		}
 		go func() {
