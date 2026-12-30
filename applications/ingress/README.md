@@ -70,12 +70,20 @@ keeps its own filters, backend permissions and ResolvedRefs condition.
 
 The oldest valid route sets the Edge, DNS and HTTPS settings. Gateway
 replacement preserves the existing DNS request. An unavailable Gateway
-or missing Edge does not transfer the claim to another route. A conflicting route gets `Accepted=False` with reason
+or missing Edge does not transfer the claim to another route.
+A conflicting route gets `Accepted=False` with reason
 `HostnameConflict` for the whole route, including any other hostnames.
 Ingress evaluates matches across all compatible routes. Exact paths win,
 followed by longer non-root prefixes, regular expressions and the root
 fallback. Method, header and query specificity break further ties, then
 creation time, namespace/name and rule order.
+
+For identical request matches on the same hostname, only the first rule
+wins. The comparison includes the path type, method, headers and query
+parameters. A route that loses every match across all its hostnames gets
+`Accepted=False` with reason `MatchConflict`. Other matches on a partially
+overlapping route remain active. Each pass recomputes the winners from
+the current declarations.
 
 Before upgrading, review routes previously rejected for hostname conflicts.
 A compatible route can now serve traffic, including a more specific path

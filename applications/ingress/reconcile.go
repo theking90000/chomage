@@ -25,6 +25,7 @@ type attachment struct {
 	route                                      gw.HTTPRoute
 	parent                                     object
 	rules                                      []rule
+	contributes                                bool
 	edge                                       string
 	rejected, backendIssue, dnsIssue, tlsIssue string
 }
@@ -183,12 +184,27 @@ func (p *pass) resolveRules(a *attachment) error {
 // stay with the HTTPRoute that declared each rule.
 func (p *pass) resolveHost(host string, members []*attachment) (site, error) {
 	first := members[0]
-	s := site{host: host, tls: first.https(), rules: first.rules}
-	if len(members) > 1 {
-		// A route may also serve other hostnames. Keep its own rules intact.
-		s.rules = slices.Clip(s.rules)
-		for _, a := range members[1:] {
-			s.rules = append(s.rules, a.rules...)
+	s := site{host: host, tls: first.https()}
+	if len(members) == 1 {
+		s.rules = first.rules
+		first.contributes = true
+	} else {
+		// Members are in declaration priority order. Compare request matches
+		// before sorting by specificity and independently of backend health.
+		seen := map[string]bool{}
+		for _, a := range members {
+			for _, r := range a.rules {
+				key, err := r.matchKey()
+				if err != nil {
+					return site{}, err
+				}
+				if seen[key] {
+					continue
+				}
+				seen[key] = true
+				a.contributes = true
+				s.rules = append(s.rules, r)
+			}
 		}
 		sortRules(s.rules)
 	}
@@ -374,6 +390,12 @@ func (p *pass) run() (base.Result, error) {
 		}
 		if len(s.rules) > 0 {
 			sites[edge] = append(sites[edge], s)
+		}
+	}
+	// A route can lose a match on one hostname and still serve another.
+	for _, a := range attachments {
+		if a.rejected == "" && len(a.rules) > 0 && !a.contributes {
+			a.rejected = "MatchConflict"
 		}
 	}
 	nodes := map[string]machine{}

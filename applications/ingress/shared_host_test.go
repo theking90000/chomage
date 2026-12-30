@@ -77,7 +77,7 @@ func TestSharedHostnameLifecycle(t *testing.T) {
 	crt, key, err := cert.GenerateSelfSignedCertKey(host, nil, nil)
 	check(t, err)
 	create(secrets, "Secret", ns, name, object{"data": object{"tls.crt": base64.StdEncoding.EncodeToString(crt), "tls.key": base64.StdEncoding.EncodeToString(key)}})
-	verify := func(want int) {
+	verify := func(want int, target string) {
 		t.Helper()
 		run()
 		for _, g := range []schema.GroupVersionResource{bindings, certificates} {
@@ -103,7 +103,7 @@ func TestSharedHostnameLifecycle(t *testing.T) {
 		}
 		if want == 2 {
 			prod := s.rules[0]
-			if prod.path != "/prod" || *prod.filters[0].URLRewrite.Path.ReplaceFullPath != "/hook/a" {
+			if prod.path != "/prod" || *prod.filters[0].URLRewrite.Path.ReplaceFullPath != target {
 				t.Fatal(prod)
 			}
 		}
@@ -112,7 +112,7 @@ func TestSharedHostnameLifecycle(t *testing.T) {
 			t.Fatal(dev)
 		}
 	}
-	verify(2)
+	verify(2, "/hook/a")
 	conditions("apps", "True", "True")
 	conditions("flux-system", "True", "True")
 	c.ClearActions()
@@ -122,15 +122,24 @@ func TestSharedHostnameLifecycle(t *testing.T) {
 			t.Fatalf("unexpected %s on %s at convergence", action.GetVerb(), action.GetResource())
 		}
 	}
+	// A later route cannot claim the same exact path with a different rewrite.
+	add("other", "/prod", "/hook/c")
+	verify(2, "/hook/a")
+	duplicate, err := c.Resource(routes).Namespace("other").Get(ctx, "hook", meta.GetOptions{})
+	check(t, err)
+	checkRejected(t, duplicate, "MatchConflict")
 	check(t, c.Resource(services).Namespace("apps").Delete(ctx, "receiver", meta.DeleteOptions{}))
-	verify(2)
+	verify(2, "/hook/a")
 	conditions("apps", "False", "True")
 	conditions("flux-system", "True", "True")
 	check(t, c.Resource(routes).Namespace("apps").Delete(ctx, "hook", meta.DeleteOptions{}))
-	verify(1)
+	verify(2, "/hook/c")
+	conditions("other", "True", "True")
+	check(t, c.Resource(routes).Namespace("other").Delete(ctx, "hook", meta.DeleteOptions{}))
+	verify(1, "")
 	conditions("flux-system", "True", "True")
 	check(t, c.Resource(routes).Namespace("flux-system").Delete(ctx, "hook", meta.DeleteOptions{}))
-	verify(0)
+	verify(0, "")
 }
 
 func TestSharedMatchOrder(t *testing.T) {
@@ -147,7 +156,7 @@ func TestSharedMatchOrder(t *testing.T) {
 	if first.rules[0].path != "/api" || first.rules[1].path != "/" {
 		t.Fatal("merged rules leaked into another hostname")
 	}
-	if !s.rules[0].exact || s.rules[1].path != "/api/v2" || s.rules[2].backends[0].name != "first" || s.rules[3].backends[0].name != "second" || s.rules[4].path != "/" {
+	if len(s.rules) != 4 || !s.rules[0].exact || s.rules[1].path != "/api/v2" || s.rules[2].backends[0].name != "first" || s.rules[3].path != "/" || !second.contributes {
 		t.Fatal(s.rules)
 	}
 }
@@ -246,4 +255,44 @@ func TestGatewayReplacementPreservesClaim(t *testing.T) {
 	run("a-private")
 	check(t, api.Delete(ctx, "a-private", meta.DeleteOptions{}))
 	run("b-public")
+}
+
+func TestSharedMatchIdentity(t *testing.T) {
+	get, post := gw.HTTPMethodGet, gw.HTTPMethodPost
+	match := gw.HTTPRouteMatch{
+		Method:      &get,
+		Headers:     []gw.HTTPHeaderMatch{{Name: "X-ID", Value: "one"}, {Name: "X-Version", Value: "v1"}},
+		QueryParams: []gw.HTTPQueryParamMatch{{Name: "q", Value: "a"}, {Name: "sort", Value: "b"}},
+	}
+	key := func(m gw.HTTPRouteMatch) string {
+		t.Helper()
+		r, ok := (rule{}).requestMatch(m)
+		if !ok {
+			t.Fatal("unexpected invalid match")
+		}
+		result, err := r.matchKey()
+		check(t, err)
+		return result
+	}
+	original := key(match)
+	slices.Reverse(match.Headers)
+	slices.Reverse(match.QueryParams)
+	match.Headers[1].Name = "x-id"
+	if key(match) != original {
+		t.Fatal("header case or condition order changed identity")
+	}
+	match.Method = &post
+	if key(match) == original {
+		t.Fatal("different methods conflicted")
+	}
+	match.Method = &get
+	match.Headers[0].Value = "v2"
+	if key(match) == original {
+		t.Fatal("different header values conflicted")
+	}
+	match.Headers[0].Value = "v1"
+	match.QueryParams[0].Value = "c"
+	if key(match) == original {
+		t.Fatal("different query values conflicted")
+	}
 }
