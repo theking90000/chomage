@@ -21,17 +21,22 @@ func availablePV() *object {
 	return pv
 }
 
-func TestPVPolicy(t *testing.T) {
-	for _, tc := range []struct{ policy, reclaim, phase, reason string }{
-		{"", "Retain", "Available", "UnclaimedPV"},
-		{"Fail", "Retain", "Available", "UnclaimedPV"},
-		{"CreatePVC", "Delete", "Available", "UnsafeReclaimPolicy"},
-		{"CreatePVC", "Retain", "Released", "PVReleased"},
+func TestIneligiblePVFailsWithoutWrites(t *testing.T) {
+	for _, tc := range []struct{ reclaim, phase, reason string }{
+		{"Delete", "Available", "UnsafeReclaimPolicy"},
+		{"Recycle", "Available", "UnsafeReclaimPolicy"},
+		{"Retain", "Released", "PVReleased"},
+		{"Retain", "Failed", "PVFailed"},
+		{"Retain", "Pending", "PVUnavailable"},
+		{"Retain", "Available", "PVReserved"},
 	} {
 		pv := availablePV()
 		pv.Object["spec"].(fields)["persistentVolumeReclaimPolicy"] = tc.reclaim
 		pv.Object["status"] = fields{"phase": tc.phase}
-		o := request("Backup", "copy", fields{"source": "photos", "onUnclaimed": tc.policy})
+		if tc.reason == "PVReserved" {
+			pv.Object["spec"].(fields)["claimRef"] = fields{"name": "reserved", "namespace": "test"}
+		}
+		o := request("Backup", "copy", fields{"source": "photos"})
 		client := fake.NewSimpleDynamicClient(runtime.NewScheme(), pv)
 		c := reconciler{client, "test", "image"}
 		_, s, err := c.pvSource(t.Context(), o)
@@ -46,7 +51,7 @@ func TestTemporaryClaim(t *testing.T) {
 		t.Run(terminal, func(t *testing.T) {
 			ctx := t.Context()
 			pv := availablePV()
-			o := request("Backup", "copy", fields{"source": "photos", "onUnclaimed": "CreatePVC"})
+			o := request("Backup", "copy", fields{"source": "photos"})
 			client := fake.NewSimpleDynamicClient(runtime.NewScheme(), pv, o)
 			c := reconciler{client, "test", "image"}
 			get := func(r resource, name string) *object {
@@ -182,6 +187,8 @@ func TestClusterWideBackup(t *testing.T) {
 	for _, ns := range []string{"photos", "files"} {
 		pv := availablePV()
 		pv.SetName(ns)
+		// Reusing a bound claim is safe even when its reclaim policy is Delete.
+		pv.Object["spec"].(fields)["persistentVolumeReclaimPolicy"] = "Delete"
 		pv.SetUID(types.UID(ns))
 		pv.Object["spec"].(fields)["claimRef"] = fields{"name": "data", "uid": "original", "namespace": ns}
 		pv.Object["status"] = fields{"phase": "Bound"}
@@ -196,7 +203,7 @@ func TestClusterWideBackup(t *testing.T) {
 		if _, err := client.Resource(volumes).Namespace(ns).Create(ctx, pvc, meta.CreateOptions{}); err != nil {
 			t.Fatal(err)
 		}
-		o := request("Backup", "copy", fields{"repository": "primary", "source": ns, "onUnclaimed": "CreatePVC"})
+		o := request("Backup", "copy", fields{"repository": "primary", "source": ns})
 		o.SetNamespace(ns)
 		o.SetUID(pv.GetUID() + "-" + pvc.GetUID())
 		if _, err := client.Resource(backups).Namespace(ns).Create(ctx, o, meta.CreateOptions{}); err != nil {

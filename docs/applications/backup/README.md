@@ -34,8 +34,9 @@ kubectl -n chomage-system rollout status deployment/backup
 ```
 
 One controller in `chomage-system` serves all namespaces. Declare a
-cluster-wide BackupRepository once. Submit each Backup or Restore in the
-namespace of its PVC. The controller creates the Job and requests credential
+cluster-wide BackupRepository once. Submit a Backup in the bound claim’s
+namespace or choose a trusted namespace for a temporary claim. Submit a
+Restore in the destination PVC’s namespace. The controller creates the Job and requests credential
 delivery there automatically. No namespace-specific installation is needed.
 
 ### Trust and permissions
@@ -106,8 +107,9 @@ spec:
 
 `source` always names a PersistentVolume. For a bound volume, find its name
 in the `VOLUME` column of `kubectl -n photos get pvc`. Backup resolves the
-claim automatically. For an [unclaimed PV](backup.md#back-up-an-unclaimed-pv),
-set `onUnclaimed: CreatePVC` to request a temporary claim. The Job reads the
+claim automatically. For an available, unreserved PV with the `Retain`
+reclaim policy, Backup [creates a temporary claim](backup.md#how-backup-selects-a-claim)
+and removes it after the Job succeeds or fails. The Job reads the
 mounted volume without writing to it. This is a live file copy. Pause writers
 or use an application-consistent export when files must agree with one
 another. Kubernetes applies the PV's node affinity. An existing writer or

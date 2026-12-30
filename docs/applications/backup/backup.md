@@ -1,8 +1,8 @@
 # Backup CRD
 
 A Backup requests one Restic snapshot of a filesystem PersistentVolume (PV). After
-[installing Backup](README.md#install), create the request in the same
-namespace as the claim. Select a cluster-wide [BackupRepository](backup-repository.md).
+[installing Backup](README.md#install), select a cluster-wide
+[BackupRepository](backup-repository.md) and a PV.
 
 ```yaml
 apiVersion: backup.chomage.dev/v1
@@ -23,33 +23,21 @@ The specification is immutable. Resource names can be up to 253 characters.
 | --- | --- | --- |
 | `repository` | string | Required name of the cluster-wide BackupRepository. |
 | `source` | string | Required name of the cluster-scoped filesystem PersistentVolume (PV). For a bound PV, create the Backup in the namespace of its claim. |
-| `onUnclaimed` | string | Optional. Defaults to `Fail`. Set `CreatePVC` to allow a temporary claim. |
 
-## Back up an unclaimed PV
+## How Backup selects a claim
 
-Use this form when a volume can be unclaimed at backup time. A Pod stopping
-normally leaves the PVC bound. In that case Backup mounts the existing claim
-read-only and leaves it intact.
+The same declaration works for both bound and available PVs. Kubernetes
+mounts the selected claim read-only in the backup Job.
 
-```yaml
-apiVersion: backup.chomage.dev/v1
-kind: Backup
-metadata:
-  name: library-002
-  namespace: photos
-spec:
-  repository: primary
-  source: library-disk
-  onUnclaimed: CreatePVC
-```
+| PV state | Behavior |
+| --- | --- |
+| Bound | Reuse the existing PVC in the Backup namespace. Leave it intact regardless of the reclaim policy. |
+| Available, unreserved and `Retain` | Create `backup-<Backup UID>` in the Backup namespace, pin it to the PV and wait for binding. |
+| Available with another reclaim policy | Fail with `UnsafeReclaimPolicy`. Deleting a temporary claim could destroy the data. |
+| Reserved, released or otherwise unavailable | Fail without taking over the volume. Check `status.reason`. |
 
-By default an available, unclaimed PV produces `Failed` with
-`reason: UnclaimedPV`. With `CreatePVC`, the controller creates a temporary
-PVC named `backup-<Backup UID>` in the request namespace. It pins the
-claim to the selected PV and waits for binding before starting the Job.
-The PV must be available, unreserved and use the `Retain` reclaim policy.
-Deleting a claim on a `Delete` volume can destroy its backing storage.
-Backup refuses that operation with `UnsafeReclaimPolicy`.
+Stopping an application Pod normally leaves its PVC bound. Backup can reuse
+that claim even when no Pod has it mounted.
 
 After success or failure, the controller deletes its temporary PVC and
 waits for Kubernetes to release the PV. It clears only the binding that

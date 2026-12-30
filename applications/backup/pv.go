@@ -60,7 +60,7 @@ func (c reconciler) pvSource(ctx context.Context, o *object) (string, fields, er
 		if err != nil {
 			return "", nil, err
 		}
-		if pvc.GetDeletionTimestamp() != nil || string(pvc.GetUID()) != field(pv, "spec", "claimRef", "uid") || field(pvc, "spec", "volumeName") != name {
+		if pvc.GetDeletionTimestamp() != nil || field(pvc, "status", "phase") == "Lost" || string(pvc.GetUID()) != field(pv, "spec", "claimRef", "uid") || field(pvc, "spec", "volumeName") != name {
 			return "", status("Failed", "StaleBinding"), nil
 		}
 		if meta.IsControlledBy(pvc, o) {
@@ -79,10 +79,7 @@ func (c reconciler) pvSource(ctx context.Context, o *object) (string, fields, er
 		return claimName, nil, nil
 	}
 	if phase != "Available" {
-		return "", status("Pending", "WaitingForPV"), nil
-	}
-	if field(o, "spec", "onUnclaimed") != "CreatePVC" {
-		return "", status("Failed", "UnclaimedPV"), nil
+		return "", status("Failed", "PVUnavailable"), nil
 	}
 	if field(pv, "spec", "persistentVolumeReclaimPolicy") != "Retain" {
 		return "", status("Failed", "UnsafeReclaimPolicy"), nil
