@@ -266,6 +266,10 @@ func internalIP(ctx context.Context, k dynamic.Interface, machine string) (strin
 	if err != nil {
 		return "", err
 	}
+	return nodeInternalIP(node)
+}
+
+func nodeInternalIP(node *unstructured.Unstructured) (string, error) {
 	addresses, _, err := unstructured.NestedSlice(node.Object, "status", "addresses")
 	if err != nil {
 		return "", err
