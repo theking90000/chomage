@@ -14,7 +14,7 @@ order. Independent work can move ahead in parallel.
 - [x] **[DNS](applications/dns/README.md)** — Manage records through ExternalDNS. Optionally publish A and AAAA records that follow Edge addresses.
 - [x] **[ACME certificates](applications/certs/README.md)** — Issue and renew certificates using DNS-01 through DNSBinding.
 - [x] **[Ingress](applications/ingress/README.md)** — Route HTTP and HTTPS from Edge addresses to Services with HTTPRoutes.
-- [ ] **Git webhooks** — Once a receiver is reachable, use Flux to trigger sync on push.
+- [x] **[GitWatch](applications/git-watch.md)** — Optionally trigger Flux on authenticated GitHub or GitLab pushes through Ingress.
 
 ## 3. Run applications that need persistent data
 
