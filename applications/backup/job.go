@@ -73,9 +73,12 @@ func (c reconciler) newJob(name string, o, repo *object, secret, claimName strin
 		container.VolumeMounts = append(container.VolumeMounts, core.VolumeMount{Name: "data", MountPath: "/data", ReadOnly: ro})
 		mounts = append(mounts, core.Volume{Name: "data", VolumeSource: core.VolumeSource{PersistentVolumeClaim: &core.PersistentVolumeClaimVolumeSource{ClaimName: claimName, ReadOnly: ro}}})
 	}
+	if expected := expectedID(repo); expected != "" {
+		container.Env = append(container.Env, core.EnvVar{Name: "EXPECTED_REPOSITORY_ID", Value: expected})
+	}
 	if o.GetKind() == "BackupRepository" {
 		container.SecurityContext.RunAsUser = new(int64(65532))
-		if initialize, _, _ := u.NestedBool(repo.Object, "spec", "initialize"); initialize {
+		if initialize, _, _ := u.NestedBool(repo.Object, "spec", "initialize"); initialize && expectedID(repo) == "" && readyCondition(repo)["status"] != "True" {
 			container.Env = append(container.Env, core.EnvVar{Name: "INITIALIZE", Value: "true"})
 		}
 	}
@@ -109,10 +112,10 @@ func (c reconciler) jobStatus(ctx context.Context, o, live *object, old fields) 
 			finished = &job.Status.Conditions[i]
 		}
 	}
-	// A successful probe has no snapshot or byte counts to recover. The
-	// Job remains authoritative even after Kubernetes removes its Pod.
-	if o.GetKind() == "BackupRepository" && finished != nil && finished.Type == batch.JobComplete {
-		return status("Succeeded", "Completed"), nil
+	// Once the ID is recorded, a completed check stays valid even after
+	// Kubernetes garbage-collects its Pod and termination message.
+	if o.GetKind() == "BackupRepository" && finished != nil && finished.Type == batch.JobComplete && repositoryReady(o) {
+		return fields{"phase": "Succeeded", "reason": "Completed", "repositoryID": expectedID(o)}, nil
 	}
 	list, err := c.api(pods).List(ctx, meta.ListOptions{LabelSelector: "batch.kubernetes.io/job-name=" + job.Name})
 	if err != nil {
@@ -183,7 +186,9 @@ func (c reconciler) jobStatus(ctx context.Context, o, live *object, old fields) 
 		if term.ExitCode != 0 || finished.Type != batch.JobComplete {
 			return s, nil
 		}
-		if o.GetKind() != "BackupRepository" && !snapshotID.MatchString(r.Snapshot) {
+		if o.GetKind() == "BackupRepository" {
+			s["repositoryID"] = r.RepositoryID
+		} else if !resticID.MatchString(r.Snapshot) {
 			return s, nil
 		}
 		s["phase"] = "Succeeded"

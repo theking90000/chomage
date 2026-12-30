@@ -31,8 +31,10 @@ spec:
               type: object
               required: [url, credentialRef]
               x-kubernetes-validations:
-                - rule: self == oldSelf
-                  message: Create a new request to change the specification.
+                - rule: "!self.initialize || !has(self.repositoryID)"
+                  message: A pinned repository cannot be initialized.
+                - rule: "self == oldSelf || (!has(oldSelf.repositoryID) && has(self.repositoryID) && self.url == oldSelf.url && self.credentialRef == oldSelf.credentialRef && !self.initialize)"
+                  message: Only pinning an ID and disabling initialization are allowed.
               properties:
                 url:
                   type: string
@@ -41,7 +43,11 @@ spec:
                 initialize:
                   type: boolean
                   default: false
-                  description: Initialize the repository only when Restic reports it missing, then verify access.
+                  description: Allow initialization only before the first verified repository ID.
+                repositoryID:
+                  type: string
+                  pattern: '^[0-9a-f]{64}$'
+                  description: Optional expected Restic repository ID.
                 credentialRef:
                   type: object
                   required: [name]
@@ -54,6 +60,10 @@ spec:
             status:
               type: object
               properties:
+                repositoryID:
+                  type: string
+                  pattern: '^[0-9a-f]{64}$'
+                  description: First verified Restic repository ID, retained across failures.
                 conditions:
                   type: array
                   maxItems: 1

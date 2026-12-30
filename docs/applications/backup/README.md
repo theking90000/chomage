@@ -74,7 +74,9 @@ and goes straight to repository setup.
    Keep passwords, access keys and query parameters out of this URL.
 2. At **Initialize the Restic repository if missing?**, press Enter for
    verification only. Choose **yes** to set [`initialize: true`](backup-repository.md#initialization).
-   Check the bucket and prefix carefully before authorizing creation.
+   This applies until the first successful verification. To protect a rebuilt
+   cluster, [pin the verified repository ID](backup-repository.md#preserve-the-identity-across-cluster-loss)
+   in Git and disable initialization.
 3. At **Create a new Credential?**, choose **no** to enter an existing
    operator-shared [Credential](../../resources/credentials.chomage.dev/credential.md)
    name. The CLI checks that it exists without unlocking or decrypting it.

@@ -9,6 +9,27 @@ import (
 	"k8s.io/client-go/dynamic/fake"
 )
 
+const testID = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+func completeProbe(t *testing.T, c reconciler, job *object) {
+	t.Helper()
+	ctx := t.Context()
+	job.SetUID("probe")
+	job.Object["status"] = fields{"conditions": []any{fields{"type": "Complete", "status": "True"}}}
+	if _, err := c.api(jobs).UpdateStatus(ctx, job, meta.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	pod := request("Pod", "verification", fields{})
+	pod.SetAPIVersion("v1")
+	pod.SetNamespace(c.namespace)
+	pod.SetOwnerReferences([]meta.OwnerReference{owner(job)})
+	pod.SetLabels(map[string]string{"batch.kubernetes.io/job-name": job.GetName()})
+	pod.Object["status"] = fields{"containerStatuses": []any{fields{"name": "restic", "state": fields{"terminated": fields{"message": `{"reason":"Completed","repositoryID":"` + testID + `"}`}}}}}
+	if _, err := c.api(pods).Create(ctx, pod, meta.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func probeJob(t *testing.T, c reconciler, repo *object) *object {
 	t.Helper()
 	list, err := c.api(jobs).List(t.Context(), meta.ListOptions{})
@@ -41,10 +62,13 @@ func TestRepositoryCondition(t *testing.T) {
 		}
 		observed := status(tc.phase, tc.detail)
 		observed["jobName"] = "internal"
+		if tc.state == "True" {
+			observed["repositoryID"] = testID
+		}
 		s := repositoryStatus(repo, observed)
 		repo.Object["status"] = s
 		condition := readyCondition(repo)
-		if len(s) != 1 || len(s["conditions"].([]any)) != 1 || len(condition) != 6 || condition["status"] != tc.state || condition["reason"] != tc.reason || condition["message"] == "" || condition["observedGeneration"] != int64(2) {
+		if s["jobName"] != nil || len(s["conditions"].([]any)) != 1 || len(condition) != 6 || condition["status"] != tc.state || condition["reason"] != tc.reason || condition["message"] == "" || condition["observedGeneration"] != int64(2) {
 			t.Fatal(s)
 		}
 		stamp := condition["lastTransitionTime"].(string)
@@ -63,7 +87,7 @@ func TestRepositoryCondition(t *testing.T) {
 
 func TestCredentialRotationRechecksRepository(t *testing.T) {
 	ctx := t.Context()
-	repo := request("BackupRepository", "primary", fields{"url": "s3:https://example.org/b", "credentialRef": fields{"name": "cred"}})
+	repo := request("BackupRepository", "primary", fields{"initialize": true, "url": "s3:https://example.org/b", "credentialRef": fields{"name": "cred"}})
 	repo.SetNamespace("")
 	repo.SetGeneration(1)
 	client := fake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[resource]string{jobs: "JobList", pods: "PodList"})
@@ -78,7 +102,7 @@ func TestCredentialRotationRechecksRepository(t *testing.T) {
 		}
 		var err error
 		repo, err = c.api(repos).Get(ctx, "primary", meta.GetOptions{})
-		if err != nil || readyCondition(repo)["status"] != want || len(repo.Object["status"].(fields)) != 1 {
+		if err != nil || readyCondition(repo)["status"] != want {
 			t.Fatal(repo, err)
 		}
 	}
@@ -97,10 +121,7 @@ func TestCredentialRotationRechecksRepository(t *testing.T) {
 	rotate("1")
 	pass("Unknown")
 	job := probeJob(t, c, repo)
-	job.Object["status"] = fields{"conditions": []any{fields{"type": "Complete", "status": "True"}}}
-	if _, err := c.api(jobs).UpdateStatus(ctx, job, meta.UpdateOptions{}); err != nil {
-		t.Fatal(err)
-	}
+	completeProbe(t, c, job)
 	pass("True")
 	client.ClearActions()
 	pass("True")
@@ -114,6 +135,29 @@ func TestCredentialRotationRechecksRepository(t *testing.T) {
 	list, err := c.api(jobs).List(ctx, meta.ListOptions{})
 	if err != nil || len(list.Items) != 2 {
 		t.Fatal(list, err)
+	}
+	if field(repo, "status", "repositoryID") != testID {
+		t.Fatal("lost verified ID during rotation")
+	}
+	for i := range list.Items {
+		next := &list.Items[i]
+		if next.GetName() == job.GetName() {
+			continue
+		}
+		env := next.Object["spec"].(fields)["template"].(fields)["spec"].(fields)["containers"].([]any)[0].(fields)["env"].([]any)
+		found := false
+		for _, item := range env {
+			v := item.(fields)
+			if v["name"] == "INITIALIZE" {
+				t.Fatal("initialization re-enabled")
+			}
+			if v["name"] == "EXPECTED_REPOSITORY_ID" && v["value"] == testID {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatal("expected ID missing")
+		}
 	}
 	for _, r := range []resource{backups, restores} {
 		o := request("Backup", "copy", fields{"repository": "primary"})
@@ -151,5 +195,21 @@ func TestInitializationOnlyOnOptedInProbe(t *testing.T) {
 				t.Fatal(kind, setting, env)
 			}
 		}
+	}
+}
+
+func TestPreserveRepositoryIdentity(t *testing.T) {
+	repo := request("BackupRepository", "primary", fields{"initialize": true})
+	repo.Object["status"] = repositoryStatus(repo, fields{"phase": "Succeeded", "repositoryID": testID})
+	for _, reason := range []string{"WaitingForCredential", "RepositoryLost", "RepositoryMismatch", "InvalidPassword"} {
+		repo.Object["status"] = repositoryStatus(repo, status("Failed", reason))
+		if expectedID(repo) != testID || repositoryReady(repo) || readyCondition(repo)["reason"] != reason {
+			t.Fatal(repo)
+		}
+	}
+	pinned := request("BackupRepository", "primary", fields{"repositoryID": testID})
+	pinned.Object["status"] = repositoryStatus(pinned, fields{"phase": "Succeeded", "repositoryID": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"})
+	if readyCondition(pinned)["reason"] != "RepositoryMismatch" || field(pinned, "status", "repositoryID") != "" {
+		t.Fatal(pinned)
 	}
 }
