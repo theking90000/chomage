@@ -172,3 +172,34 @@ func (g *group) current(name string) (View, error) {
 	m.PublicKey = views[name].PublicKey
 	return View{Subnet: prefix, Revision: revision, Member: m, Topology: views[name].Topology}, nil
 }
+
+// DeclaredAddress checks a member's unique assignment on the management
+// network without requiring topology status or decrypting WireGuard keys.
+func DeclaredAddress(ctx context.Context, management, name string) (netip.Addr, error) {
+	api, err := resources.ClientFromContext(ctx)
+	if err != nil {
+		return netip.Addr{}, err
+	}
+	groups, err := observe(ctx, api)
+	if err != nil {
+		return netip.Addr{}, err
+	}
+	for _, g := range groups {
+		if g.network == nil || g.members[management] == nil || g.members[name] == nil || management == name {
+			continue
+		}
+		subnet, _, _ := unstructured.NestedString(g.network.Object, "spec", "subnet")
+		specs := make(map[string]Member, len(g.members))
+		for member, obj := range g.members {
+			specs[member], err = memberSpec(obj)
+			if err != nil {
+				return netip.Addr{}, err
+			}
+		}
+		if _, _, err := assignments(subnet, specs); err != nil {
+			return netip.Addr{}, err
+		}
+		return netip.ParseAddr(specs[name].Address)
+	}
+	return netip.Addr{}, fmt.Errorf("NetworkMember/%s missing from the management network", name)
+}

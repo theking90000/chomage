@@ -79,8 +79,7 @@ those same node IPs. Restrict access to the namespace and its labels.
 
 - For pending pods, check node labels, taints and available resources.
 - For missing samples, inspect `kubectl -n chomage-metrics-server logs deployment/metrics-server`.
-  For TLS errors, check that each kubelet serving certificate covers its
-  internal IP and chains to the CA mounted with the service account.
+  For TLS errors, check [kubelet serving certificate issuance](../resources/kubernetes.chomage.dev/kubernetes-configuration.md#kubelet-serving-certificates).
   For timeouts, inspect
   [generated rules](../resources/networking.chomage.dev/firewall-policy.md#apply-and-verify).
 - For an unavailable APIService, run `kubectl describe apiservice v1beta1.metrics.k8s.io`.

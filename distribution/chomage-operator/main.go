@@ -26,6 +26,7 @@ import (
 	"github.com/theking90000/chomage/packages/identity"
 	"github.com/theking90000/chomage/packages/incluster"
 	"github.com/theking90000/chomage/packages/kubernetes"
+	"github.com/theking90000/chomage/packages/kubernetes-signer"
 	"github.com/theking90000/chomage/packages/machine"
 	"github.com/theking90000/chomage/packages/network"
 	"github.com/theking90000/chomage/packages/secrets"
@@ -72,7 +73,7 @@ func main() {
 
 	// Every replica runs the independent reconcilers.
 	path := os.Getenv("CHOMAGE_IDENTITY_FILE")
-	events := slices.Concat(chart.Watches(), flux.Watches(), gitsync.Watches(), credentials.Watches())
+	events := slices.Concat(chart.Watches(), flux.Watches(), gitsync.Watches(), credentials.Watches(), kubernetessigner.Watches())
 	consumers := gitsync.New()
 	if path != "" {
 		events = append(events, secrets.Watches()...)
@@ -84,6 +85,7 @@ func main() {
 		identity.Resources(),
 		machine.New(),
 		kubernetes.New(),
+		kubernetessigner.New(),
 		etcd.New(),
 		talos.New(),
 		network.Resources(),

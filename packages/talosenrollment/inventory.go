@@ -40,11 +40,12 @@ type revision struct {
 
 type request struct {
 	spec
-	name       string
-	revision   revision
-	conflict   bool
-	selection  talos.ConfigurationSpec
-	unresolved string
+	name                 string
+	revision             revision
+	conflict             bool
+	selection            talos.ConfigurationSpec
+	unresolved           string
+	missingConfiguration bool
 }
 type requests []request
 
@@ -101,6 +102,7 @@ func inventory(ctx context.Context, api dynamic.Interface) (requests, error) {
 		r.selection, err = talos.LookupConfiguration(ctx, r.Configuration)
 		if err != nil {
 			r.unresolved = err.Error()
+			r.missingConfiguration = errors.Is(err, fs.ErrNotExist)
 		}
 	}
 	return out, ctx.Err()
