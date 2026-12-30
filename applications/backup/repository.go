@@ -1,0 +1,59 @@
+package main
+
+import (
+	"time"
+
+	u "k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+)
+
+func readyCondition(repo *object) fields {
+	conditions, _, _ := u.NestedSlice(repo.Object, "status", "conditions")
+	for _, entry := range conditions {
+		if condition, ok := entry.(fields); ok && condition["type"] == "Ready" {
+			return condition
+		}
+	}
+	return nil
+}
+
+func repositoryReady(repo *object) bool {
+	condition := readyCondition(repo)
+	return condition["status"] == "True" && condition["observedGeneration"] == repo.GetGeneration()
+}
+
+// Publish only repository access information. Keep Pod diagnostics and
+// potentially sensitive provider output out of the cluster-wide resource.
+func repositoryStatus(repo *object, check fields) fields {
+	state, reason, message := "Unknown", "VerifyingAccess", "Checking access to the Restic repository."
+	switch check["phase"] {
+	case "Succeeded":
+		state, reason, message = "True", "RepositoryAccessible", "Restic opened the repository successfully."
+	case "Failed":
+		state, reason, message = "False", "VerificationFailed", "Could not verify access to the Restic repository."
+	}
+	switch check["reason"] {
+	case "WaitingForCredential":
+		reason, message = "WaitingForCredential", "Waiting for Chomage to deliver the repository credential."
+	case "CredentialConflict":
+		state, reason, message = "False", "CredentialConflict", "Check the requested Secret's owner and credential annotation."
+	case "InvalidCredential":
+		state, reason, message = "False", "InvalidCredential", "Check the repository credential format and required fields."
+	case "InvalidRepository":
+		state, reason, message = "False", "InvalidRepository", "Check the repository URL."
+	case "InvalidPassword":
+		state, reason, message = "False", "InvalidPassword", "Restic could not unlock the repository."
+	case "RepositoryNotFound":
+		state, reason, message = "False", "RepositoryNotFound", "Check the URL and confirm that the repository is initialized."
+	case "RepositoryLocked":
+		state, reason, message = "False", "RepositoryLocked", "Restic could not acquire the repository lock."
+	}
+	previous := readyCondition(repo)
+	transition, _ := previous["lastTransitionTime"].(string)
+	if previous["status"] != state || transition == "" {
+		transition = time.Now().UTC().Format(time.RFC3339)
+	}
+	return fields{"conditions": []any{fields{
+		"type": "Ready", "status": state, "reason": reason, "message": message,
+		"observedGeneration": repo.GetGeneration(), "lastTransitionTime": transition,
+	}}}
+}

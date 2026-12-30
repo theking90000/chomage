@@ -105,6 +105,11 @@ func (c reconciler) jobStatus(ctx context.Context, o, live *object, old fields) 
 			finished = &job.Status.Conditions[i]
 		}
 	}
+	// A successful probe has no snapshot or byte counts to recover. The
+	// Job remains authoritative even after Kubernetes removes its Pod.
+	if o.GetKind() == "BackupRepository" && finished != nil && finished.Type == batch.JobComplete {
+		return status("Succeeded", "Completed"), nil
+	}
 	list, err := c.api(pods).List(ctx, meta.ListOptions{LabelSelector: "batch.kubernetes.io/job-name=" + job.Name})
 	if err != nil {
 		return nil, err

@@ -119,7 +119,10 @@ func (c reconciler) sync(ctx context.Context, r resource, o *object) (base.Resul
 	if next == nil {
 		return base.Result{State: base.Pending}, nil
 	}
-	if old["temporaryClaimUID"] != nil && next["temporaryClaimUID"] == nil {
+	phase, reason := next["phase"], next["reason"]
+	if r == repos {
+		next = repositoryStatus(o, next)
+	} else if old["temporaryClaimUID"] != nil && next["temporaryClaimUID"] == nil {
 		next["temporaryClaimUID"] = old["temporaryClaimUID"]
 		next["volumeUID"] = old["volumeUID"]
 	}
@@ -128,11 +131,11 @@ func (c reconciler) sync(ctx context.Context, r resource, o *object) (base.Resul
 		_, err = c.api(r).UpdateStatus(ctx, o, meta.UpdateOptions{})
 		return base.Result{State: base.Pending}, err
 	}
-	switch next["phase"] {
-	case "Succeeded", "Ready":
+	switch phase {
+	case "Succeeded":
 		return base.Result{State: base.Converged}, nil
 	case "Failed", "Pending":
-		return base.Result{State: base.Blocked, Message: fmt.Sprintf("%s/%s: %v", r.Resource, o.GetName(), next["reason"])}, nil
+		return base.Result{State: base.Blocked, Message: fmt.Sprintf("%s/%s: %v", r.Resource, o.GetName(), reason)}, nil
 	default:
 		return base.Result{State: base.Unknown}, nil
 	}
@@ -164,7 +167,7 @@ func (c reconciler) observe(ctx context.Context, r resource, o *object, old fiel
 		if err != nil {
 			return nil, err
 		}
-		if repo.GetDeletionTimestamp() != nil || field(repo, "status", "phase") != "Ready" {
+		if repo.GetDeletionTimestamp() != nil || !repositoryReady(repo) {
 			return status("Pending", "RepositoryUnavailable"), nil
 		}
 	}
@@ -192,16 +195,9 @@ func (c reconciler) observe(ctx context.Context, r resource, o *object, old fiel
 	if r == repos {
 		version := fmt.Sprintf("%x", sha256.Sum256([]byte(secret.GetResourceVersion())))[:12]
 		name = "check-" + string(o.GetUID()) + "-" + version
-		if old["jobName"] == name && (old["phase"] == "Ready" || old["phase"] == "Failed") {
-			return old, nil
-		}
 		job, err := c.api(jobs).Get(ctx, name, meta.GetOptions{})
 		if err == nil {
-			s, err := c.jobStatus(ctx, o, job, nil)
-			if s["phase"] == "Succeeded" {
-				s["phase"] = "Ready"
-			}
-			return s, err
+			return c.jobStatus(ctx, o, job, nil)
 		}
 		if !apierrors.IsNotFound(err) {
 			return nil, err

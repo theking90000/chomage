@@ -86,11 +86,14 @@ spec:
 ```
 
 The controller requests the `repository` key of an owned Secret using
-`credentials.chomage.dev/repository`. It waits for delivery and checks
-access with `restic cat config`. A changed Secret version in `chomage-system` triggers a new
-check. `Ready` records the last successful check. If a check fails, correct
-the problem and rotate the credential or recreate the repository declaration
-to retry. Deleting the declaration leaves the external repository intact.
+`credentials.chomage.dev/repository`. An internal Job verifies access to
+the repository after credential delivery and again when the Secret in
+`chomage-system` changes. Wait for the [Ready condition](backup-repository.md#verify-access)
+before submitting a Backup or Restore.
+
+```sh
+kubectl wait --for=condition=Ready backuprepositories.backup.chomage.dev/primary --timeout=2m
+```
 
 ## Take a backup
 

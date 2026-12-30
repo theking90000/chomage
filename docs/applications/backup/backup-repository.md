@@ -36,18 +36,43 @@ The Secret reconciler supplies `data.repository`.
 
 ## Verify access
 
+Wait for the `Ready` condition before submitting work. If the wait times
+out, inspect the condition's `reason` and `message`.
+
 ```sh
+kubectl wait --for=condition=Ready backuprepositories.backup.chomage.dev/primary --timeout=2m
 kubectl get backuprepositories.backup.chomage.dev primary -o yaml
 ```
 
-Check `status.phase` and `status.reason` before submitting work.
+The controller runs an internal Job to check access with `restic cat config`.
+The repository exposes only the `Ready` condition. For example, a successful
+check produces the following status.
 
-| Phase | What to check |
-| --- | --- |
-| `Pending` | For `WaitingForCredential`, check the Credential name and Secret reconciler. For `CredentialConflict`, check Secret ownership and the request annotation. |
-| `Running` | The worker is checking repository access with `restic cat config`. |
-| `Ready` | The last check succeeded. The controller checks again when the Secret version changes. |
-| `Failed` | Check the URL, payload and password. Inspect the [Job details](README.md#read-the-result) for warnings and exit codes. |
+```yaml
+status:
+  conditions:
+    - type: Ready
+      status: "True"
+      reason: RepositoryAccessible
+      message: Restic opened the repository successfully.
+      observedGeneration: 1
+      lastTransitionTime: "2026-03-10T12:00:00Z"
+```
+
+| Ready | Reason | Meaning or next step |
+| --- | --- | --- |
+| `Unknown` | `WaitingForCredential` | Check the Credential name and Secret reconciler if delivery stalls. |
+| `Unknown` | `VerifyingAccess` | The controller is waiting for the access check to finish. |
+| `True` | `RepositoryAccessible` | Restic opened the repository. |
+| `False` | `CredentialConflict` | Check the requested Secret's owner and credential annotation. |
+| `False` | `InvalidCredential` or `InvalidPassword` | Check the credential payload or the Restic password. |
+| `False` | `InvalidRepository` or `RepositoryNotFound` | Verify the URL and confirm that the repository is initialized. |
+| `False` | `RepositoryLocked` or `VerificationFailed` | Check repository locks, connectivity and access permissions. |
+
+New Backup and Restore Jobs wait for `Ready=True` with `observedGeneration`
+matching `metadata.generation`. A change to the requested Secret in
+`chomage-system` triggers another check. `lastTransitionTime` changes only
+when the condition switches between `True`, `False` and `Unknown`.
 
 After fixing a failed check, rotate the credential or recreate the declaration
 to retry. Deleting the resource removes its owned Secrets and check Jobs.

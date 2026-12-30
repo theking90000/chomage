@@ -16,15 +16,12 @@ spec:
       subresources:
         status: {}
       additionalPrinterColumns:
-        - name: Phase
+        - name: Ready
           type: string
-          jsonPath: .status.phase
+          jsonPath: '.status.conditions[?(@.type=="Ready")].status'
         - name: Reason
           type: string
-          jsonPath: .status.reason
-        - name: Seconds
-          type: integer
-          jsonPath: .status.durationSeconds
+          jsonPath: '.status.conditions[?(@.type=="Ready")].reason'
       schema:
         openAPIV3Schema:
           type: object
@@ -53,16 +50,18 @@ spec:
             status:
               type: object
               properties:
-                phase: {type: string}
-                reason: {type: string}
-                jobName: {type: string}
-                jobUID: {type: string}
-                podName: {type: string}
-                startedAt: {type: string, format: date-time}
-                completedAt: {type: string, format: date-time}
-                durationSeconds: {type: integer, format: int64}
-                exitCode: {type: integer}
-                resticExitCode: {type: integer}
-                warnings:
+                conditions:
                   type: array
-                  items: {type: string}
+                  maxItems: 1
+                  x-kubernetes-list-type: map
+                  x-kubernetes-list-map-keys: [type]
+                  items:
+                    type: object
+                    required: [type, status, reason, message, observedGeneration, lastTransitionTime]
+                    properties:
+                      type: {type: string, enum: [Ready]}
+                      status: {type: string, enum: ["True", "False", "Unknown"]}
+                      reason: {type: string}
+                      message: {type: string}
+                      observedGeneration: {type: integer, format: int64, minimum: 0}
+                      lastTransitionTime: {type: string, format: date-time}

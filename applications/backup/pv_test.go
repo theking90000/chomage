@@ -176,14 +176,12 @@ func TestClusterWideBackup(t *testing.T) {
 	pass()
 	deliver(c.namespace)
 	pass()
-	live, err := c.api(repos).Get(ctx, "primary", meta.GetOptions{})
-	if err != nil {
+	check := probeJob(t, c, repo)
+	check.Object["status"] = fields{"conditions": []any{fields{"type": "Complete", "status": "True"}}}
+	if _, err := c.api(jobs).UpdateStatus(ctx, check, meta.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	live.Object["status"].(fields)["phase"] = "Ready"
-	if _, err := c.api(repos).UpdateStatus(ctx, live, meta.UpdateOptions{}); err != nil {
-		t.Fatal(err)
-	}
+	pass()
 	for _, ns := range []string{"photos", "files"} {
 		pv := availablePV()
 		pv.SetName(ns)
@@ -232,7 +230,7 @@ func TestSourceNeverFallsBackToSameNamedPVC(t *testing.T) {
 	o := request("Backup", "copy", fields{"source": "photos", "repository": "primary"})
 	repo := request("BackupRepository", "primary", fields{"url": "s3:https://example.org/b"})
 	repo.SetNamespace("")
-	repo.Object["status"] = fields{"phase": "Ready"}
+	repo.Object["status"] = repositoryStatus(repo, status("Succeeded", "Completed"))
 	pvc := request("PersistentVolumeClaim", "photos", fields{"volumeName": "wrong-disk"})
 	pvc.SetAPIVersion("v1")
 	client := fake.NewSimpleDynamicClient(runtime.NewScheme(), o, pvc)

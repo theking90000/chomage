@@ -72,7 +72,7 @@ func TestLifecycle(t *testing.T) {
 	secret.Object["data"] = fields{"repository": "e30="}
 	update(secrets, secret)
 	pass()
-	check := get(jobs, field(get(repos, "primary"), "status", "jobName"))
+	check := probeJob(t, c, repo)
 	finish(check, report{Reason: "Completed"}, false)
 	pv := availablePV()
 	pv.Object["status"] = fields{"phase": "Bound"}
