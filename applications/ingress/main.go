@@ -58,6 +58,7 @@ type reconciler struct {
 	client          dynamic.Interface
 	cache           cache.SnapshotCache
 	previous        map[string]machine
+	pending         map[string]machine
 	acks            acknowledgements
 }
 

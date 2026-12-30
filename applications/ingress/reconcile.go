@@ -239,10 +239,13 @@ func (r *reconciler) revokeServices(ctx context.Context) error {
 			*b = backend{name: invalidBackend, filters: b.filters}
 		}
 	}
-	if !changed {
-		return retry
+	// An interrupted notification needs another attempt even after the
+	// revoked reference has been removed from the cached machine.
+	nodes := r.pending
+	if changed {
+		nodes = r.previous
 	}
-	return errors.Join(retry, r.publishMachines(ctx, r.previous))
+	return errors.Join(retry, r.publishMachines(ctx, nodes))
 }
 
 func (p *pass) run() (base.Result, error) {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -20,6 +21,8 @@ import (
 	core "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
 	adsapi "github.com/envoyproxy/go-control-plane/envoy/service/discovery/v3"
 	cache "github.com/envoyproxy/go-control-plane/pkg/cache/v3"
+	xds "github.com/envoyproxy/go-control-plane/pkg/resource/v3"
+	"github.com/envoyproxy/go-control-plane/pkg/server/stream/v3"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
@@ -347,4 +350,49 @@ func TestEnvoy(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 	}
 	t.Fatal("no HTTPS response")
+}
+
+func TestRetryInterruptedWithdrawal(t *testing.T) {
+	r := &reconciler{client: client(), cache: cache.NewSnapshotCache(false, cache.IDHash{}, nil)}
+	b := backend{name: "shared/web/80", grant: &serviceRef{"apps", "shared", "web"}}
+	m := machine{"127.0.0.1": {{host: "app.example.com", rules: []rule{{path: "/", backends: []backend{b}, weights: []int32{1}}}}}}
+	check(t, r.publish(t.Context(), map[string]machine{"node": m}))
+	old, err := r.cache.GetSnapshot("node")
+	check(t, err)
+	version := old.GetVersion(xds.ListenerType)
+	sub := stream.NewSotwSubscription(nil, true)
+	sub.SetReturnedResources(map[string]string{"127.0.0.1/http": version})
+	responses := make(chan cache.Response, 1)
+	cancel, err := r.cache.CreateWatch(&cache.Request{
+		Node: &core.Node{Id: "node"}, TypeUrl: xds.ListenerType, VersionInfo: version,
+	}, sub, responses)
+	check(t, err)
+	defer cancel()
+
+	// Simulate a full response queue when the publishing context expires.
+	// SetSnapshot advances the stored version before notifying this watch.
+	responses <- nil
+	ctx, stop := context.WithCancel(t.Context())
+	stop()
+	if err := r.revokeServices(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected interrupted notification, got %v", err)
+	}
+	<-responses
+	updated, err := r.cache.GetSnapshot("node")
+	check(t, err)
+	if updated.GetVersion(xds.ListenerType) == version || len(updated.GetResources(xds.ClusterType)) != 0 {
+		t.Fatal("withdrawal did not reach the cache")
+	}
+
+	// Even without another configuration change or full reconciliation,
+	// the waiting client must receive the withdrawal.
+	check(t, r.revokeServices(t.Context()))
+	select {
+	case response := <-responses:
+		if response.GetResponseVersion() != updated.GetVersion(xds.ListenerType) {
+			t.Fatal("wrong listener version")
+		}
+	default:
+		t.Fatal("pending watch did not receive the withdrawal")
+	}
 }
