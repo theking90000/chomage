@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -38,7 +39,18 @@ func TestEnvoy(t *testing.T) {
 	if bin == "" {
 		t.Skip("set ENVOY_BIN to exercise the chart bootstrap")
 	}
+	uploadStarted := make(chan struct{}, 1)
 	backendServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path == "/upload" {
+			if _, err := io.ReadFull(req.Body, make([]byte, 1)); err == nil {
+				uploadStarted <- struct{}{}
+			}
+			io.Copy(io.Discard, req.Body)
+			return
+		}
+		if req.URL.Path == "/slow" {
+			time.Sleep(250 * time.Millisecond)
+		}
 		if req.URL.Path == "/split" {
 			fmt.Fprintf(w, "%s/%s/%s", req.Host, req.Header.Get("X-Rule"), req.Header.Get("X-Backend"))
 			return
@@ -84,6 +96,8 @@ func TestEnvoy(t *testing.T) {
 		t.Fatal("invalid match")
 	}
 	first.rules = append([]rule{
+		{path: "/upload", backendTimeout: 100 * time.Millisecond, backends: []backend{b}, weights: []int32{1}},
+		{path: "/slow", timeout: 50 * time.Millisecond, backends: []backend{b}, weights: []int32{1}},
 		conditional,
 		{path: "/split", backends: []backend{b, canary}, weights: []int32{1, 1}, filters: []gw.HTTPRouteFilter{
 			{Type: gw.HTTPRouteFilterRequestHeaderModifier, RequestHeaderModifier: &gw.HTTPHeaderFilter{Set: []gw.HTTPHeader{{Name: "X-Rule", Value: "all"}}}},
@@ -240,6 +254,27 @@ func TestEnvoy(t *testing.T) {
 				}
 				if got := statusFor("/?mode=v2"); got != 200 {
 					t.Fatal("missing header matched")
+				}
+				// Leave the body incomplete after the backend receives the first byte.
+				conn, err := tls.Dial("tcp", "127.0.0.1:443", &tls.Config{ServerName: host, RootCAs: pool})
+				check(t, err)
+				defer conn.Close()
+				check(t, conn.SetDeadline(time.Now().Add(2*time.Second)))
+				_, err = fmt.Fprintf(conn, "POST /upload HTTP/1.1\r\nHost: %s\r\nContent-Length: 2\r\n\r\na", host)
+				check(t, err)
+				select {
+				case <-uploadStarted:
+				case <-time.After(time.Second):
+					t.Fatal("upload did not reach backend")
+				}
+				upload, err := http.ReadResponse(bufio.NewReader(conn), nil)
+				check(t, err)
+				upload.Body.Close()
+				if upload.StatusCode != http.StatusRequestTimeout {
+					t.Fatalf("streaming upload returned %d", upload.StatusCode)
+				}
+				if got := statusFor("/slow"); got != 504 {
+					t.Fatalf("slow backend returned %d", got)
 				}
 				if got := statusFor("/missing"); got != 500 {
 					t.Fatalf("missing backend: %d", got)

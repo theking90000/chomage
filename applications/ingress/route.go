@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"net/netip"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -160,6 +161,27 @@ func (c rule) requestMatch(m gw.HTTPRouteMatch) (rule, bool) {
 	return c, true
 }
 
+var gatewayDuration = regexp.MustCompile(`^([0-9]{1,5}(h|m|s|ms)){1,4}$`)
+
+func routeTimeouts(t *gw.HTTPRouteTimeouts) (time.Duration, time.Duration, bool) {
+	if t == nil {
+		return 0, 0, true
+	}
+	parse := func(value *gw.Duration) (time.Duration, bool) {
+		if value == nil {
+			return 0, true
+		}
+		if !gatewayDuration.MatchString(string(*value)) {
+			return 0, false
+		}
+		d, err := time.ParseDuration(string(*value))
+		return d, err == nil
+	}
+	request, ok := parse(t.Request)
+	backend, valid := parse(t.BackendRequest)
+	return request, backend, ok && valid && (request == 0 || backend <= request)
+}
+
 // Reject unsupported constraints before issuing a DNS or certificate request.
 // Ignoring even one header or method match could expose a broader route.
 func supported(route *gw.HTTPRoute) bool {
@@ -167,7 +189,7 @@ func supported(route *gw.HTTPRoute) bool {
 		return false
 	}
 	for _, spec := range route.Spec.Rules {
-		if !supportedFilters(spec) || spec.Timeouts != nil || spec.Retry != nil || spec.SessionPersistence != nil {
+		if _, _, ok := routeTimeouts(spec.Timeouts); !ok || !supportedFilters(spec) || spec.Retry != nil || spec.SessionPersistence != nil {
 			return false
 		}
 		active := len(spec.BackendRefs) == 0 // supportedFilters requires a redirect in this case
@@ -193,7 +215,11 @@ func (r *reconciler) rules(ctx context.Context, route *gw.HTTPRoute) ([]rule, er
 	var rules []rule
 	var issue error
 	for _, spec := range route.Spec.Rules {
-		entry := rule{filters: spec.Filters}
+		timeout, backendTimeout, ok := routeTimeouts(spec.Timeouts)
+		if !ok {
+			return nil, fmt.Errorf("invalid HTTPRoute timeout")
+		}
+		entry := rule{filters: spec.Filters, timeout: timeout, backendTimeout: backendTimeout}
 		for _, ref := range spec.BackendRefs {
 			weight := ptr.Deref(ref.Weight, 1)
 			if weight == 0 {

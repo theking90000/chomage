@@ -140,3 +140,16 @@ are case-sensitive. The first occurrence of each name in a match wins.
 
 Exact paths win over prefixes, then longer prefixes win. Ties favor a method
 match, then more headers, then more query parameters, then declaration order.
+
+## Timeouts
+
+Set `rules[].timeouts.request` for the overall request and
+`rules[].timeouts.backendRequest` for one upstream attempt. For example,
+`timeouts: {request: 10s, backendRequest: 1500ms}` gives the backend 1.5 seconds.
+An omitted or zero duration disables that deadline. A nonzero request limit
+must be at least as long as the backend limit.
+
+The request timer starts after Envoy receives the full request body. The
+backend timer starts when the upstream stream opens, including upload time.
+Both cover the response. Before response headers arrive, expiry during an
+upload returns HTTP 408 and expiry after the upload returns HTTP 504.
