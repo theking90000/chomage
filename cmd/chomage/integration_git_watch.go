@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"regexp"
@@ -19,7 +20,7 @@ func addGitWatch(w *wizard) error {
 		if err != nil {
 			return err
 		}
-		fmt.Fprintln(w.out, "Once the CRD is installed, run chomage add git-watch again with a dedicated operator-shared webhook Credential.")
+		fmt.Fprintln(w.out, "Once the CRD is installed, run chomage add git-watch again to configure the webhook and its Credential.")
 		return w.add(key, fields)
 	}
 	if err != nil {
@@ -30,27 +31,98 @@ func addGitWatch(w *wizard) error {
 	}
 	sync := w.ask("GitSync name", "")
 	name := w.ask("GitWatch name", sync)
-	provider := w.ask("Provider (github or gitlab)", "github")
-	credential := w.ask("Operator-shared webhook Credential", name+"-webhook")
-	edge := w.ask("Edge name", "internet")
-	domain := w.ask("Dedicated webhook domain", "")
-	path := strings.TrimSpace(w.read("Public path (leave empty for the generated Flux path)", false))
 	if w.err != nil {
 		return w.err
 	}
-	ingress := spec{"edge": edge, "domain": domain}
-	if path != "" {
-		ingress["path"] = path
-	}
-	fields := spec{"gitSync": sync, "provider": provider, "credentials": credential, "ingress": ingress}
-	if err := checkGitWatch(w, name, fields); err != nil {
+	key = id("git", "GitWatch", name)
+	if existing, err := w.Get(key); err == nil {
+		fields := existing.Spec()
+		if fields["gitSync"] != sync {
+			return fmt.Errorf("GitWatch/%s already targets another GitSync", name)
+		}
+		if err := checkGitWatch(w, name, fields); err != nil {
+			return err
+		}
+		return w.offerWebhook(name, fields)
+	} else if !errors.Is(err, editor.ErrNotFound) {
 		return err
 	}
-	fmt.Fprintf(w.out, "When GitWatch is ready, register GitWatch/%s status.url for push events using the secret in Credential/%s.\n", name, credential)
-	return w.add(id("git", "GitWatch", name), fields)
+	provider := w.ask("Provider (github or gitlab)", "github")
+	credential := w.ask("Webhook Credential (created if missing)", name+"-webhook")
+	edge := w.ask("Edge name", "internet")
+	domain := w.ask("Dedicated webhook domain", "")
+	path := w.ask("Public path", "/git/"+strings.ReplaceAll(name, ".", "-"))
+	if w.err != nil {
+		return w.err
+	}
+	fields := spec{"gitSync": sync, "provider": provider, "credentials": credential, "ingress": spec{"edge": edge, "domain": domain, "path": path}}
+	if err := validateGitWatch(w, name, fields); err != nil {
+		return err
+	}
+	if _, err := w.Get(id("credentials", "Credential", credential)); errors.Is(err, editor.ErrNotFound) {
+		if err := w.createWebhookCredential(credential, w.webhookRepo(fields) != ""); err != nil {
+			return err
+		}
+	} else if err != nil {
+		return err
+	}
+	if err := w.add(key, fields); err != nil {
+		return err
+	}
+	w.watchName = name
+	fmt.Fprintf(w.out, "Webhook URL: https://%s%s\n", domain, path)
+	return nil
+}
+
+func (w *wizard) createWebhookCredential(name string, generate bool) error {
+	cluster, err := w.cluster()
+	if err != nil {
+		return err
+	}
+	if cluster == "" {
+		return errors.New("creating a webhook Credential requires a Cluster and its operator key")
+	}
+	if !w.yes("Create Credential/"+name+" and share it with the "+cluster+" operator?", true) {
+		return errors.New("select an existing operator-shared webhook Credential")
+	}
+	beside := w.beside
+	if w.personal == nil {
+		if err := w.unlock(); err != nil {
+			return err
+		}
+		w.beside = beside
+	}
+	if err := w.loadOperatorKey(cluster); err != nil {
+		return err
+	}
+	prompt := "Paste a dedicated webhook secret from your password manager"
+	if generate {
+		prompt += " (Enter to generate for gh)"
+	}
+	secret := w.read(prompt, true)
+	if w.err != nil {
+		return w.err
+	}
+	if secret == "" && generate {
+		secret = rand.Text()
+	}
+	if strings.TrimSpace(secret) == "" {
+		return errors.New("a webhook secret is required for manual registration")
+	}
+	return w.credential(name, []byte(secret), w.shared()...)
 }
 
 func checkGitWatch(w *wizard, name string, fields spec) error {
+	if err := validateGitWatch(w, name, fields); err != nil {
+		return err
+	}
+	if _, err := w.Get(id("credentials", "Credential", fields["credentials"].(string))); err != nil {
+		return fmt.Errorf("check Credential/%s: %w", fields["credentials"], err)
+	}
+	return nil
+}
+
+func validateGitWatch(w *wizard, name string, fields spec) error {
 	ingress, _ := fields["ingress"].(spec)
 	for _, v := range []any{name, fields["gitSync"], fields["credentials"], ingress["domain"], ingress["edge"]} {
 		s, _ := v.(string)
@@ -73,9 +145,6 @@ func checkGitWatch(w *wizard, name string, fields spec) error {
 	}
 	if sync.Spec()["credentials"] == fields["credentials"] {
 		return errors.New("use a separate webhook Credential")
-	}
-	if _, err := w.Get(id("credentials", "Credential", fields["credentials"].(string))); err != nil {
-		return fmt.Errorf("check Credential/%s: %w", fields["credentials"], err)
 	}
 	return nil
 }
