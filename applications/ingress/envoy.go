@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -36,6 +37,7 @@ type backend struct {
 }
 
 type rule struct {
+	timeout        string
 	method         bool
 	headers, query []object
 	filters        []gw.HTTPRouteFilter
@@ -112,7 +114,7 @@ func (r rule) route(s site) object {
 	}
 	action["cluster_not_found_response_code"] = "INTERNAL_SERVER_ERROR"
 	action["weighted_clusters"] = object{"clusters": weighted}
-	action["timeout"] = "0s"
+	action["timeout"] = cmp.Or(r.timeout, "0s")
 	result["route"] = action
 	return result
 }

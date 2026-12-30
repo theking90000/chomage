@@ -138,3 +138,15 @@ are case-sensitive. The first occurrence of each name in a match wins.
 
 Exact paths win over prefixes, then longer prefixes win. Ties favor a method
 match, then more headers, then more query parameters, then declaration order.
+
+## Timeouts
+
+Set `rules[].timeouts.request` for the overall request and
+`rules[].timeouts.backendRequest` for one upstream attempt. For example,
+`timeouts: {request: 10s, backendRequest: 1500ms}` gives the backend 1.5 seconds.
+An omitted or zero duration disables that deadline. A nonzero request limit
+must be at least as long as the backend limit.
+
+Ingress makes one upstream attempt. Envoy applies the shorter enabled limit
+after receiving the request body and waits for the full backend response.
+A timeout before response headers arrive returns HTTP 504.
