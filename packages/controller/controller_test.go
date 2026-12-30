@@ -2,11 +2,13 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/theking90000/chomage/base"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -59,6 +61,57 @@ func TestCoalesceDuringRun(t *testing.T) {
 		cancel()
 		if err := <-done; err != context.Canceled || !stream.IsStopped() {
 			t.Fatalf("shutdown returned %v, stopped=%t", err, stream.IsStopped())
+		}
+	})
+}
+
+func TestWakeAfterWatchGap(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client := fake.NewSimpleDynamicClient(runtime.NewScheme())
+		first, second := watch.NewRaceFreeFake(), watch.NewRaceFreeFake()
+		attempts := 0
+		client.PrependWatchReactor("*", func(ktesting.Action) (bool, watch.Interface, error) {
+			attempts++
+			if attempts == 1 {
+				return true, first, nil
+			}
+			return true, second, nil
+		})
+		changes := make(chan struct{}, 1)
+		stop := Listen(t.Context(), client, []Watch{{Resource: schema.GroupVersionResource{Version: "v1", Resource: "pods"}}}, changes)
+		defer stop()
+		synctest.Wait()
+		first.Stop()
+		select {
+		case <-changes:
+			if attempts != 2 {
+				t.Fatalf("woke before reconnect on attempt %d", attempts)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("missed changes during watch gap would wait until periodic retry")
+		}
+	})
+}
+
+func TestDeniedWatchKeepsPeriodicReconciliation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client := fake.NewSimpleDynamicClient(runtime.NewScheme())
+		attempts := 0
+		client.PrependWatchReactor("*", func(action ktesting.Action) (bool, watch.Interface, error) {
+			attempts++
+			return true, nil, apierrors.NewForbidden(action.GetResource().GroupResource(), "", errors.New("denied"))
+		})
+		ctx, cancel := context.WithTimeout(t.Context(), 11*time.Second)
+		defer cancel()
+		runs := 0
+		root := reconcileFunc(func(context.Context) (base.Result, error) {
+			runs++
+			return base.Result{State: base.Converged}, nil
+		})
+		config := Config{Interval: 5 * time.Second, Timeout: time.Minute, Watches: []Watch{{Resource: schema.GroupVersionResource{Version: "v1", Resource: "pods"}}}}
+		err := config.Run(ctx, root, client)
+		if err != context.DeadlineExceeded || runs != 3 || attempts < 2 || attempts > 5 {
+			t.Fatalf("got %d runs, %d watch attempts, error %v", runs, attempts, err)
 		}
 	})
 }

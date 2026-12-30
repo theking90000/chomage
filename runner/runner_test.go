@@ -125,3 +125,32 @@ func TestRunUntilSettled(t *testing.T) {
 		}
 	})
 }
+
+func TestWakeupOnlyShortensUnknown(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		changes := make(chan struct{}, 1)
+		start := time.Now()
+		var calls []time.Duration
+		root := pass(func(ctx context.Context) (base.Result, error) {
+			calls = append(calls, time.Since(start))
+			switch len(calls) {
+			case 1:
+				go func() {
+					time.Sleep(time.Second)
+					changes <- struct{}{}
+				}()
+			case 2:
+				return base.Result{State: base.Pending}, nil
+			case 4:
+				changes <- struct{}{}
+				return base.Result{State: base.Blocked, Message: "approval"}, nil
+			}
+			return base.Result{State: base.Unknown}, nil
+		})
+		result, err := RunUntilSettledWithWakeup(t.Context(), root, 5*time.Second, changes)
+		want := []time.Duration{0, time.Second, time.Second, 6 * time.Second}
+		if err != nil || result.State != base.Blocked || result.Message != "approval" || !slices.Equal(calls, want) {
+			t.Fatalf("calls at %v, result %+v, error %v", calls, result, err)
+		}
+	})
+}

@@ -5,6 +5,7 @@ package controller
 import (
 	"context"
 	"log/slog"
+	"strconv"
 	"sync"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/theking90000/chomage/runner"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/wait"
@@ -45,6 +47,10 @@ type Watch struct {
 	Resource      schema.GroupVersionResource
 	Namespace     string
 	LabelSelector string
+	FieldSelector string
+	// Revision selects the non-sensitive fields that matter for modifications.
+	// Use instead of GenerationOnly for dependencies such as Node addresses.
+	Revision func(*unstructured.Unstructured) string
 	// GenerationOnly suppresses repeated modifications at the same generation.
 	// The first observation on each connection always wakes the reconciler.
 	GenerationOnly bool
@@ -53,30 +59,41 @@ type Watch struct {
 // Run starts immediately and waits at most Interval between runs. Events
 // during a run coalesce into one follow-up, even across different watches.
 func (c Config) Run(ctx context.Context, root base.Reconciler, watches dynamic.Interface) error {
-	ctx, cancel := context.WithCancel(ctx)
 	changes := make(chan struct{}, 1)
+	stop := Listen(ctx, watches, c.Watches, changes)
+	defer stop()
+	return runner.RunWithWakeup(ctx, root, c.Interval, c.Timeout, changes)
+}
+
+// Listen coalesces resource changes into a caller-owned buffered channel.
+// Stop cancels and joins all streams before their client can be released.
+func Listen(ctx context.Context, client dynamic.Interface, watches []Watch, changes chan<- struct{}) (stop func()) {
+	ctx, cancel := context.WithCancel(ctx)
 	var group sync.WaitGroup
-	for _, w := range c.Watches {
-		group.Go(func() { w.listen(ctx, watches, changes) })
+	for _, w := range watches {
+		group.Go(func() { w.listen(ctx, client, changes) })
 	}
-	err := runner.RunWithWakeup(ctx, root, c.Interval, c.Timeout, changes)
-	cancel()
-	group.Wait()
-	return err
+	return func() {
+		cancel()
+		group.Wait()
+	}
 }
 
 func (w Watch) listen(ctx context.Context, client dynamic.Interface, changes chan<- struct{}) {
 	api := client.Resource(w.Resource).Namespace(w.Namespace)
 	retry := wait.Backoff{Duration: time.Second, Factor: 2, Steps: 6, Cap: time.Minute, Jitter: 0.2}
 	delay := retry
+	reconnecting := false
 	for ctx.Err() == nil {
 		start := time.Now()
-		err := w.watchOnce(ctx, api, changes)
+		err := w.watchOnce(ctx, api, changes, reconnecting)
+		reconnecting = true
 		if ctx.Err() != nil {
 			return
 		}
 		if err != nil {
-			slog.WarnContext(ctx, "Watch failed", "resource", w.Resource.Resource, "error", err)
+			// Watch errors may contain response bodies, including credentials.
+			slog.WarnContext(ctx, "Watch failed", "resource", w.Resource.String(), "namespace", w.Namespace, "reason", apierrors.ReasonForError(err))
 		}
 		if time.Since(start) >= time.Minute {
 			delay = retry
@@ -89,13 +106,18 @@ func (w Watch) listen(ctx context.Context, client dynamic.Interface, changes cha
 	}
 }
 
-func (w Watch) watchOnce(ctx context.Context, api dynamic.ResourceInterface, changes chan<- struct{}) error {
-	stream, err := api.Watch(ctx, metav1.ListOptions{LabelSelector: w.LabelSelector})
+func (w Watch) watchOnce(ctx context.Context, api dynamic.ResourceInterface, changes chan<- struct{}, reconnecting bool) error {
+	stream, err := api.Watch(ctx, metav1.ListOptions{LabelSelector: w.LabelSelector, FieldSelector: w.FieldSelector})
 	if err != nil {
 		return err
 	}
 	defer stream.Stop()
-	generations := make(generationMap)
+	// A resource may already have changed while the stream was down or
+	// before its CRD was served. Re-read once when access returns.
+	if reconnecting {
+		notify(changes)
+	}
+	revisions := make(map[types.UID]string)
 	for {
 		select {
 		case <-ctx.Done():
@@ -108,33 +130,44 @@ func (w Watch) watchOnce(ctx context.Context, api dynamic.ResourceInterface, cha
 			case watch.Error:
 				return apierrors.FromObject(event.Object)
 			case watch.Added, watch.Modified, watch.Deleted:
-				if w.GenerationOnly && !generations.changed(event) {
+				if !w.changed(event, revisions) {
 					continue
 				}
-				select {
-				case changes <- struct{}{}:
-				default:
-				}
+				notify(changes)
 			}
 		}
 	}
 }
 
-// Keep only generation numbers for this stream. On reconnect the first
-// modification of each object is sufficient reason to read current state.
-type generationMap map[types.UID]int64
+func notify(changes chan<- struct{}) {
+	select {
+	case changes <- struct{}{}:
+	default:
+	}
+}
 
-func (m generationMap) changed(event watch.Event) bool {
-	obj, ok := event.Object.(metav1.Object)
+// Remember only the selected revision for this connection. The first
+// observation after reconnect always wakes the reconciler.
+func (w Watch) changed(event watch.Event, revisions map[types.UID]string) bool {
+	if !w.GenerationOnly && w.Revision == nil {
+		return true
+	}
+	obj, ok := event.Object.(*unstructured.Unstructured)
 	if !ok || obj.GetUID() == "" {
 		return true
 	}
 	id := obj.GetUID()
 	if event.Type == watch.Deleted {
-		delete(m, id)
+		delete(revisions, id)
 		return true
 	}
-	old, seen := m[id]
-	m[id] = obj.GetGeneration()
-	return event.Type == watch.Added || !seen || old != obj.GetGeneration()
+	var revision string
+	if w.Revision != nil {
+		revision = w.Revision(obj)
+	} else {
+		revision = strconv.FormatInt(obj.GetGeneration(), 10)
+	}
+	old, seen := revisions[id]
+	revisions[id] = revision
+	return event.Type == watch.Added || !seen || old != revision
 }
