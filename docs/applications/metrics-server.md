@@ -36,8 +36,8 @@ certificate before scraping works. With Talos 1.15, configure
 `KubeletConfig.config.serverTLSBootstrap` and arrange for verification and
 approval of kubelet serving CSRs, including renewals. Check `kubectl get csr`.
 Verify node identity and requested addresses before approval. The chart
-does not edit Talos or approve certificates. If a separate CA already
-issues serving certificates, supply its PEM bundle in `spec.values.kubelet.caBundle`.
+does not edit Talos or approve certificates. Metrics Server always uses
+the CA bundle mounted with its Kubernetes service account.
 
 ## Install
 
@@ -89,21 +89,26 @@ kubectl top pods -A
 | Package value under `spec.values` | Default |
 | --- | --- |
 | `image` | Upstream Metrics Server v0.9.2 pinned by digest |
-| `replicas` | 1 |
 | `metricResolution` | 15s |
-| `resources.requests` | 100m CPU and 200Mi memory |
-| `nodeSelector` | Empty map selects control planes |
-| `tolerations` | Tolerate the control-plane NoSchedule taint |
-| `firewall.enabled` | true |
-| `kubelet.port` | 10250 |
-| `kubelet.caBundle` | Empty uses the service account CA |
 
-A nonempty node selector replaces the control-plane default for both
-placement and firewall sources. The policy grants access to all nodes
-from the selected node IPs and the Metrics Server pod IPs. Flannel can
-masquerade other workloads behind those same node IPs. Choose trusted
-nodes and restrict access to the namespace and its labels. Set
-`firewall.enabled` to false only if connectivity is managed separately.
+The chart schedules one replica on a control-plane node, tolerates the
+control-plane NoSchedule taint and requests 100m CPU and 200Mi memory.
+It always installs a FirewallPolicy for kubelet access on TCP 10250.
+
+Use a duration such as `15s`, `30s` or `1m` for `metricResolution`. With
+the upstream 10-second kubelet timeout, use at least 12 seconds for
+whole-second intervals. For example, to collect samples every 30 seconds
+set the following field on the Package.
+
+```yaml
+spec:
+  values:
+    metricResolution: 30s
+```
+
+The policy grants access to all nodes from control-plane IPs and
+Metrics Server pod IPs. Flannel can masquerade other workloads behind
+those same node IPs. Restrict access to the namespace and its labels.
 
 ## Troubleshooting and removal
 

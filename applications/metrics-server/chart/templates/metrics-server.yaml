@@ -1,4 +1,4 @@
-{{- $nodes := default (dict "node-role.kubernetes.io/control-plane" "") .Values.nodeSelector -}}
+{{- $nodes := dict "node-role.kubernetes.io/control-plane" "" -}}
 {{- $app := dict "app.kubernetes.io/name" "metrics-server" -}}
 {{- $dns := "metrics-server.chomage-metrics-server.svc" -}}
 {{- $old := lookup "v1" "Secret" "chomage-metrics-server" "metrics-server-tls" -}}
@@ -51,7 +51,6 @@ spec:
       appProtocol: https
       port: 443
       targetPort: https
-{{- if .Values.firewall.enabled }}
 ---
 apiVersion: networking.chomage.dev/v1
 kind: FirewallPolicy
@@ -60,7 +59,7 @@ metadata:
 spec:
   nodeSelector: {}
   protocol: tcp
-  ports: [{{ .Values.kubelet.port }}]
+  ports: [10250]
   sources:
     # Remote nodes may see the node IP after Flannel masquerading.
     - nodeSelector:
@@ -69,17 +68,6 @@ spec:
     - namespace: chomage-metrics-server
       podSelector:
         matchLabels: {{ $app | toJson }}
-{{- end }}
-{{- if .Values.kubelet.caBundle }}
----
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: kubelet-ca
-  namespace: chomage-metrics-server
-data:
-  ca.crt: {{ .Values.kubelet.caBundle | quote }}
-{{- end }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -87,7 +75,7 @@ metadata:
   name: metrics-server
   namespace: chomage-metrics-server
 spec:
-  replicas: {{ .Values.replicas }}
+  replicas: 1
   selector:
     matchLabels: {{ $app | toJson }}
   strategy:
@@ -98,12 +86,14 @@ spec:
       labels: {{ $app | toJson }}
       annotations:
         checksum/serving: {{ $tls.Cert | sha256sum }}
-        checksum/kubelet-ca: {{ .Values.kubelet.caBundle | sha256sum }}
     spec:
       serviceAccountName: metrics-server
       priorityClassName: system-cluster-critical
       nodeSelector: {{ $nodes | toJson }}
-      tolerations: {{ .Values.tolerations | toJson }}
+      tolerations:
+        - key: node-role.kubernetes.io/control-plane
+          operator: Exists
+          effect: NoSchedule
       containers:
         - name: metrics-server
           image: {{ .Values.image | quote }}
@@ -112,13 +102,9 @@ spec:
             - --tls-cert-file=/tls/tls.crt
             - --tls-private-key-file=/tls/tls.key
             - --kubelet-preferred-address-types=InternalIP
-            - --kubelet-port={{ .Values.kubelet.port }}
-            - --metric-resolution={{ .Values.metricResolution }}
-            {{- if .Values.kubelet.caBundle }}
-            - --kubelet-certificate-authority=/kubelet/ca.crt
-            {{- else }}
+            - --kubelet-port=10250
+            - {{ printf "--metric-resolution=%s" .Values.metricResolution | quote }}
             - --kubelet-certificate-authority=/var/run/secrets/kubernetes.io/serviceaccount/ca.crt
-            {{- end }}
           ports:
             - {name: https, containerPort: 10250}
           readinessProbe:
@@ -126,7 +112,10 @@ spec:
             initialDelaySeconds: 20
           livenessProbe:
             httpGet: {path: /livez, port: https, scheme: HTTPS}
-          resources: {{ .Values.resources | toJson }}
+          resources:
+            requests:
+              cpu: 100m
+              memory: 200Mi
           securityContext:
             allowPrivilegeEscalation: false
             capabilities: {drop: ["ALL"]}
@@ -136,15 +125,7 @@ spec:
             seccompProfile: {type: RuntimeDefault}
           volumeMounts:
             - {name: tls, mountPath: /tls, readOnly: true}
-            {{- if .Values.kubelet.caBundle }}
-            - {name: kubelet-ca, mountPath: /kubelet, readOnly: true}
-            {{- end }}
       volumes:
         - name: tls
           secret:
             secretName: metrics-server-tls
-        {{- if .Values.kubelet.caBundle }}
-        - name: kubelet-ca
-          configMap:
-            name: kubelet-ca
-        {{- end }}
