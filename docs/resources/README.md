@@ -15,6 +15,10 @@ Each resource describes one part of your installation. Use the same name to refe
 - [HTTPRoute](../applications/ingress/http-route.md) maps hostnames and paths to Services.
 - [ReferenceGrant](../applications/ingress/reference-grant.md) authorizes cross-namespace Secret references.
 
+[Storage](../applications/storage/README.md) publishes local persistent volumes.
+
+- [LocalStorageClass](../applications/storage/local-storage-class.md) offers a StoragePool through a Kubernetes StorageClass.
+
 [Backup](../applications/backup/README.md) provides a cluster-wide repository and two namespaced operations.
 
 - [BackupRepository](../applications/backup/backup-repository.md) connects to a Restic repository and can initialize it if missing.

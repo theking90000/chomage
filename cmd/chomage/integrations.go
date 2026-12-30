@@ -20,6 +20,7 @@ var integrations = map[string]integration{
 	"edge":           {Add: addEdge, Doctor: doctorEdge},
 	"ingress":        {Add: addIngress, Doctor: doctorIngress},
 	"metrics-server": {Add: addMetricsServer, Doctor: doctorMetricsServer},
+	"storage":        {Add: addStorage, Doctor: doctorStorage},
 	"operator":       {NeedsIdentity: true, Add: addOperator, Doctor: doctorOperator},
 	"git-editor":     {NeedsIdentity: true, Add: addGitEditor, Doctor: doctorGitEditor},
 	"git-watch":      {Add: addGitWatch, Doctor: doctorGitWatch},

@@ -1,0 +1,58 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: localstorageclasses.storage.chomage.dev
+spec:
+  group: storage.chomage.dev
+  scope: Cluster
+  names: {kind: LocalStorageClass, plural: localstorageclasses, singular: localstorageclass}
+  versions:
+    - name: v1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - {name: Pool, type: string, jsonPath: .spec.pool}
+        - {name: Ready, type: string, jsonPath: '.status.conditions[?(@.type=="Ready")].status'}
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          properties:
+            spec:
+              type: object
+              required: [pool]
+              x-kubernetes-validations:
+                - rule: self == oldSelf
+                  message: Create a new LocalStorageClass to change the class.
+              properties:
+                pool:
+                  type: string
+                  maxLength: 63
+                  pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?$'
+                basePath:
+                  type: string
+                  description: Parent of generated PVC directories, relative to the pool root.
+                  maxLength: 1024
+                  pattern: '^[^/\x00]+(/[^/\x00]+)*$'
+                  x-kubernetes-validations:
+                    - rule: "!self.matches('(^|/)[.][.]?(/|$)')"
+                      message: Dot and parent segments are forbidden.
+            status:
+              type: object
+              properties:
+                conditions:
+                  type: array
+                  x-kubernetes-list-type: map
+                  x-kubernetes-list-map-keys: [type]
+                  items:
+                    type: object
+                    required: [type, status, reason, message, observedGeneration, lastTransitionTime]
+                    properties:
+                      type: {type: string, enum: [Ready]}
+                      status: {type: string, enum: ["True", "False", "Unknown"]}
+                      reason: {type: string}
+                      message: {type: string}
+                      observedGeneration: {type: integer, format: int64}
+                      lastTransitionTime: {type: string, format: date-time}
