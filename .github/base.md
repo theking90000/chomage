@@ -3,9 +3,8 @@
 **Working hypothesis.** Independently published reconcilers can share a
 resource contract and a reconciliation contract. The same reconciler could
 run once on an external host for bootstrap or recovery, then continuously
-on a long-lived host. The native runtime runs a trusted executable and
-reuses the process across passes. A fresh process must be able to resume
-from current observations.
+on a long-lived host. A fresh process must be able to resume from
+current observations.
 
 ## Boundaries
 

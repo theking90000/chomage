@@ -1,6 +1,6 @@
 # Git
 
-`git-publish` and `chomage-k8s` read committed YAML from a local repository (`-dir`, default `.`).
+`chomage-k8s` reads committed YAML from a local repository (`-dir`, default `.`).
 `-commit` pins a hash or follows a reference (default `HEAD`) on each pass.
 
 Git gives the [publisher](../packages/publish) the complete list of declarations.

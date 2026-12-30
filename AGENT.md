@@ -213,8 +213,7 @@ children. It owns the lifetime of the processes and services it starts,
 including cleanup when a child is withdrawn or the parent stops. Tree
 position alone grants no authority and provides no security isolation.
 
-Keep the runner responsible for driving rounds and the native runtime
-responsible for executing subprocesses. Neither needs to know which
+Keep the runner responsible for driving rounds. It need not know which
 packages are present or how to interpret their configuration.
 
 The pass's `context.Context` is its environment. Each subsystem owns its
@@ -228,13 +227,6 @@ branch. For example, `credentials.WithIdentities(ctx, identities...)`
 supplies the age identities used by `credentials.Resolve(ctx, ref)`.
 Calling `credentials.WithIdentities(ctx)` removes inherited identities.
 Keep domain declarations and observations in Resources.
-
-Keep native runtime imports in executable entry points. Only the subprocess
-boundary requires serialization. Select the child's JSON request explicitly
-with `native.WithRequest`. The runtime sends one line per pass over stdin,
-defaulting to JSON null. Never serialize the whole context. Use `native.Serve`
-to forward an opaque request or `native.ServeFunc` to decode it and supply
-values through the owning subsystems' accessors.
 
 Keep the environment in memory. Running a reconciler must leave no
 runtime files or other incidental state on the host. Do not synchronize
@@ -275,8 +267,6 @@ parents in one tree can maintain independent inventories.
 
 For local runs, Resources maintains an authenticated in-memory API server
 and supplies its child with `resources.WithKubeconfig(ctx, config)`.
-Only the executable entry point decodes the trusted child
-command. Reuse its process across passes and keep the command fixed.
 The server can live across passes. Its inventory and status can disappear
 on exit. Use the Kubernetes API and CRD format so the same clients can
 work against an established Kubernetes API. Support only the features
