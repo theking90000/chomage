@@ -124,11 +124,6 @@ drive. Status alone cannot protect in-flight writes against physical removal.
 
 ## Remove a pool
 
-Remove [LocalStorage](../../applications/storage/local-storage.md) consumers first.
-Each holds a `storage.chomage.dev/consumer-<UID>` finalizer on the pool.
-The operator reports `PoolInUse` and defers Talos teardown until the last
-consumer releases its hold. Do not remove the finalizers manually.
-
 Stop consumers, then remove the StoragePool declaration while the original
 machine is reachable. The controller removes its matching Talos document
 and waits for both the pool's `MountStatus` and `VolumeStatus` to disappear

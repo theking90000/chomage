@@ -12,7 +12,6 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/siderolabs/talos/pkg/machinery/client"
@@ -36,7 +35,7 @@ import (
 func Watches() []controller.Watch {
 	return []controller.Watch{
 		{Resource: pools, Revision: func(obj *u.Unstructured) string {
-			return fmt.Sprintf("%d/%t/%t/%t", obj.GetGeneration(), obj.GetDeletionTimestamp() != nil, slices.Contains(obj.GetFinalizers(), finalizer), inUse(obj))
+			return fmt.Sprintf("%d/%t/%t", obj.GetGeneration(), obj.GetDeletionTimestamp() != nil, slices.Contains(obj.GetFinalizers(), finalizer))
 		}},
 		{Resource: machine.Machines, Revision: func(obj *u.Unstructured) string {
 			return strconv.FormatBool(obj.GetDeletionTimestamp() != nil)
@@ -123,12 +122,6 @@ type observation struct {
 func (v *observation) outcome(reason, message string) error {
 	v.reason, v.message = reason, message
 	return nil
-}
-
-// A consumer must register its hold before using a pool. Kubernetes prevents
-// new finalizers once deletion begins. Keep the Talos mount until all drain.
-func inUse(obj *u.Unstructured) bool {
-	return slices.ContainsFunc(obj.GetFinalizers(), func(f string) bool { return strings.HasPrefix(f, "storage.chomage.dev/consumer-") })
 }
 
 func syncPool(ctx, target context.Context, k dynamic.Interface, api machineAPI, obj *u.Unstructured, items []u.Unstructured) (base.Result, error) {
@@ -231,9 +224,6 @@ func (v *observation) observe(ctx context.Context, k dynamic.Interface, api mach
 	host := field(obj, "spec", "machine")
 	deleting := obj.GetDeletionTimestamp() != nil
 	owned := slices.Contains(obj.GetFinalizers(), finalizer)
-	if deleting && inUse(obj) {
-		return v.outcome("PoolInUse", "Waiting for storage consumers to release the mount.")
-	}
 	system, hasSystem, sysErr := u.NestedMap(obj.Object, "spec", "system")
 	_, hasExisting, existingErr := u.NestedMap(obj.Object, "spec", "existing")
 	p.System = hasSystem
