@@ -110,10 +110,10 @@ func supported(route *gw.HTTPRoute) bool {
 		return false
 	}
 	for _, spec := range route.Spec.Rules {
-		if len(spec.Filters) > 0 || spec.Timeouts != nil || spec.Retry != nil || spec.SessionPersistence != nil {
+		if !supportedFilters(spec) || spec.Timeouts != nil || spec.Retry != nil || spec.SessionPersistence != nil {
 			return false
 		}
-		active := false
+		active := len(spec.BackendRefs) == 0 // supportedFilters requires a redirect in this case
 		for _, ref := range spec.BackendRefs {
 			if len(ref.Filters) > 0 || ptr.Deref(ref.Group, "") != "" || ptr.Deref(ref.Kind, "Service") != "Service" || string(ptr.Deref(ref.Namespace, gw.Namespace(route.Namespace))) != route.Namespace || ref.Port == nil {
 				return false
@@ -142,7 +142,7 @@ func (r *reconciler) rules(ctx context.Context, route *gw.HTTPRoute) ([]rule, er
 	var rules []rule
 	var issue error
 	for _, spec := range route.Spec.Rules {
-		var entry rule
+		entry := rule{filters: spec.Filters}
 		for _, ref := range spec.BackendRefs {
 			weight := ptr.Deref(ref.Weight, 1)
 			if weight == 0 {

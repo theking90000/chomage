@@ -21,6 +21,7 @@ import (
 	xds "github.com/envoyproxy/go-control-plane/pkg/resource/v3"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
+	gw "sigs.k8s.io/gateway-api/apis/v1"
 )
 
 // Real cluster names always include a namespace, service and port.
@@ -34,6 +35,7 @@ type backend struct {
 }
 
 type rule struct {
+	filters  []gw.HTTPRouteFilter
 	path     string
 	exact    bool
 	backends []backend
@@ -54,7 +56,7 @@ func socket(ip string, port int32) object {
 	return object{"socket_address": object{"address": ip, "port_value": port}}
 }
 
-func (r rule) route() object {
+func (r rule) route(s site) object {
 	match := object{}
 	switch {
 	case r.exact:
@@ -64,11 +66,35 @@ func (r rule) route() object {
 	default:
 		match["path_separated_prefix"] = r.path
 	}
+	result := object{"match": match}
+	action := object{}
+	for _, f := range r.filters {
+		switch f.Type {
+		case gw.HTTPRouteFilterRequestHeaderModifier:
+			headers(result, "request", f.RequestHeaderModifier)
+		case gw.HTTPRouteFilterResponseHeaderModifier:
+			headers(result, "response", f.ResponseHeaderModifier)
+		case gw.HTTPRouteFilterRequestRedirect:
+			result["redirect"] = s.redirectAction(r.path, f.RequestRedirect)
+		case gw.HTTPRouteFilterURLRewrite:
+			if host := f.URLRewrite.Hostname; host != nil {
+				action["host_rewrite_literal"] = *host
+			}
+			rewritePath(action, r.path, f.URLRewrite.Path)
+		}
+	}
+	if result["redirect"] != nil {
+		return result
+	}
 	var weighted []object
 	for i, b := range r.backends {
 		weighted = append(weighted, object{"name": b.name, "weight": r.weights[i]})
 	}
-	return object{"match": match, "route": object{"cluster_not_found_response_code": "INTERNAL_SERVER_ERROR", "weighted_clusters": object{"clusters": weighted}, "timeout": "0s"}}
+	action["cluster_not_found_response_code"] = "INTERNAL_SERVER_ERROR"
+	action["weighted_clusters"] = object{"clusters": weighted}
+	action["timeout"] = "0s"
+	result["route"] = action
+	return result
 }
 
 func virtualHost(s site, redirect bool) object {
@@ -77,7 +103,7 @@ func virtualHost(s site, redirect bool) object {
 		routes = []object{{"match": object{"prefix": "/"}, "redirect": object{"https_redirect": true, "response_code": "PERMANENT_REDIRECT"}}}
 	} else {
 		for _, r := range s.rules {
-			routes = append(routes, r.route())
+			routes = append(routes, r.route(s))
 		}
 	}
 	return object{"name": s.host, "domains": []string{s.host}, "routes": routes}

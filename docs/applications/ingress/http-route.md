@@ -50,6 +50,41 @@ Other backends keep their weights and unrelated paths continue routing.
 Use Service `internalTrafficPolicy: Local` to restrict forwarding to ready
 endpoints on the receiving node. Schedule the workload independently.
 
+## Rule filters
+
+Use `spec.rules[].filters` to change requests or responses. Each type may
+appear once per rule. Filters on individual backend references are unsupported.
+
+| Type | Behavior |
+| --- | --- |
+| `RequestHeaderModifier` | Set, add or remove request headers before forwarding. |
+| `ResponseHeaderModifier` | Set, add or remove response headers before replying. |
+| `URLRewrite` | Change the upstream hostname or path while keeping the selected Service. |
+| `RequestRedirect` | Return a redirect with optional scheme, hostname, port and path. Status defaults to 302. Other supported codes are 301, 303, 307 and 308. |
+
+Use one action per header name, ignoring case. To change the request Host,
+use `urlRewrite.hostname`. Both path filters preserve query strings.
+`ReplaceFullPath` replaces the whole path. `ReplacePrefixMatch` requires
+one `PathPrefix` match and keeps the remaining path elements.
+
+For example, this rule forwards `/api/users?page=1` as `/users?page=1`.
+
+```yaml
+rules:
+  - matches:
+      - path: {type: PathPrefix, value: /api}
+    filters:
+      - type: URLRewrite
+        urlRewrite:
+          path: {type: ReplacePrefixMatch, replacePrefixMatch: /}
+    backendRefs:
+      - name: web
+        port: 80
+```
+
+Omit `backendRefs` and `URLRewrite` on a redirect rule. When automatic HTTPS
+is enabled, the HTTP listener redirects to HTTPS before rule filters run.
+
 ## Check the route
 
 Run `kubectl -n apps get httproute web -o yaml` and inspect

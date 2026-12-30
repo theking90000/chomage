@@ -28,6 +28,8 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	kt "k8s.io/client-go/testing"
 	"k8s.io/client-go/util/cert"
+	"k8s.io/utils/ptr"
+	gw "sigs.k8s.io/gateway-api/apis/v1"
 )
 
 // This optional smoke test needs Helm, Envoy and free loopback ports 80/443.
@@ -36,7 +38,14 @@ func TestEnvoy(t *testing.T) {
 	if bin == "" {
 		t.Skip("set ENVOY_BIN to exercise the chart bootstrap")
 	}
-	backendServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "routed") }))
+	backendServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Host == "internal.example.com" {
+			w.Header().Set("X-Remove", "old")
+			fmt.Fprint(w, req.RequestURI, " ", req.Header.Get("X-Test"))
+			return
+		}
+		fmt.Fprint(w, "routed")
+	}))
 	defer backendServer.Close()
 	port := backendServer.Listener.Addr().(*net.TCPAddr).Port
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -64,6 +73,18 @@ func TestEnvoy(t *testing.T) {
 	m := machine{"127.0.0.1": {{host: host, secret: "shared/wildcard", tls: true, cert: crt, key: key, rules: []rule{{path: "/", backends: []backend{b}, weights: []int32{1}}}}}}
 	first := &m["127.0.0.1"][0]
 	first.rules = append([]rule{
+		{path: "/api", backends: []backend{b}, weights: []int32{1}, filters: []gw.HTTPRouteFilter{
+			{Type: gw.HTTPRouteFilterURLRewrite, URLRewrite: &gw.HTTPURLRewriteFilter{Hostname: ptr.To(gw.PreciseHostname("internal.example.com")), Path: &gw.HTTPPathModifier{Type: gw.PrefixMatchHTTPPathModifier, ReplacePrefixMatch: ptr.To("/")}}},
+			{Type: gw.HTTPRouteFilterRequestHeaderModifier, RequestHeaderModifier: &gw.HTTPHeaderFilter{Set: []gw.HTTPHeader{{Name: "X-Test", Value: "%REQ(Authorization)%"}}}},
+			{Type: gw.HTTPRouteFilterResponseHeaderModifier, ResponseHeaderModifier: &gw.HTTPHeaderFilter{Add: []gw.HTTPHeader{{Name: "X-Added", Value: "yes"}}, Remove: []string{"X-Remove"}}},
+		}},
+		{path: "/old", filters: []gw.HTTPRouteFilter{{Type: gw.HTTPRouteFilterRequestRedirect, RequestRedirect: &gw.HTTPRequestRedirectFilter{
+			Hostname: ptr.To(gw.PreciseHostname("new.example.com")), Port: ptr.To(gw.PortNumber(8443)), StatusCode: ptr.To(307),
+			Path: &gw.HTTPPathModifier{Type: gw.FullPathHTTPPathModifier, ReplaceFullPath: ptr.To("/new")},
+		}}}},
+		{path: "/move", filters: []gw.HTTPRouteFilter{{Type: gw.HTTPRouteFilterRequestRedirect, RequestRedirect: &gw.HTTPRequestRedirectFilter{
+			Scheme: ptr.To("http"), Path: &gw.HTTPPathModifier{Type: gw.PrefixMatchHTTPPathModifier, ReplacePrefixMatch: ptr.To("/new/")},
+		}}}},
 		{path: "/missing", backends: []backend{{name: invalidBackend}}, weights: []int32{1}},
 		{path: "/mixed", backends: []backend{b, {name: invalidBackend}}, weights: []int32{1, 1}},
 	}, first.rules...)
@@ -151,6 +172,32 @@ func TestEnvoy(t *testing.T) {
 					check(t, err)
 					return res.StatusCode
 				}
+				httpClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+				req.URL.Path, req.URL.RawQuery = "/api/users", "page=1"
+				req.Header.Set("X-Test", "old")
+				filtered, err := httpClient.Do(req)
+				check(t, err)
+				body, err := io.ReadAll(filtered.Body)
+				filtered.Body.Close()
+				check(t, err)
+				if string(body) != "/users?page=1 %REQ(Authorization)%" || filtered.Header.Get("X-Added") != "yes" || filtered.Header.Get("X-Remove") != "" {
+					t.Fatalf("filtered response %q %v", body, filtered.Header)
+				}
+				req.URL.Path = "/old/path"
+				redirected, err := httpClient.Do(req)
+				check(t, err)
+				redirected.Body.Close()
+				if redirected.StatusCode != 307 || redirected.Header.Get("Location") != "https://new.example.com:8443/new?page=1" {
+					t.Fatalf("redirect %v", redirected)
+				}
+				req.URL.Path, req.Host = "/move/path", host+":8888"
+				moved, err := httpClient.Do(req)
+				check(t, err)
+				moved.Body.Close()
+				if moved.StatusCode != 302 || moved.Header.Get("Location") != "http://"+host+"/new/path?page=1" {
+					t.Fatalf("prefix redirect %v", moved)
+				}
+				req.URL.Path, req.URL.RawQuery = "/", ""
 				if got := statusFor("/missing"); got != 500 {
 					t.Fatalf("missing backend: %d", got)
 				}
@@ -173,7 +220,6 @@ func TestEnvoy(t *testing.T) {
 				req, err := http.NewRequest("GET", "http://127.0.0.1/path", nil)
 				check(t, err)
 				req.Host = host
-				httpClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 				resp, err := httpClient.Do(req)
 				check(t, err)
 				resp.Body.Close()
