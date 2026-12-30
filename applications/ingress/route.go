@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/theking90000/chomage/applications/edge/topology"
+	"golang.org/x/net/http/httpguts"
 	core "k8s.io/api/core/v1"
 	discovery "k8s.io/api/discovery/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -103,6 +104,62 @@ func (r *reconciler) backend(ctx context.Context, namespace string, ref gw.HTTPB
 	return b, nil
 }
 
+// Each match is a separate Envoy route. Within a match all conditions
+// must hold. Count only the first occurrence of equivalent names.
+func (c rule) requestMatch(m gw.HTTPRouteMatch) (rule, bool) {
+	c.path = "/"
+	if p := m.Path; p != nil {
+		c.path = ptr.Deref(p.Value, "/")
+		switch ptr.Deref(p.Type, gw.PathMatchPathPrefix) {
+		case gw.PathMatchExact:
+			c.exact = true
+		case gw.PathMatchPathPrefix:
+			if c.path != "/" {
+				c.path = strings.TrimSuffix(c.path, "/")
+			}
+		default:
+			return c, false
+		}
+	}
+	if m.Method != nil {
+		c.method = true
+		switch *m.Method {
+		case "GET", "HEAD", "POST", "PUT", "DELETE", "OPTIONS", "TRACE", "PATCH":
+			c.headers = append(c.headers, object{"name": ":method", "string_match": object{"exact": *m.Method}})
+		default:
+			return c, false
+		}
+	}
+	seen := map[string]bool{}
+	for _, h := range m.Headers {
+		name := strings.ToLower(string(h.Name))
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		if !httpguts.ValidHeaderFieldName(name) || ptr.Deref(h.Type, gw.HeaderMatchExact) != gw.HeaderMatchExact {
+			return c, false
+		}
+		if name == "host" {
+			name = ":authority"
+		}
+		c.headers = append(c.headers, object{"name": name, "string_match": object{"exact": h.Value}})
+	}
+	clear(seen)
+	for _, q := range m.QueryParams {
+		name := string(q.Name)
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		if ptr.Deref(q.Type, gw.QueryParamMatchExact) != gw.QueryParamMatchExact {
+			return c, false
+		}
+		c.query = append(c.query, object{"name": name, "string_match": object{"exact": q.Value}})
+	}
+	return c, true
+}
+
 // Reject unsupported constraints before issuing a DNS or certificate request.
 // Ignoring even one header or method match could expose a broader route.
 func supported(route *gw.HTTPRoute) bool {
@@ -124,14 +181,8 @@ func supported(route *gw.HTTPRoute) bool {
 			return false
 		}
 		for _, match := range spec.Matches {
-			if match.Method != nil || len(match.Headers)+len(match.QueryParams) > 0 {
+			if _, ok := (rule{}).requestMatch(match); !ok {
 				return false
-			}
-			if match.Path != nil {
-				kind := ptr.Deref(match.Path.Type, gw.PathMatchPathPrefix)
-				if kind != gw.PathMatchExact && kind != gw.PathMatchPathPrefix {
-					return false
-				}
 			}
 		}
 	}
@@ -165,17 +216,11 @@ func (r *reconciler) rules(ctx context.Context, route *gw.HTTPRoute) ([]rule, er
 			spec.Matches = []gw.HTTPRouteMatch{{}}
 		}
 		for _, match := range spec.Matches {
-			entry.path = "/"
-			entry.exact = false
-			if match.Path != nil {
-				kind := ptr.Deref(match.Path.Type, gw.PathMatchPathPrefix)
-				entry.exact = kind == gw.PathMatchExact
-				entry.path = ptr.Deref(match.Path.Value, "/")
-				if !entry.exact && entry.path != "/" {
-					entry.path = strings.TrimSuffix(entry.path, "/")
-				}
+			matched, ok := entry.requestMatch(match)
+			if !ok {
+				return nil, fmt.Errorf("unsupported HTTPRoute match")
 			}
-			rules = append(rules, entry)
+			rules = append(rules, matched)
 		}
 	}
 	slices.SortStableFunc(rules, func(a, b rule) int {
@@ -185,7 +230,17 @@ func (r *reconciler) rules(ctx context.Context, route *gw.HTTPRoute) ([]rule, er
 			}
 			return 1
 		}
-		return len(b.path) - len(a.path)
+		if len(a.path) != len(b.path) {
+			return len(b.path) - len(a.path)
+		}
+		if a.method != b.method {
+			if a.method {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Or(
+			len(b.headers)-len(a.headers), len(b.query)-len(a.query))
 	})
 	return rules, issue
 }

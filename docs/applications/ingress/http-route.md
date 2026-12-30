@@ -128,3 +128,15 @@ Run `kubectl -n apps get httproute web -o yaml` and inspect
 | `TLSReady` | Inspect the [Certificate](../certs/certificate.md), Secret and any cross-namespace permissions. |
 
 [API definition](../../../applications/ingress/chart/crds/gateway.networking.k8s.io_httproutes.yaml)
+
+## Request matching
+
+CONNECT is unsupported because it requires a dedicated tunnel configuration.
+
+A match can combine a path, HTTP method, exact header values and exact query
+parameter values. All conditions in one match must hold. Separate entries in
+`matches` are alternatives. Header names ignore case. Query names and values
+are case-sensitive. The first occurrence of each name in a match wins.
+
+Exact paths win over prefixes, then longer prefixes win. Ties favor a method
+match, then more headers, then more query parameters, then declaration order.

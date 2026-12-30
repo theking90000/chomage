@@ -79,7 +79,12 @@ func TestEnvoy(t *testing.T) {
 	canary := b
 	canary.name = "canary"
 	canary.filters = backendTestFilters()
+	conditional, ok := (rule{backends: []backend{{name: invalidBackend}}, weights: []int32{1}}).requestMatch(exactConditions())
+	if !ok {
+		t.Fatal("invalid match")
+	}
 	first.rules = append([]rule{
+		conditional,
 		{path: "/split", backends: []backend{b, canary}, weights: []int32{1, 1}, filters: []gw.HTTPRouteFilter{
 			{Type: gw.HTTPRouteFilterRequestHeaderModifier, RequestHeaderModifier: &gw.HTTPHeaderFilter{Set: []gw.HTTPHeader{{Name: "X-Rule", Value: "all"}}}},
 		}},
@@ -221,6 +226,21 @@ func TestEnvoy(t *testing.T) {
 					t.Fatalf("prefix redirect %v", moved)
 				}
 				req.URL.Path, req.URL.RawQuery = "/", ""
+				for path, want := range map[string]int{"/?mode=v1": 200, "/?mode=v2": 500, "/?Mode=v2": 200, "/": 200} {
+					req, err := http.NewRequest("GET", "https://127.0.0.1"+path, nil)
+					check(t, err)
+					req.Host = host
+					req.Header.Set("X-Test", "yes")
+					res, err := httpClient.Do(req)
+					check(t, err)
+					res.Body.Close()
+					if res.StatusCode != want {
+						t.Fatalf("%s got %d", path, res.StatusCode)
+					}
+				}
+				if got := statusFor("/?mode=v2"); got != 200 {
+					t.Fatal("missing header matched")
+				}
 				if got := statusFor("/missing"); got != 500 {
 					t.Fatalf("missing backend: %d", got)
 				}

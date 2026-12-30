@@ -22,6 +22,7 @@ import (
 	"k8s.io/client-go/dynamic/fake"
 	kt "k8s.io/client-go/testing"
 	"k8s.io/client-go/util/cert"
+	"k8s.io/utils/ptr"
 	gw "sigs.k8s.io/gateway-api/apis/v1"
 )
 
@@ -365,7 +366,7 @@ func TestLocalServiceAndPathOrder(t *testing.T) {
 	if m := rules[2]; len(m.backends) != 2 || m.backends[0].name != b.name || m.backends[1].name != invalidBackend || m.weights[0] != 80 || m.weights[1] != 20 {
 		t.Fatal(m)
 	}
-	route.Spec.Rules[0].Matches[0].Headers = []gw.HTTPHeaderMatch{{Name: "X-Test", Value: "yes"}}
+	route.Spec.Rules[0].Matches[0].Headers = []gw.HTTPHeaderMatch{{Name: "X-Test", Value: "yes", Type: ptr.To(gw.HeaderMatchType("Unknown"))}}
 	if supported(&route) {
 		t.Fatal("unsupported match must not broaden routing")
 	}
