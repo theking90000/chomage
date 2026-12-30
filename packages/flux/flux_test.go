@@ -1,6 +1,7 @@
 package flux
 
 import (
+	"slices"
 	"testing"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -56,6 +57,9 @@ func TestOperatorHandoff(t *testing.T) {
 	spec := instance.Object["spec"].(map[string]any)
 	if _, ok := spec["sync"]; ok {
 		t.Fatal("unexpected repository sync")
+	}
+	if !slices.Contains(spec["components"].([]any), any("notification-controller")) {
+		t.Fatal("missing webhook receiver controller")
 	}
 	spec["components"] = []any{"source-controller"}
 	if _, err := instances.Update(ctx, instance, metav1.UpdateOptions{}); err != nil {
