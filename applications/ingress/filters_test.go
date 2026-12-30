@@ -89,7 +89,7 @@ func TestRedirectPorts(t *testing.T) {
 	d.Scheme = nil
 	d.Port = nil
 	a = s.redirectAction("/", d)
-	if a["host_redirect"] != nil || a["port_redirect"] != gw.PortNumber(443) {
+	if a["host_redirect"] != nil || a["port_redirect"] != nil {
 		t.Fatal(a)
 	}
 }
