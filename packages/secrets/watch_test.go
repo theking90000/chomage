@@ -5,6 +5,7 @@ import (
 	"testing"
 	"testing/synctest"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/watch"
@@ -77,6 +78,13 @@ func TestSecretWakeups(t *testing.T) {
 		data["dockerconfigjson"] = "e30="
 		check(watch.Modified, false)
 		data[".dockerconfigjson"] = "e30="
+		check(watch.Modified, true)
+		check(watch.Modified, false)
+		// A finalizer can delay Deleted after reconciliation stops managing the Secret.
+		obj.SetFinalizers([]string{"example.org/hold"})
+		check(watch.Modified, false)
+		now := metav1.Now()
+		obj.SetDeletionTimestamp(&now)
 		check(watch.Modified, true)
 		check(watch.Modified, false)
 		check(watch.Deleted, true)

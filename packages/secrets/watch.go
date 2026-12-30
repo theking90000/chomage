@@ -12,7 +12,7 @@ import (
 	"github.com/theking90000/chomage/packages/controller"
 )
 
-// Watches observes credential requests and drift only in their target keys.
+// Watches observes credential requests, target key drift and the start of deletion.
 // A repair can prompt a fresh observation, which writes nothing at convergence.
 func Watches() []controller.Watch {
 	// Keep only a keyed digest in the controller. An unkeyed digest would
@@ -32,6 +32,7 @@ func Watches() []controller.Watch {
 		}
 		slices.Sort(keys)
 		mac := hmac.New(sha256.New, digestKey[:])
+		fmt.Fprintf(mac, "%t", obj.GetDeletionTimestamp() != nil)
 		for _, annotation := range keys {
 			key, _ := requestedKey(obj, annotation)
 			value, found, _ := unstructured.NestedString(obj.Object, "data", key)
