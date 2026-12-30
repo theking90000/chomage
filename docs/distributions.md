@@ -38,6 +38,8 @@ A [GitSync](resources/git.chomage.dev/git-sync.md) tells Flux to follow a branch
 
 Only **chomage-operator** reconciles [FirewallRule](resources/networking.chomage.dev/firewall-rule.md) resources. It uses the Talos API to allow traffic on individual machines. **chomage-k8s** maintains the rules required for cluster access during enrollment. If the operator stops, Talos keeps the rules already applied.
 
+The operator also reconciles [StoragePool](resources/storage.chomage.dev/storage-pool.md) mounts. Firewall and storage changes share the existing `chomage-firewall` Lease so only one operator updates Talos configuration at a time. The workstation distribution registers the StoragePool definition locally and leaves mounting to the operator.
+
 ## Using both
 
 For example, you might delegate maintenance of Flux to the operator while keeping control of machine installations. When you need another server, use **chomage-k8s** to enroll it. The operator continues to look after its part of the cluster.

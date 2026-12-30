@@ -24,6 +24,7 @@ import (
 	"github.com/theking90000/chomage/packages/machine"
 	"github.com/theking90000/chomage/packages/network"
 	"github.com/theking90000/chomage/packages/secrets"
+	"github.com/theking90000/chomage/packages/storagepool"
 	"github.com/theking90000/chomage/packages/talos"
 	"github.com/theking90000/chomage/packages/talosenrollment"
 	"github.com/theking90000/chomage/runner"
@@ -58,7 +59,10 @@ func main() {
 		flux.New(),
 		consumers,
 	})
-	if err := firewall.Start(ctx, leases, incluster.New(firewall.New())); err != nil {
+	// Both writers apply full Talos configurations. Keep the existing lease
+	// across rolling upgrades and run their passes serially under one leader.
+	writers := compose.Group{firewall.New(), storagepool.New()}
+	if err := startTalosWriters(ctx, leases, incluster.New(writers)); err != nil {
 		log.Fatal(err)
 	}
 	if err := runner.RunContinuously(ctx, root, 30*time.Second, 5*time.Minute); err != nil && ctx.Err() == nil {

@@ -27,6 +27,7 @@ const usage = `chomage · Manage one cluster in a local Git repository
   chomage init              Start a repository and configure the cluster
   chomage identity create   Generate a separate passphrase-protected identity
   chomage credential add    Encrypt a file and optionally share it with the cluster
+  chomage storage pool add  Mount an existing partition on a declared machine
   chomage machine add       Declare a control plane or worker in Git
   chomage add <name>        Configure an integration
   chomage operator add      Alias for chomage add operator
@@ -117,7 +118,7 @@ func (w *wizard) run(action string, in io.Reader, out io.Writer) error {
 		return nil
 	case "doctor":
 		return doctor(in, out)
-	case "init", "identity create", "credential add", "machine add":
+	case "init", "identity create", "credential add", "machine add", "storage pool add":
 		if err := gitIdentity(); err != nil {
 			return err
 		}
@@ -153,6 +154,8 @@ func (w *wizard) run(action string, in io.Reader, out io.Writer) error {
 		err = w.setup()
 	case "identity create":
 		err = w.identity()
+	case "storage pool add":
+		err = w.addStoragePool()
 	default:
 		if !adding || app.NeedsIdentity {
 			if err = w.unlock(); err != nil {

@@ -22,6 +22,7 @@ import (
 	"github.com/theking90000/chomage/packages/network"
 	"github.com/theking90000/chomage/packages/resources/server"
 	"github.com/theking90000/chomage/packages/secrets"
+	"github.com/theking90000/chomage/packages/storagepool"
 	"github.com/theking90000/chomage/packages/talos"
 	"github.com/theking90000/chomage/packages/talosenrollment"
 	"github.com/theking90000/chomage/runner"
@@ -43,6 +44,7 @@ func run() int {
 		chart.Resources(),
 		gitsync.Resources(),
 		machine.New(),
+		storagepool.Resources(),
 		credentials.New(),
 		etcd.New(),
 		kubernetes.New(),

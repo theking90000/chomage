@@ -1,0 +1,74 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: storagepools.storage.chomage.dev
+spec:
+  group: storage.chomage.dev
+  scope: Cluster
+  names: {kind: StoragePool, plural: storagepools, singular: storagepool}
+  versions:
+    - name: v1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - {name: Machine, type: string, jsonPath: .spec.machine}
+        - {name: Mount, type: string, jsonPath: .status.mountPath}
+        - {name: Ready, type: string, jsonPath: '.status.conditions[?(@.type=="Ready")].status'}
+        - {name: Reason, type: string, jsonPath: '.status.conditions[?(@.type=="Ready")].reason'}
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          x-kubernetes-validations:
+            - rule: "self.metadata.name.size() <= 63 && !self.metadata.name.contains('.')"
+              message: Use a DNS label for the mount name.
+          properties:
+            spec:
+              type: object
+              required: [machine, existing]
+              x-kubernetes-validations:
+                - rule: self == oldSelf
+                  message: Remove the pool before changing the machine, partition or mount mode.
+              properties:
+                machine:
+                  type: string
+                  maxLength: 253
+                  pattern: '^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$'
+                existing:
+                  type: object
+                  required: [partitionUUID]
+                  properties:
+                    partitionUUID:
+                      type: string
+                      description: GPT partition UUID (PARTUUID) of an existing filesystem.
+                      pattern: '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+                      x-kubernetes-validations:
+                        - rule: "self != '00000000-0000-0000-0000-000000000000' && self != 'ffffffff-ffff-ffff-ffff-ffffffffffff'"
+                          message: A real partition UUID is required.
+                readOnly:
+                  type: boolean
+                  default: false
+            status:
+              type: object
+              properties:
+                hardwareUUID: {type: string}
+                filesystemUUID: {type: string}
+                filesystem: {type: string}
+                capacity: {type: string}
+                mountPath: {type: string}
+                conditions:
+                  type: array
+                  x-kubernetes-list-type: map
+                  x-kubernetes-list-map-keys: [type]
+                  items:
+                    type: object
+                    required: [type, status, reason, message, observedGeneration, lastTransitionTime]
+                    properties:
+                      type: {type: string, enum: [Ready]}
+                      status: {type: string, enum: ["True", "False", "Unknown"]}
+                      reason: {type: string}
+                      message: {type: string}
+                      observedGeneration: {type: integer, format: int64}
+                      lastTransitionTime: {type: string, format: date-time}

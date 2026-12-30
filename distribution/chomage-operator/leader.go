@@ -1,4 +1,4 @@
-package firewall
+package main
 
 import (
 	"context"
@@ -15,10 +15,10 @@ import (
 	"github.com/theking90000/chomage/runner"
 )
 
-// Start runs the firewall reconciler independently until ctx is canceled.
-// Only the lease holder may edit Talos or release a FirewallRule finalizer.
+// Only the lease holder may apply Talos changes or release finalizers.
+// Keep the original lease name to coordinate with older operator replicas.
 // Leave the lease to expire on shutdown so outstanding calls can drain.
-func Start(ctx context.Context, leases coordination.LeasesGetter, firewallRoot base.Reconciler) error {
+func startTalosWriters(ctx context.Context, leases coordination.LeasesGetter, writers base.Reconciler) error {
 	// Client-go cancels the previous callback asynchronously on lease loss.
 	// Drain it before reusing the reconciler after a rapid reacquisition.
 	var writer sync.Mutex
@@ -35,7 +35,7 @@ func Start(ctx context.Context, leases coordination.LeasesGetter, firewallRoot b
 			OnStartedLeading: func(leader context.Context) {
 				writer.Lock()
 				defer writer.Unlock()
-				_ = runner.RunContinuously(leader, firewallRoot, 30*time.Second, time.Minute)
+				_ = runner.RunContinuously(leader, writers, 30*time.Second, time.Minute)
 			},
 			OnStoppedLeading: func() {},
 		},

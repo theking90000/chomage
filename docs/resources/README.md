@@ -93,6 +93,10 @@ Choose a resource below for its fields, examples and constraints. The group name
 
 - [Repository and Package](packages.chomage.dev/package.md) select OCI Helm charts and their configuration.
 
+### storage.chomage.dev
+
+- [StoragePool](storage.chomage.dev/storage-pool.md) mounts an existing partition on a selected machine.
+
 ### talos.chomage.dev
 
 - [TalosConfiguration](talos.chomage.dev/talos-configuration.md) defines a role you can share across servers.

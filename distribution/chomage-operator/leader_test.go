@@ -1,4 +1,4 @@
-package firewall
+package main
 
 import (
 	"context"
@@ -21,7 +21,7 @@ func (p pass) Reconcile(ctx context.Context) (base.Result, error) {
 
 // An old pod can be between the last configuration read and Apply when
 // its replacement sees a deletion. Cleanup must wait for the writer.
-func TestFirewallRollout(t *testing.T) {
+func TestTalosWriterRollout(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		leases := fake.NewSimpleClientset().CoordinationV1()
 		old, stop := context.WithCancel(t.Context())
@@ -31,7 +31,7 @@ func TestFirewallRollout(t *testing.T) {
 		cleanup := make(chan struct{})
 		start := func(ctx context.Context, work pass) {
 			t.Helper()
-			if err := Start(ctx, leases, work); err != nil {
+			if err := startTalosWriters(ctx, leases, work); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -65,7 +65,7 @@ func TestFirewallRollout(t *testing.T) {
 	})
 }
 
-func TestFirewallCannotStarveOperator(t *testing.T) {
+func TestTalosWritersCannotStarveOperator(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		leases := fake.NewSimpleClientset().CoordinationV1()
 		rounds, expired := 0, 0
@@ -76,7 +76,7 @@ func TestFirewallCannotStarveOperator(t *testing.T) {
 				expired++
 			}
 		})
-		if err := Start(t.Context(), leases, stalled); err != nil {
+		if err := startTalosWriters(t.Context(), leases, stalled); err != nil {
 			t.Fatal(err)
 		}
 		go func() {
@@ -87,7 +87,7 @@ func TestFirewallCannotStarveOperator(t *testing.T) {
 		time.Sleep(65 * time.Second)
 		synctest.Wait()
 		if rounds != 3 || expired != 1 {
-			t.Fatalf("main rounds=%d, firewall timeouts=%d", rounds, expired)
+			t.Fatalf("main rounds=%d, writer timeouts=%d", rounds, expired)
 		}
 	})
 }
