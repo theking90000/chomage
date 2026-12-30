@@ -9,7 +9,6 @@ import (
 
 	listener "github.com/envoyproxy/go-control-plane/envoy/config/listener/v3"
 	xds "github.com/envoyproxy/go-control-plane/pkg/resource/v3"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	u "k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
@@ -41,42 +40,41 @@ func firewallName(node string) string {
 	return name
 }
 
-// A Gateway conflict leaves ports uncertain. Update only the source policy
-// of an existing managed rule, without creating or adopting a rule.
-func (p *pass) syncFirewallSources(name string) error {
+// Source policy comes from the Package. It applies to existing managed
+// rules even when listener discovery cannot tell us which ports to keep.
+func (p *pass) syncFirewallSources() error {
 	api := p.api(firewallRules)
-	rule, err := api.Get(p, name, meta.GetOptions{})
-	if apierrors.IsNotFound(err) {
-		return nil
-	}
+	list, err := api.List(p, meta.ListOptions{LabelSelector: owner + "=true"})
 	if err != nil {
 		return err
 	}
-	if rule.GetDeletionTimestamp() != nil || rule.GetLabels()[owner] != "true" || !meta.IsControlledBy(rule, p.class) {
-		return nil
-	}
-	sources, _, err := u.NestedSlice(rule.Object, "spec", "sources")
-	if err != nil || slices.Equal(sources, p.firewallSources) {
-		return err
-	}
-	if err := u.SetNestedSlice(rule.Object, p.firewallSources, "spec", "sources"); err != nil {
-		return err
-	}
-	_, err = api.Update(p, rule, meta.UpdateOptions{})
-	if err == nil {
+	var failures error
+	for i := range list.Items {
+		rule := &list.Items[i]
+		if rule.GetDeletionTimestamp() != nil || rule.GetLabels()[owner] != "true" || !meta.IsControlledBy(rule, p.class) {
+			continue
+		}
+		sources, _, err := u.NestedSlice(rule.Object, "spec", "sources")
+		if err == nil && slices.Equal(sources, p.firewallSources) {
+			continue
+		}
+		if err := u.SetNestedSlice(rule.Object, p.firewallSources, "spec", "sources"); err != nil {
+			failures = errors.Join(failures, err)
+			continue
+		}
+		if _, err := api.Update(p, rule, meta.UpdateOptions{}); err != nil {
+			failures = errors.Join(failures, err)
+			continue
+		}
 		p.changed = true
 	}
-	return err
+	return failures
 }
 
 // Use the published snapshot so shared Edges, redirects and pending TLS
 // certificates all follow the same listener decisions as Envoy.
 func (p *pass) firewall(nodes map[string]machine) error {
 	var failures error
-	// Only machines affected by Gateway conflicts have been marked so far.
-	for name := range p.wanted[firewallRules] {
-		failures = errors.Join(failures, p.syncFirewallSources(name))
-	}
 
 	for node, m := range nodes {
 		name := firewallName(node)

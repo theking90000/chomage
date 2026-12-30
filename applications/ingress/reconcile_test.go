@@ -168,11 +168,15 @@ func TestLateAPIsAndOverlappingEdges(t *testing.T) {
 			t.Fatalf("wrote at convergence: %v", action)
 		}
 	}
+	// Source restrictions must reach both machines even without Edge
+	// discovery. Keep the last known ports and Envoy configuration.
 	missing["edges"] = true
+	r.firewallSources = []any{"10.0.0.0/8"}
 	run()
 	verify("vps", 2, 1, 1)
 	verifyRules(map[string][]any{"storage": both, "vps": both})
 	delete(missing, "edges")
+	r.firewallSources = []any{"0.0.0.0/0"}
 	check(t, c.Resource(edges).Delete(ctx, "internet", meta.DeleteOptions{}))
 	run()
 	verify("vps", 0, 0, 0)

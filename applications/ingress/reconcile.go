@@ -213,6 +213,8 @@ func (p *pass) run() (base.Result, error) {
 	// Disabling automation withdraws all our rules, even if Edge is offline.
 	if len(p.firewallSources) == 0 {
 		p.retry = p.prune(firewallRules)
+	} else {
+		p.retry = p.syncFirewallSources()
 	}
 	if err = p.status(classes, class, accepted(class)); err != nil {
 		return blocked, err
