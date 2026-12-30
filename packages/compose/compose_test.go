@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/theking90000/chomage/base"
 )
@@ -68,4 +70,60 @@ func TestGroup(t *testing.T) {
 	if _, err := group.Reconcile(ctx); !errors.Is(err, context.Canceled) || calls != 1 {
 		t.Fatalf("expected cancellation, got %d calls and %v", calls, err)
 	}
+}
+
+func TestParallel(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	first, second := errors.New("first"), errors.New("second")
+	release := make(chan struct{})
+	group := Parallel{
+		pass(func(ctx context.Context) (base.Result, error) {
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return base.Result{}, ctx.Err()
+			}
+			return base.Result{State: base.Blocked, Message: "blocked"}, nil
+		}),
+		pass(func(context.Context) (base.Result, error) {
+			return base.Result{Message: "discard"}, first
+		}),
+		pass(func(context.Context) (base.Result, error) {
+			defer close(release)
+			return base.Result{State: base.Pending, Message: "pending"}, nil
+		}),
+		pass(func(context.Context) (base.Result, error) {
+			return base.Result{}, second
+		}),
+	}
+	got, err := group.Reconcile(ctx)
+	if got.State != base.Pending || got.Message != "blocked\npending" ||
+		!errors.Is(err, first) || !errors.Is(err, second) || err.Error() != "first\nsecond" {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+}
+
+func TestParallelCancellation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		var finished int
+		group := Parallel{
+			pass(func(ctx context.Context) (base.Result, error) {
+				cancel()
+				<-ctx.Done()
+				time.Sleep(time.Second) // Simulate cleanup after cancellation.
+				finished++
+				return base.Result{State: base.Pending}, nil
+			}),
+		}
+		// The first pass must join the child and the canceled retry must skip it.
+		for range 2 {
+			got, err := group.Reconcile(ctx)
+			if got != (base.Result{}) || err != context.Canceled || finished != 1 {
+				t.Fatalf("got %+v, %v, %d children finished", got, err, finished)
+			}
+		}
+	})
 }
