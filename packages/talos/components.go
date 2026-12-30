@@ -138,6 +138,12 @@ func (in renderInputs) components(root *v1alpha1.Config, authority *talosx509.PE
 	// install settings belong to Enrollment, never to the SDK defaults.
 	var docs []config.Document
 	for _, doc := range generated.Documents() {
+		if kubelet, ok := doc.(*k8s.KubeletConfigV1Alpha1); ok {
+			if kubelet.KubeletConfig.Object == nil {
+				kubelet.KubeletConfig.Object = map[string]any{}
+			}
+			kubelet.KubeletConfig.Object["serverTLSBootstrap"] = true
+		}
 		if doc.Kind() == etcd.EtcdCAConfig || doc.Kind() == etcd.EtcdMemberConfig || strings.HasPrefix(doc.Kind(), "Kube") {
 			docs = append(docs, doc)
 		}

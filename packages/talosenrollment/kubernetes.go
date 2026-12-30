@@ -8,6 +8,7 @@ import (
 
 	"k8s.io/client-go/dynamic"
 
+	"github.com/theking90000/chomage/packages/kubernetes/config"
 	"github.com/theking90000/chomage/packages/network"
 	"github.com/theking90000/chomage/packages/resources"
 	"github.com/theking90000/chomage/packages/talos"
@@ -140,4 +141,48 @@ func (all requests) peers(ctx context.Context, api dynamic.Interface, source str
 	slices.SortFunc(a.servers, netip.Addr.Compare)
 	a.servers = slices.Compact(a.servers)
 	return a, ctx.Err()
+}
+
+// KubeletAddress resolves a Kubernetes machine from the declarations alone.
+// The in-cluster operator has no workstation-generated network status.
+func KubeletAddress(ctx context.Context, name string) (netip.Addr, error) {
+	api, err := resources.ClientFromContext(ctx)
+	if err != nil {
+		return netip.Addr{}, err
+	}
+	all, err := inventory(ctx, api)
+	if err != nil {
+		return netip.Addr{}, err
+	}
+	var cluster, configuration, member string
+	for _, r := range all {
+		if r.unresolved != "" {
+			return netip.Addr{}, errors.New(r.unresolved)
+		}
+		c := r.selection
+		if c.Kubernetes == "" {
+			continue
+		}
+		if cluster != "" && (cluster != c.Cluster || configuration != c.Kubernetes) {
+			return netip.Addr{}, errors.New("ambiguous Kubernetes enrollment inventory")
+		}
+		cluster, configuration = c.Cluster, c.Kubernetes
+		if r.Machine == name && !r.conflict && r.validReferences() {
+			member = r.Network.Member
+		}
+	}
+	if member == "" {
+		return netip.Addr{}, errors.New("no unique Kubernetes enrollment for node")
+	}
+	if _, _, err := readMachine(ctx, api, name); err != nil {
+		return netip.Addr{}, err
+	}
+	if _, _, err := config.Current(ctx, configuration); err != nil {
+		return netip.Addr{}, err
+	}
+	management, err := talos.AccessFrom(ctx, cluster)
+	if err != nil {
+		return netip.Addr{}, err
+	}
+	return network.DeclaredAddress(ctx, management, member)
 }

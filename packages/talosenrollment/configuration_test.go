@@ -478,3 +478,21 @@ func temporaryKey() ([]byte, string, error) {
 	k, err := wgtypes.GeneratePrivateKey()
 	return []byte(k.String()), k.PublicKey().String(), err
 }
+
+func TestInstalledKubeletServingBootstrap(t *testing.T) {
+	var host target
+	want := doc("KubeletConfig", object{"config": object{"serverTLSBootstrap": true}})
+	for _, cfg := range []object{nil, {"serverTLSBootstrap": false, "maxPods": 80}, {"serverTLSBootstrap": true, "maxPods": 80}} {
+		live := doc("KubeletConfig", object{})
+		if cfg != nil {
+			live["config"] = cfg
+		}
+		for _, expected := range []bool{cfg["serverTLSBootstrap"] != true, false} {
+			_, changed, err := host.reconcileComponents(documents{live}, documents{want})
+			after := child(live, "config")
+			if err != nil || changed != expected || after["serverTLSBootstrap"] != true || cfg != nil && after["maxPods"] != 80 {
+				t.Fatalf("got %v changed=%t err=%v", live, changed, err)
+			}
+		}
+	}
+}

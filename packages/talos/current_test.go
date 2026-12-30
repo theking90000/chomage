@@ -167,7 +167,7 @@ func TestCurrent(t *testing.T) {
 	}
 	for _, cfg := range []config.Provider{control, worker} {
 		prism, network := cfg.K8sKubePrismConfig(), cfg.K8sNetworkConfig()
-		if cfg.K8sClusterConfig().ClusterName() != "harbor" || cfg.K8sClusterConfig().ClusterEndpoint().String() != "https://api.chomage.invalid:6443" ||
+		if cfg.K8sKubeletConfig().ExtraConfig()["serverTLSBootstrap"] != true || cfg.K8sClusterConfig().ClusterName() != "harbor" || cfg.K8sClusterConfig().ClusterEndpoint().String() != "https://api.chomage.invalid:6443" ||
 			prism.Port() != 7445 || !prism.ReadinessCheckEnabled() || network.PodCIDRs()[0].String() != "10.32.0.0/16" ||
 			network.ServiceCIDRs()[0].String() != "10.64.0.0/16" || !strings.HasSuffix(cfg.K8sKubeletConfig().Image(), ":v1.38.0") {
 			t.Fatal("missing shared Kubernetes settings")

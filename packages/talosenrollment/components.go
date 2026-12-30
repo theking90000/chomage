@@ -170,6 +170,17 @@ func (t *target) reconcileComponents(docs, want documents) (documents, bool, err
 				continue
 			}
 			switch {
+			case kind == "KubeletConfig" && field == "config":
+				// Preserve unrelated kubelet settings on installed machines.
+				cfg := child(actual, field)
+				if cfg == nil {
+					cfg = object{}
+					actual[field] = cfg
+				}
+				if desired := child(d, field)["serverTLSBootstrap"]; cfg["serverTLSBootstrap"] != desired {
+					cfg["serverTLSBootstrap"] = desired
+					changed = true
+				}
 			case field == "image", kind == "KubeClusterConfig" && field == "endpoint", kind == "KubePrismConfig":
 				actual[field] = value
 				changed = true

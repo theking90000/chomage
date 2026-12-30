@@ -37,27 +37,40 @@ type routing struct {
 	relay   string
 }
 
-// Validate the entire network before deriving even one member's view.
-func plan(subnet string, members map[string]Member) (routing, error) {
+// Address ownership is also needed before any peer keys are available.
+func assignments(subnet string, members map[string]Member) (netip.Prefix, map[netip.Addr]string, error) {
 	pool, err := netip.ParsePrefix(subnet)
 	if err != nil || !privateSubnet(pool) || pool.String() != subnet {
-		return routing{}, errors.New("expected a canonical private IPv4 subnet with usable hosts")
+		return netip.Prefix{}, nil, errors.New("expected a canonical private IPv4 subnet with usable hosts")
 	}
 	addresses := map[netip.Addr]string{}
-	keys, endpoints := map[string]string{}, map[string]string{}
 	for _, name := range slices.Sorted(maps.Keys(members)) {
 		m := members[name]
 		ip, err := netip.ParseAddr(m.Address)
 		if err != nil || !pool.Contains(ip) || ip == pool.Addr() || !pool.Contains(ip.Next()) {
-			return routing{}, fmt.Errorf("%s: unusable address in %s", name, subnet)
+			return netip.Prefix{}, nil, fmt.Errorf("%s: unusable address in %s", name, subnet)
 		}
 		if other, ok := addresses[ip]; ok {
-			return routing{}, fmt.Errorf("%s and %s share address %s", other, name, ip)
+			return netip.Prefix{}, nil, fmt.Errorf("%s and %s share address %s", other, name, ip)
 		}
+		addresses[ip] = name
+	}
+	return pool, addresses, nil
+}
+
+// Validate the entire network before deriving even one member's view.
+func plan(subnet string, members map[string]Member) (routing, error) {
+	pool, addresses, err := assignments(subnet, members)
+	if err != nil {
+		return routing{}, err
+	}
+	keys, endpoints := map[string]string{}, map[string]string{}
+	for _, name := range slices.Sorted(maps.Keys(members)) {
+		m := members[name]
 		if other, ok := keys[m.PublicKey]; ok {
 			return routing{}, fmt.Errorf("%s and %s share a WireGuard public key", other, name)
 		}
-		addresses[ip], keys[m.PublicKey] = name, name
+		keys[m.PublicKey] = name
 		if m.Endpoint == "" {
 			if m.Relay {
 				return routing{}, fmt.Errorf("%s: a relay needs an endpoint", name)

@@ -73,6 +73,7 @@ func main() {
 	// Every replica runs the independent reconcilers.
 	path := os.Getenv("CHOMAGE_IDENTITY_FILE")
 	events := slices.Concat(chart.Watches(), flux.Watches(), gitsync.Watches(), credentials.Watches())
+	events = append(events, kubernetes.KubeletServingWatch())
 	consumers := gitsync.New()
 	if path != "" {
 		events = append(events, secrets.Watches()...)
@@ -84,6 +85,7 @@ func main() {
 		identity.Resources(),
 		machine.New(),
 		kubernetes.New(),
+		kubernetes.KubeletServingCertificates(),
 		etcd.New(),
 		talos.New(),
 		network.Resources(),
