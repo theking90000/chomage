@@ -51,14 +51,9 @@ func reconcile(ctx context.Context, client dynamic.Interface) (base.Result, erro
 				continue
 			}
 			for annotation, name := range obj.GetAnnotations() {
-				key, ok := strings.CutPrefix(annotation, prefix)
+				key, ok := requestedKey(obj, annotation)
 				if !ok {
 					continue
-				}
-				// Annotation names cannot start with a dot. Docker pull Secrets
-				// require the leading dot in the data key.
-				if key == "dockerconfigjson" && obj.Object["type"] == "kubernetes.io/dockerconfigjson" {
-					key = ".dockerconfigjson"
 				}
 				result, err := fill(ctx, api.Namespace(obj.GetNamespace()), obj, key, name)
 				if err != nil {
@@ -76,6 +71,16 @@ func reconcile(ctx context.Context, client dynamic.Interface) (base.Result, erro
 			return compose.Merge(results...), nil
 		}
 	}
+}
+
+func requestedKey(obj *unstructured.Unstructured, annotation string) (string, bool) {
+	key, ok := strings.CutPrefix(annotation, prefix)
+	// Annotation names cannot start with a dot. Docker pull Secrets
+	// require the leading dot in the data key.
+	if key == "dockerconfigjson" && obj.Object["type"] == "kubernetes.io/dockerconfigjson" {
+		key = ".dockerconfigjson"
+	}
+	return key, ok
 }
 
 func fill(ctx context.Context, api dynamic.ResourceInterface, obj *unstructured.Unstructured, key, name string) (base.Result, error) {
