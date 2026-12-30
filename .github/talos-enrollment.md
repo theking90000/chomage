@@ -79,12 +79,13 @@ clients across rounds. A TLS failure or denied Talos read stops that target.
 ### Cluster ingress
 
 The [firewall](../packages/talosenrollment/firewall.go) defaults to
-blocking ingress. In addition to the Talos API on TCP 50000 and the
+blocking ingress. In addition to WireGuard peer access on TCP 50000 and the
 WireGuard transport, only installed control-plane configurations receive
 the following rules. A rule with no eligible sources is omitted.
 
 | TCP port | Service | Allowed sources |
 |---|---|---|
+| 50000 | Talos API via `talos.default` | Declared pod subnets on Kubernetes control planes with Talos API access enabled |
 | 50001 | trustd | Other nodes in this cluster |
 | 2379, 2380 | etcd | Other control planes in this cluster |
 | 6443 | Kubernetes API | Every routed WireGuard member and the declared Kubernetes pod subnets |
@@ -98,6 +99,12 @@ On Kubernetes nodes, including workers, enrollment also allows TCP
 10250 from Kubernetes control planes and UDP 4789 from Kubernetes nodes.
 Both rules use routed WireGuard addresses in the same cluster. Flannel
 uses VXLAN over `wg0` with the WireGuard transport MTU.
+
+On Kubernetes control planes, `KubeTalosAPIAccessConfig` allows
+`os:admin` ServiceAccounts in `chomage-system`. The operator chart
+mounts the Secret issued by Talos. Each `talos.ClientFromContext(ctx)`
+reads the current projection and targets `talos.default:50000` over mutual
+TLS. Close the client at the end of the reconciliation.
 
 The 6443 rule includes management clients and members reached through
 relays. Kubernetes control planes also allow the selected

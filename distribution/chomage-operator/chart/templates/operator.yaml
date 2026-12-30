@@ -4,6 +4,14 @@ metadata:
   name: {{ .Release.Name }}
   namespace: {{ .Release.Namespace }}
 ---
+apiVersion: talos.dev/v1alpha1
+kind: ServiceAccount
+metadata:
+  name: {{ .Release.Name }}-talos
+  namespace: {{ .Release.Namespace }}
+spec:
+  roles: ["os:admin"]
+---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
@@ -51,11 +59,21 @@ spec:
           env:
             - name: CHOMAGE_IDENTITY_FILE
               value: /var/run/chomage/identity
+{{- end }}
           volumeMounts:
+            - name: talos
+              mountPath: /var/run/secrets/talos.dev
+              readOnly: true
+{{- if .Values.identity.credential }}
             - name: identity
               mountPath: /var/run/chomage
               readOnly: true
+{{- end }}
       volumes:
+        - name: talos
+          secret:
+            secretName: {{ .Release.Name }}-talos
+{{- if .Values.identity.credential }}
         - name: identity
           secret:
             secretName: {{ .Release.Name }}-identity

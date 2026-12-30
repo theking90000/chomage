@@ -44,6 +44,7 @@ const groups = {
     application("certs"),
     application("ingress"),
     application("backup"),
+    "docs/applications/git-watch.md",
   ],
   "Resource API": [
     "docs/resources/README.md",

@@ -26,7 +26,11 @@ spec:
 
 Replace the example digest with the chart digest from the workflow summary. To migrate an existing Package, replace `spec.version` with `spec.digest` using the output of `oras resolve ghcr.io/theking90000/chomage/charts/operator:<tag>`. Use the chart manifest digest, distinct from the container image digest.
 
-Omit `values` to run the operator without an age key. The operator chart grants its ServiceAccount cluster-admin. Use only trusted charts, repositories and declarations. The chart release workflow pins the image digest. Set `values.image` to override it.
+Omit `values` to run the operator without an age key. The chart release workflow pins the image digest. Set `values.image` to override it.
+
+The operator has Kubernetes `cluster-admin` and Talos `os:admin` even without an age key. Restrict access to `chomage-system`. Anyone who can create Talos ServiceAccounts there, read their Secrets or mount them in a pod can gain full Talos access. Use only trusted charts, repositories and declarations.
+
+Before upgrading an existing cluster, run the updated **chomage-k8s** to enable Talos API access on the control planes. Check that `kubectl get crd serviceaccounts.talos.dev` and `kubectl -n default get service talos` succeed before upgrading the operator. Talos issues and rotates the operator's client certificate automatically.
 
 ## Registry names
 

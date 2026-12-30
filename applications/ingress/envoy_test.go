@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -28,6 +29,8 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	kt "k8s.io/client-go/testing"
 	"k8s.io/client-go/util/cert"
+	"k8s.io/utils/ptr"
+	gw "sigs.k8s.io/gateway-api/apis/v1"
 )
 
 // This optional smoke test needs Helm, Envoy and free loopback ports 80/443.
@@ -36,7 +39,29 @@ func TestEnvoy(t *testing.T) {
 	if bin == "" {
 		t.Skip("set ENVOY_BIN to exercise the chart bootstrap")
 	}
-	backendServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "routed") }))
+	uploadStarted := make(chan struct{}, 1)
+	backendServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path == "/upload" {
+			if _, err := io.ReadFull(req.Body, make([]byte, 1)); err == nil {
+				uploadStarted <- struct{}{}
+			}
+			io.Copy(io.Discard, req.Body)
+			return
+		}
+		if req.URL.Path == "/slow" {
+			time.Sleep(250 * time.Millisecond)
+		}
+		if req.URL.Path == "/split" {
+			fmt.Fprintf(w, "%s/%s/%s", req.Host, req.Header.Get("X-Rule"), req.Header.Get("X-Backend"))
+			return
+		}
+		if req.Host == "internal.example.com" {
+			w.Header().Set("X-Remove", "old")
+			fmt.Fprint(w, req.RequestURI, " ", req.Header.Get("X-Test"))
+			return
+		}
+		fmt.Fprint(w, "routed")
+	}))
 	defer backendServer.Close()
 	port := backendServer.Listener.Addr().(*net.TCPAddr).Port
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -63,7 +88,46 @@ func TestEnvoy(t *testing.T) {
 	b := backend{name: "test", targets: []object{{"endpoint": object{"address": socket("127.0.0.1", int32(port))}}}}
 	m := machine{"127.0.0.1": {{host: host, secret: "shared/wildcard", tls: true, cert: crt, key: key, rules: []rule{{path: "/", backends: []backend{b}, weights: []int32{1}}}}}}
 	first := &m["127.0.0.1"][0]
+	canary := b
+	canary.name = "canary"
+	canary.filters = backendTestFilters()
+	conditional, ok := (rule{backends: []backend{{name: invalidBackend}}, weights: []int32{1}}).requestMatch(exactConditions())
+	if !ok {
+		t.Fatal("invalid match")
+	}
+	pattern, ok := (rule{backends: []backend{{name: invalidBackend}}, weights: []int32{1}}).requestMatch(regexConditions())
+	if !ok {
+		t.Fatal("invalid regex")
+	}
+	// Include a negated class and repeated ranges near the admission limit
+	// in the same listener as the ordinary routes.
+	edgeMatch := regexConditions()
+	*edgeMatch.Path.Value = `/files/[^/]+/[0-9]{18}`
+	edgeRule, ok := (rule{backends: []backend{{name: invalidBackend}}, weights: []int32{1}}).requestMatch(edgeMatch)
+	if !ok {
+		t.Fatal("valid bounded regex rejected")
+	}
 	first.rules = append([]rule{
+		edgeRule,
+		pattern,
+		{path: "/upload", backendTimeout: 100 * time.Millisecond, backends: []backend{b}, weights: []int32{1}},
+		{path: "/slow", timeout: 50 * time.Millisecond, backends: []backend{b}, weights: []int32{1}},
+		conditional,
+		{path: "/split", backends: []backend{b, canary}, weights: []int32{1, 1}, filters: []gw.HTTPRouteFilter{
+			{Type: gw.HTTPRouteFilterRequestHeaderModifier, RequestHeaderModifier: &gw.HTTPHeaderFilter{Set: []gw.HTTPHeader{{Name: "X-Rule", Value: "all"}}}},
+		}},
+		{path: "/api", backends: []backend{b}, weights: []int32{1}, filters: []gw.HTTPRouteFilter{
+			{Type: gw.HTTPRouteFilterURLRewrite, URLRewrite: &gw.HTTPURLRewriteFilter{Hostname: ptr.To(gw.PreciseHostname("internal.example.com")), Path: &gw.HTTPPathModifier{Type: gw.PrefixMatchHTTPPathModifier, ReplacePrefixMatch: ptr.To("/")}}},
+			{Type: gw.HTTPRouteFilterRequestHeaderModifier, RequestHeaderModifier: &gw.HTTPHeaderFilter{Set: []gw.HTTPHeader{{Name: "X-Test", Value: "%REQ(Authorization)%"}}}},
+			{Type: gw.HTTPRouteFilterResponseHeaderModifier, ResponseHeaderModifier: &gw.HTTPHeaderFilter{Add: []gw.HTTPHeader{{Name: "X-Added", Value: "yes"}}, Remove: []string{"X-Remove"}}},
+		}},
+		{path: "/old", filters: []gw.HTTPRouteFilter{{Type: gw.HTTPRouteFilterRequestRedirect, RequestRedirect: &gw.HTTPRequestRedirectFilter{
+			Hostname: ptr.To(gw.PreciseHostname("new.example.com")), Port: ptr.To(gw.PortNumber(8443)), StatusCode: ptr.To(307),
+			Path: &gw.HTTPPathModifier{Type: gw.FullPathHTTPPathModifier, ReplaceFullPath: ptr.To("/new")},
+		}}}},
+		{path: "/move", filters: []gw.HTTPRouteFilter{{Type: gw.HTTPRouteFilterRequestRedirect, RequestRedirect: &gw.HTTPRequestRedirectFilter{
+			Scheme: ptr.To("http"), Path: &gw.HTTPPathModifier{Type: gw.PrefixMatchHTTPPathModifier, ReplacePrefixMatch: ptr.To("/new/")},
+		}}}},
 		{path: "/missing", backends: []backend{{name: invalidBackend}}, weights: []int32{1}},
 		{path: "/mixed", backends: []backend{b, {name: invalidBackend}}, weights: []int32{1, 1}},
 	}, first.rules...)
@@ -86,9 +150,31 @@ func TestEnvoy(t *testing.T) {
 		check(t, os.WriteFile(filepath.Join(dir, name), data, 0600))
 	}
 	cmd := exec.CommandContext(t.Context(), bin, "-c", dir+"/config.yaml", "--service-node", "test", "--service-cluster", "chomage", "--disable-hot-restart", "--concurrency", "1", "-l", "warning")
-	cmd.Stderr = os.Stderr
+	// Force Envoy to reject the first listener update, then release the
+	// socket. The same snapshot must recover without a tight resend loop.
+	busy, err := net.Listen("tcp", "127.0.0.1:80")
+	check(t, err)
+	defer busy.Close()
+	logs, err := os.CreateTemp(dir, "envoy-*.log")
+	check(t, err)
+	defer logs.Close()
+	cmd.Stderr = io.MultiWriter(os.Stderr, logs)
 	check(t, cmd.Start())
 	defer func() { cmd.Process.Kill(); cmd.Wait() }()
+	bindFailures := func() int {
+		data, err := os.ReadFile(logs.Name())
+		check(t, err)
+		return strings.Count(string(data), "listener '127.0.0.1/http' failed to bind")
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for bindFailures() == 0 && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	time.Sleep(500 * time.Millisecond)
+	if n := bindFailures(); n != 1 {
+		t.Fatalf("expected one failed bind before retry, got %d", n)
+	}
+	check(t, busy.Close())
 	pool := x509.NewCertPool()
 	pool.AppendCertsFromPEM(crt)
 	conn, err := grpc.NewClient(listener.Addr().String(), grpc.WithTransportCredentials(credentials.NewClientTLSFromCert(pool, host)))
@@ -115,6 +201,7 @@ func TestEnvoy(t *testing.T) {
 			check(t, err)
 			if string(data) == "routed" {
 				if !r.programmed("test") {
+					time.Sleep(100 * time.Millisecond)
 					continue
 				}
 				statusFor := func(path string) int {
@@ -127,6 +214,83 @@ func TestEnvoy(t *testing.T) {
 					_, err = io.Copy(io.Discard, res.Body)
 					check(t, err)
 					return res.StatusCode
+				}
+				httpClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+				req.URL.Path = "/split"
+				seen := map[string]bool{}
+				for range 64 {
+					res, err := httpClient.Do(req)
+					check(t, err)
+					data, err := io.ReadAll(res.Body)
+					res.Body.Close()
+					check(t, err)
+					seen[string(data)+"/"+res.Header.Get("X-Selected")] = true
+				}
+				if len(seen) != 2 || !seen[host+"/all//"] || !seen["canary.example.com/all/canary/yes"] {
+					t.Fatal(seen)
+				}
+				req.URL.Path, req.URL.RawQuery = "/api/users", "page=1"
+				req.Header.Set("X-Test", "old")
+				filtered, err := httpClient.Do(req)
+				check(t, err)
+				body, err := io.ReadAll(filtered.Body)
+				filtered.Body.Close()
+				check(t, err)
+				if string(body) != "/users?page=1 %REQ(Authorization)%" || filtered.Header.Get("X-Added") != "yes" || filtered.Header.Get("X-Remove") != "" {
+					t.Fatalf("filtered response %q %v", body, filtered.Header)
+				}
+				req.URL.Path = "/old/path"
+				redirected, err := httpClient.Do(req)
+				check(t, err)
+				redirected.Body.Close()
+				if redirected.StatusCode != 307 || redirected.Header.Get("Location") != "https://new.example.com:8443/new?page=1" {
+					t.Fatalf("redirect %v", redirected)
+				}
+				req.URL.Path, req.Host = "/move/path", host+":8888"
+				moved, err := httpClient.Do(req)
+				check(t, err)
+				moved.Body.Close()
+				if moved.StatusCode != 302 || moved.Header.Get("Location") != "http://"+host+"/new/path?page=1" {
+					t.Fatalf("prefix redirect %v", moved)
+				}
+				req.URL.Path, req.URL.RawQuery = "/", ""
+				for path, want := range map[string]int{"/?mode=v1": 200, "/?mode=v2": 500, "/?Mode=v2": 200,
+					"/files/name/123456789012345678?mode=prod": 500,
+					"/items/42?mode=prod":                      500, "/items/42/sub?mode=prod": 200, "/items/42?mode=production": 200, "/": 200} {
+					req, err := http.NewRequest("GET", "https://127.0.0.1"+path, nil)
+					check(t, err)
+					req.Host = host
+					req.Header.Set("X-Test", "yes")
+					res, err := httpClient.Do(req)
+					check(t, err)
+					res.Body.Close()
+					if res.StatusCode != want {
+						t.Fatalf("%s got %d", path, res.StatusCode)
+					}
+				}
+				if got := statusFor("/?mode=v2"); got != 200 {
+					t.Fatal("missing header matched")
+				}
+				// Leave the body incomplete after the backend receives the first byte.
+				conn, err := tls.Dial("tcp", "127.0.0.1:443", &tls.Config{ServerName: host, RootCAs: pool})
+				check(t, err)
+				defer conn.Close()
+				check(t, conn.SetDeadline(time.Now().Add(2*time.Second)))
+				_, err = fmt.Fprintf(conn, "POST /upload HTTP/1.1\r\nHost: %s\r\nContent-Length: 2\r\n\r\na", host)
+				check(t, err)
+				select {
+				case <-uploadStarted:
+				case <-time.After(time.Second):
+					t.Fatal("upload did not reach backend")
+				}
+				upload, err := http.ReadResponse(bufio.NewReader(conn), nil)
+				check(t, err)
+				upload.Body.Close()
+				if upload.StatusCode != http.StatusRequestTimeout {
+					t.Fatalf("streaming upload returned %d", upload.StatusCode)
+				}
+				if got := statusFor("/slow"); got != 504 {
+					t.Fatalf("slow backend returned %d", got)
 				}
 				if got := statusFor("/missing"); got != 500 {
 					t.Fatalf("missing backend: %d", got)
@@ -150,7 +314,6 @@ func TestEnvoy(t *testing.T) {
 				req, err := http.NewRequest("GET", "http://127.0.0.1/path", nil)
 				check(t, err)
 				req.Host = host
-				httpClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 				resp, err := httpClient.Do(req)
 				check(t, err)
 				resp.Body.Close()

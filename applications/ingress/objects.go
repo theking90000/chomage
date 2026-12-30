@@ -62,7 +62,7 @@ func (p *pass) ensure(g schema.GroupVersionResource, kind, name string, spec obj
 	if current.GetLabels()[owner] != "true" || current.GetDeletionTimestamp() != nil {
 		return nil, fmt.Errorf("%s/%s is unavailable or owned by another writer", kind, name)
 	}
-	if len(current.GetOwnerReferences()) == 0 {
+	if g != firewallRules && len(current.GetOwnerReferences()) == 0 {
 		// Upgrade previously label-only resources without replacing their UIDs.
 		current.SetOwnerReferences([]meta.OwnerReference{*ref})
 	} else if !meta.IsControlledBy(current, p.class) {
@@ -81,6 +81,9 @@ func (p *pass) ensure(g schema.GroupVersionResource, kind, name string, spec obj
 func (p *pass) prune(g schema.GroupVersionResource) error {
 	api := p.api(g)
 	list, err := api.List(p, meta.ListOptions{LabelSelector: owner + "=true"})
+	if g == firewallRules && len(p.firewallSources) == 0 && apierrors.IsNotFound(err) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}

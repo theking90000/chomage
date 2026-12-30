@@ -87,6 +87,9 @@ spec:
       containers:
         - name: controller
           image: {{ required "set image to the published Ingress image" .Values.image | quote }}
+          env:
+            - name: INGRESS_FIREWALL_SOURCES
+              value: {{ join "," .Values.firewallSources | quote }}
           readinessProbe:
             tcpSocket: {port: 18000}
           volumeMounts:
@@ -116,8 +119,6 @@ spec:
       tolerations:
         - {operator: Exists}
       securityContext:
-        runAsNonRoot: true
-        runAsUser: 65532
         seccompProfile: {type: RuntimeDefault}
       volumes:
         - name: config
@@ -144,4 +145,7 @@ spec:
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
+            # Keep NET_BIND_SERVICE effective across exec on host-networked nodes.
+            runAsNonRoot: false
+            runAsUser: 0
             capabilities: {drop: ["ALL"], add: ["NET_BIND_SERVICE"]}

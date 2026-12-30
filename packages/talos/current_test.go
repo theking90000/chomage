@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -127,6 +128,11 @@ func TestCurrent(t *testing.T) {
 		t.Fatal("etcd-only configuration changed")
 	}
 	data, control := read("control")
+	access := control.K8sTalosAPIAccessConfig()
+	if access == nil || !slices.Equal(access.AllowedRoles(), []string{"os:admin"}) ||
+		!slices.Equal(access.AllowedKubernetesNamespaces(), []string{"chomage-system"}) {
+		t.Fatal("unexpected operator Talos access policy")
+	}
 	const taint = "node-role.kubernetes.io/control-plane"
 	if _, found := control.K8sNodeConfig().Taints()[taint]; found {
 		t.Fatal("control planes should allow scheduling by default")
@@ -150,6 +156,9 @@ func TestCurrent(t *testing.T) {
 		t.Fatal("control plane did not use the supplied secrets")
 	}
 	workerData, worker := read("worker")
+	if worker.K8sTalosAPIAccessConfig() != nil || store.K8sTalosAPIAccessConfig() != nil {
+		t.Fatal("Talos ServiceAccounts enabled outside a Kubernetes control plane")
+	}
 	if worker.EtcdCAConfig() != nil || worker.K8sAPIServerCAConfig().IssuingCA() != nil ||
 		worker.K8sServiceAccountConfig() != nil || worker.K8sAggregatorCAConfig() != nil ||
 		bytes.Contains(workerData, []byte("PRIVATE KEY")) || bytes.Contains(workerData, []byte(b.Secrets.SecretboxEncryptionSecret)) ||

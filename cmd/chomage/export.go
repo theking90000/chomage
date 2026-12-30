@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/pem"
@@ -15,6 +16,8 @@ import (
 	"strings"
 	"time"
 
+	sx509 "github.com/siderolabs/crypto/x509"
+	talosconfig "github.com/siderolabs/talos/pkg/machinery/client/config"
 	"k8s.io/client-go/tools/clientcmd"
 	"k8s.io/client-go/tools/clientcmd/api"
 
@@ -37,12 +40,13 @@ import (
 const exportUsage = `Read committed HEAD offline. Unlock the Git identities when prompted.
   chomage export wireguard [--member NAME]
   chomage export kubeconfig [--duration 7d]
+  chomage export talosconfig [--duration 7d]
 
-WireGuard defaults to the cluster's accessFrom member. Kubeconfig grants
-cluster admin access via the lowest declared control-plane WireGuard IP.
+WireGuard defaults to the cluster's accessFrom member. Kubeconfig and talosconfig
+grant admin access via the lowest declared control-plane WireGuard IP.
 Duration accepts whole days or Go durations such as 12h or 30m.
 The certificate expires no later than its CA.
-Both commands write only the configuration to stdout. It contains a private key.`
+All commands write only the configuration to stdout. It contains a private key.`
 
 func exportConfig(args []string, out io.Writer) error {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" {
@@ -57,9 +61,14 @@ func exportConfig(args []string, out io.Writer) error {
 	case "wireguard":
 		flags.StringVar(&job.member, "member", "", "")
 	case "kubeconfig":
-		flags.StringVar(&duration, "duration", "7d", "")
+		job.client = kubeconfig
+	case "talosconfig":
+		job.client = talosConfig
 	default:
 		return errors.New(exportUsage)
+	}
+	if job.client != nil {
+		flags.StringVar(&duration, "duration", "7d", "")
 	}
 	if err := flags.Parse(args[1:]); err == flag.ErrHelp {
 		fmt.Fprintln(out, exportUsage)
@@ -67,7 +76,7 @@ func exportConfig(args []string, out io.Writer) error {
 	} else if err != nil || flags.NArg() != 0 {
 		return errors.New(exportUsage)
 	}
-	if args[0] == "kubeconfig" {
+	if job.client != nil {
 		d, err := certificateDuration(duration)
 		if err != nil {
 			return err
@@ -98,6 +107,7 @@ func certificateDuration(s string) (time.Duration, error) {
 }
 
 type configExport struct {
+	client   func(context.Context, time.Duration) ([]byte, error)
 	member   string
 	lifetime time.Duration
 	data     []byte
@@ -121,7 +131,7 @@ func (e *configExport) load() error {
 	if err != nil {
 		return err
 	}
-	if e.lifetime == 0 && e.member == "" {
+	if e.client == nil && e.member == "" {
 		w := wizard{Session: session}
 		name, err := w.cluster()
 		if err != nil {
@@ -137,7 +147,7 @@ func (e *configExport) load() error {
 		}
 	}
 	definitions := compose.Group{credentials.New(), identity.Resources(), network.Resources()}
-	if e.lifetime != 0 {
+	if e.client != nil {
 		definitions = append(definitions, kubernetes.New(), machine.New(), talos.New(), talosenrollment.Resources())
 	}
 	root := compose.Sequential{definitions, source.Reconciler{Commit: head}, identity.New(compose.Sequential{network.New(), e})}
@@ -157,8 +167,8 @@ func (e *configExport) load() error {
 
 func (e *configExport) Reconcile(ctx context.Context) (base.Result, error) {
 	var err error
-	if e.lifetime != 0 {
-		e.data, err = kubeconfig(ctx, e.lifetime)
+	if e.client != nil {
+		e.data, err = e.client(ctx, e.lifetime)
 	} else {
 		e.data, err = wireguardConfig(ctx, e.member)
 	}
@@ -213,36 +223,65 @@ func kubeconfig(ctx context.Context, lifetime time.Duration) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	cert := auth.Certificates[0]
-	// Recover only the public CA from the verified chain. The CA signing key
-	// remains inside KubernetesClientTLS.
-	chains, err := cert.Leaf.Verify(x509.VerifyOptions{Roots: auth.RootCAs, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}})
-	if err != nil {
-		return nil, errors.New("cannot verify Kubernetes client certificate")
-	}
-	chain := chains[0]
-	key, err := x509.MarshalPKCS8PrivateKey(cert.PrivateKey)
+	ca, client, err := clientPEM(auth)
 	if err != nil {
 		return nil, err
 	}
-	defer clear(key)
-	pemCert := func(c *x509.Certificate) []byte {
-		return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c.Raw})
-	}
+	defer clear(client.Key)
 	cfg := api.NewConfig()
 	name := route.Cluster
 	user := "admin@" + name
 	cfg.Clusters[name] = &api.Cluster{
 		Server:                   "https://" + netip.AddrPortFrom(route.Addresses[0], 6443).String(),
 		TLSServerName:            auth.ServerName,
-		CertificateAuthorityData: pemCert(chain[len(chain)-1]),
+		CertificateAuthorityData: ca,
 	}
 	cfg.AuthInfos[user] = &api.AuthInfo{
-		ClientCertificateData: pemCert(cert.Leaf),
-		ClientKeyData:         pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key}),
+		ClientCertificateData: client.Crt,
+		ClientKeyData:         client.Key,
 	}
-	defer clear(cfg.AuthInfos[user].ClientKeyData)
 	cfg.Contexts[name] = &api.Context{Cluster: name, AuthInfo: user}
 	cfg.CurrentContext = name
 	return clientcmd.Write(*cfg)
+}
+
+func talosConfig(ctx context.Context, lifetime time.Duration) ([]byte, error) {
+	route, err := talosenrollment.TalosEndpoint(ctx)
+	if err != nil {
+		return nil, err
+	}
+	endpoint := route.Address.String()
+	auth, err := talos.ClientTLS(ctx, route.Configuration, endpoint, lifetime)
+	if err != nil {
+		return nil, err
+	}
+	ca, client, err := clientPEM(auth)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(client.Key)
+	return talosconfig.NewConfig(route.Cluster, []string{endpoint}, ca, client).Bytes()
+}
+
+func clientPEM(auth *tls.Config) ([]byte, *sx509.PEMEncodedCertificateAndKey, error) {
+	cert := auth.Certificates[0]
+	// Recover only the public CA from the verified chain. The CA signing key
+	// stays with the issuer.
+	chains, err := cert.Leaf.Verify(x509.VerifyOptions{Roots: auth.RootCAs, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}})
+	if err != nil {
+		return nil, nil, errors.New("cannot verify client certificate")
+	}
+	chain := chains[0]
+	key, err := x509.MarshalPKCS8PrivateKey(cert.PrivateKey)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer clear(key)
+	pemCert := func(c *x509.Certificate) []byte {
+		return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c.Raw})
+	}
+	return pemCert(chain[len(chain)-1]), &sx509.PEMEncodedCertificateAndKey{
+		Crt: pemCert(cert.Leaf),
+		Key: pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key}),
+	}, nil
 }

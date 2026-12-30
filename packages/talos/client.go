@@ -70,7 +70,7 @@ func (c *Client) dial(context.Context, string) (net.Conn, error) {
 
 func (c *Client) Close() error {
 	// Until the first dial, gRPC has no connection to close.
-	if !c.claimed.Swap(true) {
+	if c.conn != nil && !c.claimed.Swap(true) {
 		return errors.Join(c.conn.Close(), c.api.Close())
 	}
 	return c.api.Close()

@@ -16,6 +16,7 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
 	"github.com/siderolabs/talos/pkg/machinery/config/machine"
 	"github.com/siderolabs/talos/pkg/machinery/config/types/etcd"
+	"github.com/siderolabs/talos/pkg/machinery/config/types/k8s"
 	"github.com/siderolabs/talos/pkg/machinery/config/types/v1alpha1"
 	"github.com/siderolabs/talos/pkg/machinery/constants"
 	"go.yaml.in/yaml/v4"
@@ -140,6 +141,12 @@ func (in renderInputs) components(root *v1alpha1.Config, authority *talosx509.PE
 		if doc.Kind() == etcd.EtcdCAConfig || doc.Kind() == etcd.EtcdMemberConfig || strings.HasPrefix(doc.Kind(), "Kube") {
 			docs = append(docs, doc)
 		}
+	}
+	if in.bundle.name != "" && role == machine.TypeControlPlane {
+		access := k8s.NewKubeTalosAPIAccessConfigV1Alpha1()
+		access.AccessAllowedRoles = []string{"os:admin"}
+		access.AccessAllowedKubernetesNamespaces = []string{"chomage-system"}
+		docs = append(docs, access)
 	}
 	return docs, nil
 }

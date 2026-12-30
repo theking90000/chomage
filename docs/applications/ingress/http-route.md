@@ -50,6 +50,71 @@ Other backends keep their weights and unrelated paths continue routing.
 Use Service `internalTrafficPolicy: Local` to restrict forwarding to ready
 endpoints on the receiving node. Schedule the workload independently.
 
+## HTTPRoute filters
+
+Filters in `spec.rules[].filters` apply to the whole rule. Filters in
+`spec.rules[].backendRefs[].filters` apply only when Envoy selects that
+backend. Each filter type may appear once per list.
+
+| Filter | Rule-level | Backend-level |
+| --- | --- | --- |
+| `RequestHeaderModifier` | yes | yes |
+| `ResponseHeaderModifier` | yes | yes |
+| `URLRewrite` hostname | yes | yes |
+| `URLRewrite` path | yes | no |
+| `RequestRedirect` | yes | no |
+| `RequestMirror` | no | no |
+| `CORS` | no | no |
+| `ExtensionRef` | no | no |
+| `ExternalAuth` (experimental) | no | no |
+
+Header modifiers can set, add or remove headers. A hostname rewrite keeps
+the selected Service. Redirects can change the scheme, hostname, port or
+path. The default status is 302. Other supported codes are 301, 303, 307
+and 308.
+
+Use one action per header name, ignoring case. To change the request Host,
+use `urlRewrite.hostname`. Both path filters preserve query strings.
+`ReplaceFullPath` replaces the whole path. `ReplacePrefixMatch` requires
+one `PathPrefix` match and keeps the remaining path elements.
+
+For example, this rule forwards `/api/users?page=1` as `/users?page=1`.
+
+```yaml
+rules:
+  - matches:
+      - path: {type: PathPrefix, value: /api}
+    filters:
+      - type: URLRewrite
+        urlRewrite:
+          path: {type: ReplacePrefixMatch, replacePrefixMatch: /}
+    backendRefs:
+      - name: web
+        port: 80
+```
+
+Omit `backendRefs` and `URLRewrite` on a redirect rule. When automatic HTTPS
+is enabled, the HTTP listener redirects to HTTPS before rule filters run.
+
+For example, these backend references set `X-Canary` only on requests
+sent to `web-canary`. The two Services share the same rule.
+
+```yaml
+backendRefs:
+  - name: web
+    port: 80
+    weight: 90
+  - name: web-canary
+    port: 80
+    weight: 10
+    filters:
+      - type: RequestHeaderModifier
+        requestHeaderModifier:
+          set:
+            - name: X-Canary
+              value: "true"
+```
+
 ## Check the route
 
 Run `kubectl -n apps get httproute web -o yaml` and inspect
@@ -63,3 +128,45 @@ Run `kubectl -n apps get httproute web -o yaml` and inspect
 | `TLSReady` | Inspect the [Certificate](../certs/certificate.md), Secret and any cross-namespace permissions. |
 
 [API definition](../../../applications/ingress/chart/crds/gateway.networking.k8s.io_httproutes.yaml)
+
+## Request matching
+
+CONNECT is unsupported because it requires a dedicated tunnel configuration.
+
+A match can combine a path, HTTP method, exact header values and exact query
+parameter values. All conditions in one match must hold. Separate entries in
+`matches` are alternatives. Header names ignore case. Query names and values
+are case-sensitive. The first occurrence of each name in a match wins.
+
+Exact paths win over prefixes, then longer prefixes win. Ties favor a method
+match, then more headers, then more query parameters, then declaration order.
+
+## Timeouts
+
+Set `rules[].timeouts.request` for the overall request and
+`rules[].timeouts.backendRequest` for one upstream attempt. For example,
+`timeouts: {request: 10s, backendRequest: 1500ms}` gives the backend 1.5 seconds.
+An omitted or zero duration disables that deadline. A nonzero request limit
+must be at least as long as the backend limit.
+
+The request timer starts after Envoy receives the full request body. The
+backend timer starts when the upstream stream opens, including upload time.
+Both cover the response. Before response headers arrive, expiry during an
+upload returns HTTP 408 and expiry after the upload returns HTTP 504.
+
+### Regular expressions
+
+Set `type: RegularExpression` on a path, header or query parameter to match
+the entire value with Envoy RE2. For example, `/items/[0-9]+` matches
+`/items/42` and excludes `/items/42/edit`. Paths exclude the query string.
+Header and query names remain literal.
+
+Path priority is exact, longest non-root prefix, regular expression, then
+the root prefix. Regex ties use method, header count, query count and rule
+order. Prefix replacement still requires a PathPrefix match.
+
+Ingress validates a conservative subset of RE2 before publishing shared
+listeners. It accounts for repetitions, UTF-8 bytes and character ranges.
+Use ASCII ranges such as `[a-z]` or negated classes such as `[^/]`.
+Complex Unicode classes and expressions near Envoy's 100-instruction
+limit may be rejected with `UnsupportedValue` even if Envoy accepts them.

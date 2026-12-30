@@ -5,11 +5,16 @@ import (
 	"context"
 	"fmt"
 	"net/netip"
+	"regexp"
+	"regexp/syntax"
 	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/theking90000/chomage/applications/edge/topology"
+	"golang.org/x/net/http/httpguts"
 	core "k8s.io/api/core/v1"
 	discovery "k8s.io/api/discovery/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -103,6 +108,168 @@ func (r *reconciler) backend(ctx context.Context, namespace string, ref gw.HTTPB
 	return b, nil
 }
 
+// RE2 compiles UTF-8 bytes, while Go counts a whole rune class as one
+// instruction. Emit the normalized expression we budget, so parser-specific
+// escapes, Unicode tables and redundant alternatives cannot change its size.
+func envoyRegex(pattern string) (string, bool) {
+	if pattern == "" {
+		return "", false
+	}
+	re, err := syntax.Parse(pattern, syntax.Perl)
+	if err != nil {
+		return "", false
+	}
+	// Reserve space for RE2's unanchored search and match instructions.
+	budget := 100 - 8
+	re = re.Simplify()
+	if !regexFits(re, &budget) {
+		return "", false
+	}
+	return re.String(), true
+}
+
+// Charge each UTF-8 byte or ASCII range plus branching overhead. A full
+// non-ASCII tail (as in [^/]) uses RE2's shared UTF-8 suffixes. Reject
+// arbitrary Unicode ranges whose expansion depends on the RE2 compiler.
+func regexFits(re *syntax.Regexp, budget *int) bool {
+	switch re.Op {
+	case syntax.OpLiteral:
+		for _, r := range re.Rune {
+			if re.Flags&syntax.FoldCase != 0 {
+				// Include every case variant, including multi-byte folds.
+				for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+					*budget -= 2 * utf8.RuneLen(f)
+				}
+			}
+			*budget -= 2 * utf8.RuneLen(r)
+		}
+	case syntax.OpCharClass:
+		for i := 0; i < len(re.Rune); i += 2 {
+			lo, hi := re.Rune[i], re.Rune[i+1]
+			if hi >= utf8.RuneSelf {
+				if lo > utf8.RuneSelf || hi != unicode.MaxRune {
+					return false
+				}
+				*budget -= 32
+			}
+			*budget -= 2
+		}
+	case syntax.OpAnyChar, syntax.OpAnyCharNotNL:
+		*budget -= 32
+	case syntax.OpConcat:
+	case syntax.OpAlternate:
+		*budget -= 2 * (len(re.Sub) - 1)
+	default:
+		*budget -= 4
+	}
+	if *budget < 0 {
+		return false
+	}
+	for _, sub := range re.Sub {
+		if !regexFits(sub, budget) {
+			return false
+		}
+	}
+	return true
+}
+
+func stringMatch(kind, value string) object {
+	switch kind {
+	case "Exact":
+		return object{"exact": value}
+	case "RegularExpression":
+		if value, ok := envoyRegex(value); ok {
+			return object{"safe_regex": object{"regex": value}}
+		}
+	}
+	return nil
+}
+
+// Each match is a separate Envoy route. Within a match all conditions
+// must hold. Count only the first occurrence of equivalent names.
+func (c rule) requestMatch(m gw.HTTPRouteMatch) (rule, bool) {
+	c.path = "/"
+	if p := m.Path; p != nil {
+		c.path = ptr.Deref(p.Value, "/")
+		switch ptr.Deref(p.Type, gw.PathMatchPathPrefix) {
+		case gw.PathMatchExact:
+			c.exact = true
+		case gw.PathMatchRegularExpression:
+			pattern, ok := envoyRegex(c.path)
+			if !ok {
+				return c, false
+			}
+			c.path, c.regex = pattern, true
+		case gw.PathMatchPathPrefix:
+			if c.path != "/" {
+				c.path = strings.TrimSuffix(c.path, "/")
+			}
+		default:
+			return c, false
+		}
+	}
+	if m.Method != nil {
+		c.method = true
+		switch *m.Method {
+		case "GET", "HEAD", "POST", "PUT", "DELETE", "OPTIONS", "TRACE", "PATCH":
+			c.headers = append(c.headers, object{"name": ":method", "string_match": object{"exact": *m.Method}})
+		default:
+			return c, false
+		}
+	}
+	seen := map[string]bool{}
+	for _, h := range m.Headers {
+		name := strings.ToLower(string(h.Name))
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		matcher := stringMatch(string(ptr.Deref(h.Type, gw.HeaderMatchExact)), h.Value)
+		if !httpguts.ValidHeaderFieldName(name) || matcher == nil {
+			return c, false
+		}
+		if name == "host" {
+			name = ":authority"
+		}
+		c.headers = append(c.headers, object{"name": name, "string_match": matcher})
+	}
+	clear(seen)
+	for _, q := range m.QueryParams {
+		name := string(q.Name)
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		matcher := stringMatch(string(ptr.Deref(q.Type, gw.QueryParamMatchExact)), q.Value)
+		if matcher == nil {
+			return c, false
+		}
+		c.query = append(c.query, object{"name": name, "string_match": matcher})
+	}
+	return c, true
+}
+
+var gatewayDuration = regexp.MustCompile(`^([0-9]{1,5}(h|m|s|ms)){1,4}$`)
+
+func routeTimeouts(t *gw.HTTPRouteTimeouts) (time.Duration, time.Duration, bool) {
+	if t == nil {
+		return 0, 0, true
+	}
+	parse := func(value *gw.Duration) (time.Duration, bool) {
+		if value == nil {
+			return 0, true
+		}
+		if !gatewayDuration.MatchString(string(*value)) {
+			return 0, false
+		}
+		d, err := time.ParseDuration(string(*value))
+		return d, err == nil
+	}
+	request, ok := parse(t.Request)
+	backend, valid := parse(t.BackendRequest)
+	return request, backend, ok && valid && (request == 0 || backend <= request)
+}
+
 // Reject unsupported constraints before issuing a DNS or certificate request.
 // Ignoring even one header or method match could expose a broader route.
 func supported(route *gw.HTTPRoute) bool {
@@ -110,12 +277,12 @@ func supported(route *gw.HTTPRoute) bool {
 		return false
 	}
 	for _, spec := range route.Spec.Rules {
-		if len(spec.Filters) > 0 || spec.Timeouts != nil || spec.Retry != nil || spec.SessionPersistence != nil {
+		if _, _, ok := routeTimeouts(spec.Timeouts); !ok || !supportedFilters(spec) || spec.Retry != nil || spec.SessionPersistence != nil {
 			return false
 		}
-		active := false
+		active := len(spec.BackendRefs) == 0 // supportedFilters requires a redirect in this case
 		for _, ref := range spec.BackendRefs {
-			if len(ref.Filters) > 0 || ptr.Deref(ref.Group, "") != "" || ptr.Deref(ref.Kind, "Service") != "Service" || string(ptr.Deref(ref.Namespace, gw.Namespace(route.Namespace))) != route.Namespace || ref.Port == nil {
+			if ptr.Deref(ref.Group, "") != "" || ptr.Deref(ref.Kind, "Service") != "Service" || string(ptr.Deref(ref.Namespace, gw.Namespace(route.Namespace))) != route.Namespace || ref.Port == nil {
 				return false
 			}
 			active = active || ptr.Deref(ref.Weight, 1) > 0
@@ -124,14 +291,8 @@ func supported(route *gw.HTTPRoute) bool {
 			return false
 		}
 		for _, match := range spec.Matches {
-			if match.Method != nil || len(match.Headers)+len(match.QueryParams) > 0 {
+			if _, ok := (rule{}).requestMatch(match); !ok {
 				return false
-			}
-			if match.Path != nil {
-				kind := ptr.Deref(match.Path.Type, gw.PathMatchPathPrefix)
-				if kind != gw.PathMatchExact && kind != gw.PathMatchPathPrefix {
-					return false
-				}
 			}
 		}
 	}
@@ -142,7 +303,11 @@ func (r *reconciler) rules(ctx context.Context, route *gw.HTTPRoute) ([]rule, er
 	var rules []rule
 	var issue error
 	for _, spec := range route.Spec.Rules {
-		var entry rule
+		timeout, backendTimeout, ok := routeTimeouts(spec.Timeouts)
+		if !ok {
+			return nil, fmt.Errorf("invalid HTTPRoute timeout")
+		}
+		entry := rule{filters: spec.Filters, timeout: timeout, backendTimeout: backendTimeout}
 		for _, ref := range spec.BackendRefs {
 			weight := ptr.Deref(ref.Weight, 1)
 			if weight == 0 {
@@ -157,6 +322,7 @@ func (r *reconciler) rules(ctx context.Context, route *gw.HTTPRoute) ([]rule, er
 				issue = err
 				b = backend{name: invalidBackend}
 			}
+			b.filters = ref.Filters
 			entry.backends = append(entry.backends, b)
 			entry.weights = append(entry.weights, weight)
 		}
@@ -164,17 +330,11 @@ func (r *reconciler) rules(ctx context.Context, route *gw.HTTPRoute) ([]rule, er
 			spec.Matches = []gw.HTTPRouteMatch{{}}
 		}
 		for _, match := range spec.Matches {
-			entry.path = "/"
-			entry.exact = false
-			if match.Path != nil {
-				kind := ptr.Deref(match.Path.Type, gw.PathMatchPathPrefix)
-				entry.exact = kind == gw.PathMatchExact
-				entry.path = ptr.Deref(match.Path.Value, "/")
-				if !entry.exact && entry.path != "/" {
-					entry.path = strings.TrimSuffix(entry.path, "/")
-				}
+			matched, ok := entry.requestMatch(match)
+			if !ok {
+				return nil, fmt.Errorf("unsupported HTTPRoute match")
 			}
-			rules = append(rules, entry)
+			rules = append(rules, matched)
 		}
 	}
 	slices.SortStableFunc(rules, func(a, b rule) int {
@@ -184,7 +344,29 @@ func (r *reconciler) rules(ctx context.Context, route *gw.HTTPRoute) ([]rule, er
 			}
 			return 1
 		}
-		return len(b.path) - len(a.path)
+		if order := b.pathPriority() - a.pathPriority(); order != 0 {
+			return order
+		}
+		if a.method != b.method {
+			if a.method {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Or(
+			len(b.headers)-len(a.headers), len(b.query)-len(a.query))
 	})
 	return rules, issue
+}
+
+// After exact matches, prefer longer non-root prefixes, then regular
+// expressions, then the root fallback. Pattern length has no priority.
+func (r rule) pathPriority() int {
+	if r.regex {
+		return 1
+	}
+	if r.path == "/" {
+		return 0
+	}
+	return len(r.path)
 }
