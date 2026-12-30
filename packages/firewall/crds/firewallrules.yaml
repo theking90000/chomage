@@ -27,8 +27,10 @@ spec:
               x-kubernetes-validations:
                 - rule: self.machine == oldSelf.machine
                   message: Delete and recreate the rule to change machines.
-                - rule: "self.ports.all(p, self.protocol == 'tcp' ? !(p in [2379, 2380, 6443, 10250, 50000, 50001]) : p != 4789)"
+                - rule: "self.ports.all(p, self.protocol == 'tcp' ? !(p in [2379, 2380, 6443, 50000, 50001]) : p != 4789)"
                   message: Enrollment reserves cluster service ports.
+                - rule: "self.protocol != 'tcp' || !(10250 in self.ports) || self.sources.all(s, s.endsWith('/32') && !s.contains(':') || s.endsWith('/128'))"
+                  message: Kubelet access requires individual host addresses.
               properties:
                 machine:
                   type: string

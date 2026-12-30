@@ -31,6 +31,11 @@ func TestFirewallTimeoutStillRunsStorage(t *testing.T) {
 		firewallDone, storageRan := false, false
 		writers, config := talosWriters(pass(func(ctx context.Context) {
 			<-ctx.Done()
+		}), pass(func(ctx context.Context) {
+			if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) != writerTimeout {
+				t.Fatal("policy pass consumed the rule writer budget")
+			}
+			<-ctx.Done()
 			firewallDone = true
 		}), pass(func(ctx context.Context) {
 			if !firewallDone {
@@ -57,9 +62,14 @@ func TestTalosLeaderWatches(t *testing.T) {
 		defer cancel()
 		client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
 		poolStream, machineStream := watch.NewRaceFreeFake(), watch.NewRaceFreeFake()
+		policyStream, podStream := watch.NewRaceFreeFake(), watch.NewRaceFreeFake()
 		ruleStream, nodeStream := watch.NewRaceFreeFake(), watch.NewRaceFreeFake()
 		client.PrependWatchReactor("*", func(action ktesting.Action) (bool, watch.Interface, error) {
 			switch action.GetResource().Resource {
+			case "pods":
+				return true, podStream, nil
+			case "firewallpolicies":
+				return true, policyStream, nil
 			case "machines":
 				return true, machineStream, nil
 			case "storagepools":
@@ -136,12 +146,24 @@ func TestTalosLeaderWatches(t *testing.T) {
 		machine.SetDeletionTimestamp(&now)
 		machineStream.Modify(machine.DeepCopy())
 		check(11)
+		node.SetLabels(map[string]string{"group": "app"})
+		nodeStream.Modify(node.DeepCopy())
+		check(12)
+		policyStream.Add(rule.DeepCopy())
+		check(13)
+		pod := &unstructured.Unstructured{}
+		pod.SetUID("pod")
+		podStream.Add(pod.DeepCopy())
+		check(14)
+		pod.Object["status"] = map[string]any{"podIPs": []any{map[string]any{"ip": "10.0.0.1"}}}
+		podStream.Modify(pod.DeepCopy())
+		check(15)
 		// Disk state can change without a Kubernetes event.
 		time.Sleep(30 * time.Second)
-		check(12)
+		check(16)
 		cancel()
 		synctest.Wait()
-		if !poolStream.IsStopped() || !machineStream.IsStopped() || !ruleStream.IsStopped() || !nodeStream.IsStopped() {
+		if !policyStream.IsStopped() || !podStream.IsStopped() || !poolStream.IsStopped() || !machineStream.IsStopped() || !ruleStream.IsStopped() || !nodeStream.IsStopped() {
 			t.Fatal("streams outlived leader")
 		}
 	})

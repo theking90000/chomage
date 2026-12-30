@@ -48,7 +48,7 @@ func New(path string) base.Reconciler {
 
 // TalosWriters runs both full-configuration writers serially on the leader.
 func TalosWriters() (base.Reconciler, controller.Config) {
-	return talosWriters(firewall.New(), storagepool.New())
+	return talosWriters(firewall.Policies(), firewall.Rules(), storagepool.New())
 }
 
 const writerTimeout = time.Minute
@@ -61,14 +61,14 @@ func (w timedWriter) Reconcile(ctx context.Context) (base.Result, error) {
 	return w.Reconciler.Reconcile(ctx)
 }
 
-func talosWriters(rules, pools base.Reconciler) (base.Reconciler, controller.Config) {
+func talosWriters(policies, rules, pools base.Reconciler) (base.Reconciler, controller.Config) {
 	// Start each timeout only when the previous writer has returned.
-	writers := compose.Group{timedWriter{rules}, timedWriter{pools}}
+	writers := compose.Group{timedWriter{policies}, timedWriter{rules}, timedWriter{pools}}
 	return writers, controller.Config{
 		WakeOnReconnect: true,
 		Interval:        30 * time.Second,
 		Timeout:         time.Duration(len(writers)) * writerTimeout,
-		Watches:         slices.Concat(firewall.Watches(), storagepool.Watches(), []controller.Watch{kubernetes.NodeAddressWatch()}),
+		Watches:         slices.Concat(firewall.Watches(), storagepool.Watches(), firewall.PolicyWatches()),
 	}
 }
 

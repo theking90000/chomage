@@ -48,7 +48,7 @@ func TestAdmission(t *testing.T) {
 	var host server.Reconciler
 	defer host.Destroy()
 	var inv inventory
-	ctx := server.WithChild(t.Context(), compose.Group{resources.Definitions(definitions), &inv})
+	ctx := server.WithChild(t.Context(), compose.Group{resources.Definitions(definitions), resources.Definitions(policyDefinitions), &inv})
 	if result, err := host.Reconcile(ctx); err != nil || result.State != base.Pending {
 		t.Fatalf("%+v %v", result, err)
 	}
@@ -60,6 +60,37 @@ func TestAdmission(t *testing.T) {
 		t.Fatal(err)
 	}
 	api := k.Resource(rules)
+	policy := examplePolicy()
+	if _, err := k.Resource(policies).Create(ctx, policy, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	policy.SetName("invalid")
+	policy.Object["spec"].(object)["nodeSelector"] = object{"matchExpressions": []any{}}
+	if _, err := k.Resource(policies).Create(ctx, policy, metav1.CreateOptions{}); !apierrors.IsInvalid(err) {
+		t.Fatalf("unsupported selector: %v", err)
+	}
+	policy = examplePolicy()
+	policy.SetName("node-source")
+	src := object{"nodeSelector": object{"matchLabels": object{"role": "scraper"}}}
+	policy.Object["spec"].(object)["sources"] = []any{src}
+	if _, err := k.Resource(policies).Create(ctx, policy, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	policy.SetName("ambiguous")
+	src["namespace"] = "default"
+	if _, err := k.Resource(policies).Create(ctx, policy, metav1.CreateOptions{}); !apierrors.IsInvalid(err) {
+		t.Fatalf("ambiguous source: %v", err)
+	}
+	grant := example()
+	grant.SetName("kubelet")
+	grant.Object["spec"].(object)["ports"] = []any{int64(10250)}
+	if _, err := api.Create(ctx, grant, metav1.CreateOptions{}); !apierrors.IsInvalid(err) {
+		t.Fatalf("broad kubelet access: %v", err)
+	}
+	grant.Object["spec"].(object)["sources"] = []any{"10.0.0.1/32", "fd00::1/128"}
+	if _, err := api.Create(ctx, grant, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
 	for field, value := range (object{"protocol": "icmp", "sources": []any{"10.0.0.5/24"}, "ports": []any{int64(80), int64(50000)}}) {
 		obj := example()
 		obj.Object["spec"].(object)[field] = value

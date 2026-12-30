@@ -1,0 +1,66 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: firewallpolicies.networking.chomage.dev
+spec:
+  group: networking.chomage.dev
+  scope: Cluster
+  names: {kind: FirewallPolicy, plural: firewallpolicies, singular: firewallpolicy}
+  versions:
+    - name: v1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          properties:
+            spec:
+              type: object
+              required: [nodeSelector, protocol, ports, sources]
+              x-kubernetes-validations:
+                - rule: "self.ports.all(p, self.protocol == 'tcp' ? !(p in [2379, 2380, 6443, 50000, 50001]) : p != 4789)"
+                  message: Enrollment reserves cluster service ports.
+              properties:
+                nodeSelector:
+                  description: Select nodes by matchLabels. An empty selector selects all nodes.
+                  type: object
+                  maxProperties: 1
+                  additionalProperties:
+                    type: object
+                    additionalProperties: {type: string}
+                  x-kubernetes-validations:
+                    - rule: "self.all(k, k == 'matchLabels')"
+                protocol: {type: string, enum: [tcp, udp]}
+                ports:
+                  type: array
+                  x-kubernetes-list-type: set
+                  minItems: 1
+                  maxItems: 256
+                  items: {type: integer, minimum: 1, maximum: 65535}
+                sources:
+                  description: Select pod IPs in a namespace or node InternalIPs. Node grants include all traffic masqueraded behind those addresses.
+                  type: array
+                  minItems: 1
+                  maxItems: 256
+                  items:
+                    type: object
+                    x-kubernetes-validations:
+                      - rule: "has(self.nodeSelector) ? !has(self.namespace) && !has(self.podSelector) : has(self.namespace) && has(self.podSelector)"
+                        message: Supply either nodeSelector or both namespace and podSelector.
+                    properties:
+                      namespace:
+                        type: string
+                        maxLength: 63
+                        pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?$'
+                      podSelector: &sourceSelector
+                        type: object
+                        minProperties: 1
+                        maxProperties: 1
+                        additionalProperties:
+                          type: object
+                          minProperties: 1
+                          additionalProperties: {type: string}
+                        x-kubernetes-validations:
+                          - rule: "self.all(k, k == 'matchLabels')"
+                      nodeSelector: *sourceSelector
