@@ -149,6 +149,7 @@ Set `rules[].timeouts.request` for the overall request and
 An omitted or zero duration disables that deadline. A nonzero request limit
 must be at least as long as the backend limit.
 
-Ingress makes one upstream attempt. Envoy applies the shorter enabled limit
-after receiving the request body and waits for the full backend response.
-A timeout before response headers arrive returns HTTP 504.
+The request timer starts after Envoy receives the full request body. The
+backend timer starts when the upstream stream opens, including upload time.
+Both cover the response. Before response headers arrive, expiry during an
+upload returns HTTP 408 and expiry after the upload returns HTTP 504.
