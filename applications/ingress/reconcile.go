@@ -150,6 +150,9 @@ func (p *pass) resolve(a *attachment, hosts map[string][]string) ([]site, error)
 		}
 		log.Printf("HTTPRoute %s/%s: %v", a.route.Namespace, a.route.Name, err)
 		a.backendIssue = "BackendUnavailable"
+		if errors.Is(err, errRefNotPermitted) {
+			a.backendIssue = "RefNotPermitted"
+		}
 	}
 	var result []site
 	for _, h := range a.route.Spec.Hostnames {
@@ -189,14 +192,60 @@ func (p *pass) resolve(a *attachment, hosts map[string][]string) ([]site, error)
 
 func (r *reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 	p := &pass{reconciler: r, Context: ctx, wanted: map[schema.GroupVersionResource]map[string]bool{}}
+	// Withdraw revoked access before unrelated API calls can block publication.
+	revokeErr := r.revokeServices(ctx)
 	result, err := p.run()
-	if err != nil || p.retry != nil {
-		return base.Result{}, errors.Join(err, p.retry)
+	if err := errors.Join(revokeErr, err, p.retry); err != nil {
+		return base.Result{}, err
 	}
 	if p.changed {
 		return base.Result{State: base.Pending}, nil
 	}
 	return result, nil
+}
+
+// Keep placement unchanged. Recheck only previously allowed
+// references, without opening new listeners or resolving new endpoints.
+func (r *reconciler) revokeServices(ctx context.Context) error {
+	refs := map[serviceRef][]*backend{}
+	for _, m := range r.previous {
+		for _, sites := range m {
+			for _, s := range sites {
+				for _, rule := range s.rules {
+					for i := range rule.backends {
+						b := &rule.backends[i]
+						if b.grant != nil {
+							refs[*b.grant] = append(refs[*b.grant], b)
+						}
+					}
+				}
+			}
+		}
+	}
+	var retry error
+	changed := false
+	for ref, backends := range refs {
+		err := r.authorizeService(ctx, ref.source, ref.target, ref.name)
+		if err == nil {
+			continue
+		}
+		if transientAPIError(err) {
+			retry = errors.Join(retry, err)
+			continue
+		}
+		changed = true
+		log.Printf("withdraw Service reference from %s: %v", ref.source, err)
+		for _, b := range backends {
+			*b = backend{name: invalidBackend, filters: b.filters}
+		}
+	}
+	// An interrupted notification needs another attempt even after the
+	// revoked reference has been removed from the cached machine.
+	nodes := r.pending
+	if changed {
+		nodes = r.previous
+	}
+	return errors.Join(retry, r.publishMachines(ctx, nodes))
 }
 
 func (p *pass) run() (base.Result, error) {
@@ -220,11 +269,10 @@ func (p *pass) run() (base.Result, error) {
 		return blocked, err
 	}
 	list, err := p.api(edges).List(p, meta.ListOptions{})
-	if apierrors.IsNotFound(err) {
-		// Missing discovery is not an empty inventory. Retry without withdrawing routes.
-		return base.Result{State: base.Blocked, Message: "waiting for the Edge API"}, nil
-	}
 	if err != nil {
+		if apierrors.IsNotFound(err) {
+			return base.Result{State: base.Blocked, Message: "waiting for the Edge API"}, nil
+		}
 		return blocked, fmt.Errorf("list edges.edge.chomage.dev/v1: %w", err)
 	}
 	topology := map[string][]address{}

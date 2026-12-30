@@ -81,3 +81,38 @@ the grant makes the shared Secret ineligible. Ingress can request an
 automatic replacement if the route still requires HTTPS.
 
 [API definition](../../../applications/ingress/chart/crds/gateway.networking.k8s.io_referencegrants.yaml)
+
+## Allow a cross-namespace Service backend
+
+For an HTTPRoute in `apps` to use
+`backendRefs: [{name: api, namespace: shared, port: 80}]`, the owner of
+`shared` can grant access to that Service.
+
+```yaml
+apiVersion: gateway.networking.k8s.io/v1
+kind: ReferenceGrant
+metadata:
+  name: apps-to-api
+  namespace: shared
+spec:
+  from:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      namespace: apps
+  to:
+    - group: ""
+      kind: Service
+      name: api
+```
+
+This authorizes every HTTPRoute in `apps` to use the named Service.
+Omitting `to[].name` authorizes all Services in `shared`. Same-namespace
+references need no grant. Removing the last matching grant sets
+`ResolvedRefs=False` with reason `RefNotPermitted` on reconciliation.
+The denied backend's share of traffic receives HTTP 500.
+
+Ingress rechecks published cross-namespace Service grants before looking
+up Edges, Gateways or routes. When it observes a revocation, it withdraws
+the affected backend even if a later API call fails. Unrelated listeners
+keep their previous configuration during an outage. New grants and route
+status updates require the normal reconciliation pass to succeed.

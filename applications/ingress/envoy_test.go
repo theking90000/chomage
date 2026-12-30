@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -20,6 +21,8 @@ import (
 	core "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
 	adsapi "github.com/envoyproxy/go-control-plane/envoy/service/discovery/v3"
 	cache "github.com/envoyproxy/go-control-plane/pkg/cache/v3"
+	xds "github.com/envoyproxy/go-control-plane/pkg/resource/v3"
+	"github.com/envoyproxy/go-control-plane/pkg/server/stream/v3"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
@@ -133,7 +136,12 @@ func TestEnvoy(t *testing.T) {
 	}, first.rules...)
 	second := m["127.0.0.1"][0]
 	second.host = "another.example.com"
-	m["127.0.0.1"] = append(m["127.0.0.1"], second)
+	wildcard := site{host: "*.redirect.test", rules: []rule{
+		{path: "/custom", filters: []gw.HTTPRouteFilter{{Type: gw.HTTPRouteFilterRequestRedirect, RequestRedirect: &gw.HTTPRequestRedirectFilter{Port: ptr.To(gw.PortNumber(8080))}}}},
+		{path: "/secure", filters: []gw.HTTPRouteFilter{{Type: gw.HTTPRouteFilterRequestRedirect, RequestRedirect: &gw.HTTPRequestRedirectFilter{Scheme: ptr.To("https")}}}},
+		{path: "/", filters: []gw.HTTPRouteFilter{{Type: gw.HTTPRouteFilterRequestRedirect, RequestRedirect: &gw.HTTPRequestRedirectFilter{Path: &gw.HTTPPathModifier{Type: gw.FullPathHTTPPathModifier, ReplaceFullPath: ptr.To("/new")}}}}},
+	}}
+	m["127.0.0.1"] = append(m["127.0.0.1"], second, wildcard)
 	snapshot, err := m.snapshot("test")
 	check(t, err)
 	check(t, snapshots.SetSnapshot(t.Context(), "test", snapshot))
@@ -311,6 +319,21 @@ func TestEnvoy(t *testing.T) {
 				if shared.StatusCode != http.StatusOK || !shared.TLS.PeerCertificates[0].Equal(resp.TLS.PeerCertificates[0]) {
 					t.Fatal("second hostname did not use shared wildcard")
 				}
+				for path, want := range map[string]string{
+					"/old":    "http://app.redirect.test/new?q=1",
+					"/secure": "https://app.redirect.test/secure?q=1",
+					"/custom": "http://app.redirect.test:8080/custom?q=1",
+				} {
+					request, err := http.NewRequest("GET", "http://127.0.0.1"+path+"?q=1", nil)
+					check(t, err)
+					request.Host = "app.redirect.test:8888"
+					res, err := httpClient.Do(request)
+					check(t, err)
+					res.Body.Close()
+					if res.StatusCode != 302 || res.Header.Get("Location") != want {
+						t.Fatalf("%s returned %d %q, want %q", path, res.StatusCode, res.Header.Get("Location"), want)
+					}
+				}
 				req, err := http.NewRequest("GET", "http://127.0.0.1/path", nil)
 				check(t, err)
 				req.Host = host
@@ -327,4 +350,49 @@ func TestEnvoy(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 	}
 	t.Fatal("no HTTPS response")
+}
+
+func TestRetryInterruptedWithdrawal(t *testing.T) {
+	r := &reconciler{client: client(), cache: cache.NewSnapshotCache(false, cache.IDHash{}, nil)}
+	b := backend{name: "shared/web/80", grant: &serviceRef{"apps", "shared", "web"}}
+	m := machine{"127.0.0.1": {{host: "app.example.com", rules: []rule{{path: "/", backends: []backend{b}, weights: []int32{1}}}}}}
+	check(t, r.publish(t.Context(), map[string]machine{"node": m}))
+	old, err := r.cache.GetSnapshot("node")
+	check(t, err)
+	version := old.GetVersion(xds.ListenerType)
+	sub := stream.NewSotwSubscription(nil, true)
+	sub.SetReturnedResources(map[string]string{"127.0.0.1/http": version})
+	responses := make(chan cache.Response, 1)
+	cancel, err := r.cache.CreateWatch(&cache.Request{
+		Node: &core.Node{Id: "node"}, TypeUrl: xds.ListenerType, VersionInfo: version,
+	}, sub, responses)
+	check(t, err)
+	defer cancel()
+
+	// Simulate a full response queue when the publishing context expires.
+	// SetSnapshot advances the stored version before notifying this watch.
+	responses <- nil
+	ctx, stop := context.WithCancel(t.Context())
+	stop()
+	if err := r.revokeServices(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected interrupted notification, got %v", err)
+	}
+	<-responses
+	updated, err := r.cache.GetSnapshot("node")
+	check(t, err)
+	if updated.GetVersion(xds.ListenerType) == version || len(updated.GetResources(xds.ClusterType)) != 0 {
+		t.Fatal("withdrawal did not reach the cache")
+	}
+
+	// Even without another configuration change or full reconciliation,
+	// the waiting client must receive the withdrawal.
+	check(t, r.revokeServices(t.Context()))
+	select {
+	case response := <-responses:
+		if response.GetResponseVersion() != updated.GetVersion(xds.ListenerType) {
+			t.Fatal("wrong listener version")
+		}
+	default:
+		t.Fatal("pending watch did not receive the withdrawal")
+	}
 }

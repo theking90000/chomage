@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	_ "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/header_mutation/v3"
+	_ "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/lua/v3"
 	_ "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/router/v3"
 	_ "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/listener/tls_inspector/v3"
 	_ "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/network/http_connection_manager/v3"
@@ -32,6 +34,7 @@ import (
 const invalidBackend = "invalid-backend"
 
 type backend struct {
+	grant   *serviceRef
 	filters []gw.HTTPRouteFilter
 	name    string
 	targets []object
@@ -142,10 +145,28 @@ func virtualHost(s site, redirect bool) object {
 			routes = append(routes, r.route(s))
 		}
 	}
+	// Without a host or port override Envoy copies the entire authority.
+	// Strip the client port only after selecting the redirect. Forwarding
+	// routes and Host header matches must still see the original authority.
+	for _, route := range routes {
+		if d, ok := route["redirect"].(object); ok && d["host_redirect"] == nil && d["port_redirect"] == nil {
+			route["typed_per_filter_config"] = object{redirectFilter: object{
+				"@type":       typePrefix + "filters.http.lua.v3.LuaPerRoute",
+				"source_code": object{"inline_string": stripRedirectPort},
+			}}
+		}
+	}
 	return object{"name": s.host, "domains": []string{s.host}, "routes": routes}
 }
 
 const typePrefix = "type.googleapis.com/envoy.extensions."
+
+const redirectFilter = "envoy.filters.http.lua"
+const stripRedirectPort = `function envoy_on_request(handle)
+  local headers = handle:headers()
+  local host = headers:get(":authority")
+  headers:replace(":authority", (host:gsub(":%d+$", "")))
+end`
 
 const mutationFilter = "envoy.filters.http.header_mutation"
 const mutationType = typePrefix + "filters.http.header_mutation.v3.HeaderMutation"
@@ -156,6 +177,7 @@ func chain(hosts []object) object {
 		"stat_prefix": "ingress", "use_remote_address": true, "normalize_path": true,
 		"route_config": object{"name": "http", "ignore_port_in_host_matching": true, "validate_clusters": false, "virtual_hosts": hosts},
 		"http_filters": []object{
+			{"name": redirectFilter, "disabled": true, "typed_config": object{"@type": typePrefix + "filters.http.lua.v3.Lua", "clear_route_cache": false}},
 			{"name": mutationFilter, "typed_config": object{"@type": mutationType}},
 			{"name": "envoy.filters.http.router", "typed_config": object{"@type": typePrefix + "filters.http.router.v3.Router"}}},
 	}
@@ -251,26 +273,42 @@ func (m machine) snapshot(node string) (*cache.Snapshot, error) {
 
 func (r *reconciler) publish(ctx context.Context, nodes map[string]machine) error {
 	// A connected node that lost its last route must receive explicit empty lists.
-	for _, name := range append(r.cache.GetStatusKeys(), r.previous...) {
+	for _, name := range slices.AppendSeq(r.cache.GetStatusKeys(), maps.Keys(r.previous)) {
 		if nodes[name] == nil {
 			nodes[name] = machine{}
 		}
 	}
-	r.previous = slices.Collect(maps.Keys(nodes))
+	return r.publishMachines(ctx, nodes)
+}
+
+func (r *reconciler) publishMachines(ctx context.Context, nodes map[string]machine) error {
+	if r.previous == nil {
+		r.previous = map[string]machine{}
+		r.pending = map[string]machine{}
+	}
+	var failures error
 	for name, m := range nodes {
 		snapshot, err := m.snapshot(name)
 		if err != nil {
-			return err
-		}
-		old, _ := r.cache.GetSnapshot(name)
-		if old != nil && old.GetVersion(xds.ListenerType) == snapshot.GetVersion(xds.ListenerType) {
+			failures = errors.Join(failures, fmt.Errorf("build snapshot for %s: %w", name, err))
 			continue
 		}
-		if err = r.cache.SetSnapshot(ctx, name, snapshot); err != nil {
-			return err
+		// SetSnapshot stores the new version before it notifies watches. Track
+		// the corresponding grants even if notification returns an error.
+		r.previous[name] = m
+		_, retry := r.pending[name]
+		old, _ := r.cache.GetSnapshot(name)
+		if !retry && old != nil && old.GetVersion(xds.ListenerType) == snapshot.GetVersion(xds.ListenerType) {
+			continue
 		}
+		if err := r.cache.SetSnapshot(ctx, name, snapshot); err != nil {
+			r.pending[name] = m
+			failures = errors.Join(failures, fmt.Errorf("publish snapshot for %s: %w", name, err))
+			continue
+		}
+		delete(r.pending, name)
 	}
-	return nil
+	return failures
 }
 
 // Track ACKs only for the lifetime of the authenticated stream. A reconnect

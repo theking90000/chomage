@@ -147,14 +147,11 @@ func (s site) redirectAction(prefix string, d *gw.HTTPRequestRedirectFilter) obj
 	}
 	host := string(ptr.Deref(d.Hostname, gw.PreciseHostname(s.host)))
 	port := ptr.Deref(d.Port, standard)
-	if strings.HasPrefix(host, "*.") {
-		// Keep the concrete request hostname and override its port.
-		action["port_redirect"] = port
-	} else {
+	if !strings.HasPrefix(host, "*.") {
 		action["host_redirect"] = host
-		if port != standard {
-			action["port_redirect"] = port
-		}
+	}
+	if port != standard {
+		action["port_redirect"] = port
 	}
 	if d.Path != nil && d.Path.Type == gw.FullPathHTTPPathModifier {
 		action["path_redirect"] = *d.Path.ReplaceFullPath

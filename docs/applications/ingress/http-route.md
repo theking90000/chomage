@@ -40,8 +40,9 @@ certificate, see [ReferenceGrant](reference-grant.md).
 ## Routing rules
 
 This implementation supports one whole Gateway per route, explicit hostnames
-(including leftmost wildcards), Exact and PathPrefix matches and weighted
-same-namespace TCP Service references with numeric Service ports. Put all
+(including leftmost wildcards), HTTP request matches and weighted
+TCP Service references with numeric Service ports. A Service in another
+namespace requires a ReferenceGrant in that namespace. Put all
 paths for one host in one route. The oldest claim wins, with namespace/name
 breaking ties. Each Gateway reserves one HTTP listener and supports up to
 63 HTTPS hostnames. Unsupported matches or filters prevent backend routing.
@@ -72,6 +73,10 @@ Header modifiers can set, add or remove headers. A hostname rewrite keeps
 the selected Service. Redirects can change the scheme, hostname, port or
 path. The default status is 302. Other supported codes are 301, 303, 307
 and 308.
+
+Redirects omit standard HTTP and HTTPS ports. A wildcard redirect keeps
+the request hostname and ignores any client-supplied port. Explicit
+nonstandard destination ports are preserved.
 
 Use one action per header name, ignoring case. To change the request Host,
 use `urlRewrite.hostname`. Both path filters preserve query strings.

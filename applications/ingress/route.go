@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"net/netip"
 	"regexp"
@@ -54,6 +55,46 @@ func addresses(edge *u.Unstructured, now time.Time) []address {
 		}
 	}
 	return result
+}
+
+type serviceRef struct {
+	source, target string
+	name           gw.ObjectName
+}
+
+var errRefNotPermitted = errors.New("HTTPRoute Service reference not permitted")
+
+// Only the target namespace can authorize the reference. Check before
+// looking up the Service or its endpoints, so denial reveals neither.
+func (r *reconciler) authorizeService(ctx context.Context, source, target string, name gw.ObjectName) error {
+	if source == target {
+		return nil
+	}
+	list, err := r.client.Resource(grants).Namespace(target).List(ctx, meta.ListOptions{})
+	if err != nil {
+		return fmt.Errorf("list ReferenceGrants in %s: %w", target, err)
+	}
+	for i := range list.Items {
+		obj := &list.Items[i]
+		if obj.GetDeletionTimestamp() != nil {
+			continue
+		}
+		var grant gw.ReferenceGrant
+		if err := convert.FromUnstructured(obj.Object, &grant); err != nil {
+			return err
+		}
+		for _, from := range grant.Spec.From {
+			if from.Group != group || from.Kind != "HTTPRoute" || string(from.Namespace) != source {
+				continue
+			}
+			for _, to := range grant.Spec.To {
+				if to.Group == "" && to.Kind == "Service" && (to.Name == nil || *to.Name == name) {
+					return nil
+				}
+			}
+		}
+	}
+	return fmt.Errorf("%w: %s/%s", errRefNotPermitted, target, name)
 }
 
 func (r *reconciler) backend(ctx context.Context, namespace string, ref gw.HTTPBackendRef) (backend, error) {
@@ -282,7 +323,7 @@ func supported(route *gw.HTTPRoute) bool {
 		}
 		active := len(spec.BackendRefs) == 0 // supportedFilters requires a redirect in this case
 		for _, ref := range spec.BackendRefs {
-			if ptr.Deref(ref.Group, "") != "" || ptr.Deref(ref.Kind, "Service") != "Service" || string(ptr.Deref(ref.Namespace, gw.Namespace(route.Namespace))) != route.Namespace || ref.Port == nil {
+			if ptr.Deref(ref.Group, "") != "" || ptr.Deref(ref.Kind, "Service") != "Service" || (ref.Namespace != nil && *ref.Namespace == "") || ref.Port == nil {
 				return false
 			}
 			active = active || ptr.Deref(ref.Weight, 1) > 0
@@ -310,17 +351,25 @@ func (r *reconciler) rules(ctx context.Context, route *gw.HTTPRoute) ([]rule, er
 		entry := rule{filters: spec.Filters, timeout: timeout, backendTimeout: backendTimeout}
 		for _, ref := range spec.BackendRefs {
 			weight := ptr.Deref(ref.Weight, 1)
-			if weight == 0 {
-				continue
+			target := string(ptr.Deref(ref.Namespace, gw.Namespace(route.Namespace)))
+			err := r.authorizeService(ctx, route.Namespace, target, ref.Name)
+			var b backend
+			if err == nil && weight > 0 {
+				b, err = r.backend(ctx, target, ref)
+				if err == nil && target != route.Namespace {
+					b.grant = &serviceRef{route.Namespace, target, ref.Name}
+				}
 			}
-			b, err := r.backend(ctx, route.Namespace, ref)
 			if err != nil {
 				if transientAPIError(err) {
 					return nil, err
 				}
 				// Preserve this backend's weight without forwarding it to a healthy peer.
-				issue = err
+				issue = errors.Join(issue, err)
 				b = backend{name: invalidBackend}
+			}
+			if weight == 0 {
+				continue
 			}
 			b.filters = ref.Filters
 			entry.backends = append(entry.backends, b)
