@@ -1,0 +1,4 @@
+apiVersion: v2
+name: storage
+description: Local persistent volumes backed by Chomage StoragePools
+version: 0.1.0

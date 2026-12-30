@@ -226,6 +226,13 @@ func testPoolLifecycle(t *testing.T, system bool) {
 	o := get()
 	now := meta.Now()
 	o.SetDeletionTimestamp(&now)
+	o.SetFinalizers([]string{finalizer, "storage.chomage.dev/consumer-example"})
+	if _, err := api.Update(ctx, o, meta.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	step("PoolInUse", 1)
+	o = get()
+	o.SetFinalizers([]string{finalizer})
 	if _, err := api.Update(ctx, o, meta.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
