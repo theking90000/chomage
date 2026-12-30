@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -106,24 +107,54 @@ func TestLifecycle(t *testing.T) {
 	}
 	destination := request("PersistentVolumeClaim", "recovered", fields{})
 	destination.SetAPIVersion("v1")
+	destination.SetUID("claim-uid")
 	create(volumes, destination)
 	create(restores, request("Restore", "recover", fields{"repository": "primary", "snapshot": snap, "destination": "recovered"}))
 	pass()
-	restore := get(jobs, "backup-recover")
+	restore := get(jobs, "restore-claim-uid")
+	// The first Job has no Pod yet. A competing request must still wait.
+	other := request("Restore", "other", fields{"repository": "primary", "snapshot": strings.Repeat("b", 64), "destination": "recovered"})
+	waiting, err := c.observe(ctx, restores, other, nil)
+	if err != nil || waiting["reason"] != "DestinationInUse" || waiting["jobUID"] != nil {
+		t.Fatal(waiting, err)
+	}
+	if !meta.IsControlledBy(get(jobs, restore.GetName()), get(restores, "recover")) {
+		t.Fatal("competing restore replaced the worker")
+	}
 	spec = restore.Object["spec"].(fields)["template"].(fields)["spec"].(fields)
 	target := spec["volumes"].([]any)[2].(fields)["persistentVolumeClaim"].(fields)
 	if target["readOnly"] == true || target["claimName"] != "recovered" {
 		t.Fatal(target)
 	}
 	finish(restore, report{Reason: "Completed", Snapshot: snap, BytesProcessed: 125, FilesProcessed: 2}, false)
-	// Simulate UID assignment by the API server.
+	// Recover a worker after restart between Job creation and status update.
 	operation := get(restores, "recover")
-	operation.Object["status"].(fields)["jobUID"] = string(restore.GetUID())
+	delete(operation.Object, "status")
 	update(restores, operation)
 	pass()
 	result := get(restores, "recover").Object["status"].(fields)
 	if result["phase"] != "Succeeded" || result["snapshot"] != snap || result["filesProcessed"] != int64(2) {
 		t.Fatal(result)
+	}
+	get(jobs, restore.GetName()) // Persist the report before deleting the Job.
+	pass()
+	if _, err := c.api(jobs).Get(ctx, restore.GetName(), meta.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Fatal("restore worker still present", err)
+	}
+	if _, reason, err := c.restoreJobName(ctx, "recovered"); err != nil || reason != "DestinationInUse" {
+		t.Fatal("previous worker Pod still exists", reason, err)
+	}
+	if err := c.api(pods).Delete(ctx, restore.GetName(), meta.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	// A later request can acquire the name before the first cleanup rechecks it.
+	next, err := c.observe(ctx, restores, other, nil)
+	if err != nil || next["jobName"] != restore.GetName() {
+		t.Fatal(next, err)
+	}
+	pass()
+	if !meta.IsControlledBy(get(jobs, restore.GetName()), other) || field(get(restores, "recover"), "status", "cleanup") != "Complete" {
+		t.Fatal("previous restore interfered with next owner")
 	}
 	client.ClearActions()
 	pass()
@@ -141,7 +172,7 @@ func TestOccupiedRestore(t *testing.T) {
 	pod.SetAPIVersion("v1")
 	client := fake.NewSimpleDynamicClient(runtime.NewScheme(), pvc, pod)
 	c := reconciler{client, "test", "image"}
-	if reason, err := c.checkDestination(t.Context(), "photos"); reason != "DestinationInUse" || err != nil {
+	if _, reason, err := c.restoreJobName(t.Context(), "photos"); reason != "DestinationInUse" || err != nil {
 		t.Fatal(reason, err)
 	}
 }

@@ -47,7 +47,7 @@ delivery there automatically. No namespace-specific installation is needed.
 
 Use this version in a trusted cluster. There is no per-repository access
 policy. The controller can read PVs, PVCs and Secrets, list Pods,
-and create Secrets and Jobs across namespaces. Temporary claim support
+create Secrets, and create and delete Jobs across namespaces. Temporary claim support
 also grants it PVC creation and deletion, PV patch access to release its
 own binding, and Backup patch access for cleanup finalizers. A user who can submit Backup or
 Restore requests can select any repository. Users able to read Secrets or
@@ -221,6 +221,11 @@ of 100% can precede verification. Check the resource status for the final
 outcome.
 
 ## Read the result
+
+For Restores and Backups using temporary claims, the controller saves the
+result before removing the worker Job and its Pods. Stream logs during the
+operation if you need to keep them. A later Restore of the same claim reuses
+the Job name, so use `status.jobUID` to distinguish runs.
 
 Check `status.phase`, `reason`, `warnings`, `jobName` and `podName`.
 For pending operations, check PVC binding, Pod events and repository

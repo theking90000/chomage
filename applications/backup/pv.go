@@ -165,6 +165,13 @@ func (c reconciler) cleanup(ctx context.Context, o *object, s fields) (base.Resu
 		return pending, c.finalizer(ctx, o, false)
 	}
 	name := tempName(o)
+	done, err := c.removeWorker(ctx, o, name)
+	if err != nil {
+		return base.Result{}, err
+	}
+	if !done {
+		return save("WaitingForWorkerDeletion")
+	}
 	pvc, err := c.api(volumes).Get(ctx, name, meta.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		pvc = nil

@@ -27,6 +27,11 @@ All fields are required and immutable. None have defaults.
 | `snapshot` | string | Full ID from a successful Backup or `restic snapshots --json`. Supply exactly 64 lowercase hexadecimal characters. |
 | `destination` | string | Name of an existing empty filesystem PersistentVolumeClaim, up to 253 characters. |
 
+The Job name includes the destination PVC UID. Only one Restore at a time
+can reserve that claim. Other requests wait with `DestinationInUse` until
+the Job is removed. After saving the result and removing the worker,
+the controller reports `status.cleanup: Complete`.
+
 Keep workloads off the destination until verification succeeds. The controller
 checks for active Pods before starting the Job. This check cannot prevent
 a new writer from starting later. The worker checks for an empty directory
@@ -40,7 +45,7 @@ kubectl -n photos get restores.backup.chomage.dev recover-library -o yaml
 
 | Status | Action |
 | --- | --- |
-| `Pending` | Check repository readiness and claim availability. For `DestinationInUse`, stop the Pods using the claim. |
+| `Pending` | Check repository readiness and claim availability. For `DestinationInUse`, wait for the other Restore to finish or stop other workloads using the claim. |
 | `Running` | [Follow progress](README.md#follow-progress) while Restic restores and verifies files. |
 | `Succeeded` | Confirm `status.snapshot`, `filesProcessed` and `bytesProcessed` before attaching the workload. |
 | `Failed` | Inspect `status.reason`, `warnings` and the [Job details](README.md#read-the-result). Even a `lost+found` directory triggers `DestinationNotEmpty`. |

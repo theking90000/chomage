@@ -47,12 +47,12 @@ func TestIneligiblePVFailsWithoutWrites(t *testing.T) {
 }
 
 func TestTemporaryClaim(t *testing.T) {
-	for _, terminal := range []string{"Succeeded", "Failed", "Rebound"} {
+	for _, terminal := range []string{"Succeeded", "Failed", "Rebound", "Cancelled"} {
 		t.Run(terminal, func(t *testing.T) {
 			ctx := t.Context()
 			pv := availablePV()
 			o := request("Backup", "copy", fields{"source": "photos"})
-			client := fake.NewSimpleDynamicClient(runtime.NewScheme(), pv, o)
+			client := fake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[resource]string{pods: "PodList"}, pv, o)
 			c := reconciler{client, "test", "image"}
 			get := func(r resource, name string) *object {
 				t.Helper()
@@ -107,6 +107,27 @@ func TestTemporaryClaim(t *testing.T) {
 			if terminal == "Failed" {
 				s["phase"] = "Failed"
 			}
+			job := request("Job", tempName(o), fields{})
+			job.SetAPIVersion("batch/v1")
+			job.SetOwnerReferences([]meta.OwnerReference{owner(o)})
+			if _, err := c.api(jobs).Create(ctx, job, meta.CreateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			pod := request("Pod", "worker", fields{})
+			pod.SetAPIVersion("v1")
+			pod.SetOwnerReferences([]meta.OwnerReference{owner(job)})
+			pod.SetLabels(map[string]string{"batch.kubernetes.io/job-name": job.GetName()})
+			pod.Object["status"] = fields{"phase": "Succeeded"}
+			s["jobUID"] = string(job.GetUID())
+			if terminal == "Cancelled" {
+				now := meta.Now()
+				o.SetDeletionTimestamp(&now)
+				s["phase"] = "Running"
+				pod.Object["status"] = fields{"phase": "Running"}
+			}
+			if _, err := c.api(pods).Create(ctx, pod, meta.CreateOptions{}); err != nil {
+				t.Fatal(err)
+			}
 			if _, err := c.api(backups).UpdateStatus(ctx, o, meta.UpdateOptions{}); err != nil {
 				t.Fatal(err)
 			}
@@ -115,6 +136,16 @@ func TestTemporaryClaim(t *testing.T) {
 				if _, err := c.sync(ctx, backups, get(backups, "copy")); err != nil {
 					t.Fatal(err)
 				}
+			}
+			pass()
+			if _, err := c.api(jobs).Get(ctx, job.GetName(), meta.GetOptions{}); !apierrors.IsNotFound(err) {
+				t.Fatal("worker still present", err)
+			}
+			get(volumes, tempName(o))
+			pass() // The fake client leaves the Pod behind after Job deletion.
+			get(volumes, tempName(o))
+			if err := c.api(pods).Delete(ctx, pod.GetName(), meta.DeleteOptions{}); err != nil {
+				t.Fatal(err)
 			}
 			pass()
 			if _, err := c.api(volumes).Get(ctx, pvc.GetName(), meta.GetOptions{}); !apierrors.IsNotFound(err) {

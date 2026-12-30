@@ -55,6 +55,7 @@ spec:
                 reason: {type: string}
                 jobName: {type: string}
                 jobUID: {type: string}
+                cleanup: {type: string}
                 podName: {type: string}
                 startedAt: {type: string, format: date-time}
                 completedAt: {type: string, format: date-time}

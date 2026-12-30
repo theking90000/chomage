@@ -39,7 +39,8 @@ mounts the selected claim read-only in the backup Job.
 Stopping an application Pod normally leaves its PVC bound. Backup can reuse
 that claim even when no Pod has it mounted.
 
-After success or failure, the controller deletes its temporary PVC and
+After success or failure, the controller saves the result, deletes the worker
+Job and waits for its Pods to disappear. It then deletes its temporary PVC and
 waits for Kubernetes to release the PV. It clears only the binding that
 matches the recorded PV and temporary PVC identities. This lets Kubernetes
 make the volume available for later claims. A finalizer also requests

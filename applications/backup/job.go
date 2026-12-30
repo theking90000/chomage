@@ -13,38 +13,109 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 )
 
+const restoreLabel = "backup.chomage.dev/restore-uid"
 const jobLabel = "backup.chomage.dev/worker"
 
-func (c reconciler) checkDestination(ctx context.Context, destination string) (string, error) {
+func (c reconciler) findWorker(ctx context.Context, o *object) (*object, error) {
+	name := tempName(o)
+	if o.GetKind() == "Restore" {
+		name = field(o, "status", "jobName")
+		if name == "" {
+			// Recover a create that succeeded before status was written, even
+			// if the claim has since been replaced or the repository is offline.
+			list, err := c.api(jobs).List(ctx, meta.ListOptions{LabelSelector: restoreLabel + "=" + string(o.GetUID())})
+			if err != nil {
+				return nil, err
+			}
+			for i := range list.Items {
+				if meta.IsControlledBy(&list.Items[i], o) {
+					return &list.Items[i], nil
+				}
+			}
+			return nil, nil
+		}
+	}
+	job, err := c.api(jobs).Get(ctx, name, meta.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return nil, nil
+	}
+	return job, err
+}
+
+// Job creation reserves the destination before any worker Pod exists.
+func (c reconciler) restoreJobName(ctx context.Context, destination string) (string, string, error) {
 	pvc, err := c.api(volumes).Get(ctx, destination, meta.GetOptions{})
 	if apierrors.IsNotFound(err) {
-		return "ClaimMissing", nil
+		return "", "ClaimMissing", nil
 	}
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if pvc.GetDeletionTimestamp() != nil || field(pvc, "spec", "volumeMode") == "Block" {
-		return "ClaimUnavailable", nil
+		return "", "ClaimUnavailable", nil
 	}
+	name := "restore-" + string(pvc.GetUID())
 	list, err := c.api(pods).List(ctx, meta.ListOptions{})
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	for _, p := range list.Items {
+		// A background deletion can leave Pods behind after the Job is gone.
+		if ref := meta.GetControllerOf(&p); ref != nil && ref.Kind == "Job" && ref.Name == name {
+			return "", "DestinationInUse", nil
+		}
 		var pod core.Pod
 		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(p.Object, &pod); err != nil {
-			return "", err
+			return "", "", err
 		}
 		if pod.Status.Phase == core.PodSucceeded || pod.Status.Phase == core.PodFailed {
 			continue
 		}
 		for _, v := range pod.Spec.Volumes {
 			if v.PersistentVolumeClaim != nil && v.PersistentVolumeClaim.ClaimName == destination {
-				return "DestinationInUse", nil
+				return "", "DestinationInUse", nil
 			}
 		}
 	}
-	return "", nil
+	return name, "", nil
+}
+
+// Only remove this request's worker. A later Restore can reuse the Job name.
+// Foreground deletion keeps the name reserved while Kubernetes collects Pods.
+func (c reconciler) removeWorker(ctx context.Context, o *object, name string) (bool, error) {
+	expected := field(o, "status", "jobUID")
+	job, err := c.api(jobs).Get(ctx, name, meta.GetOptions{})
+	if err == nil {
+		uid := job.GetUID()
+		if meta.IsControlledBy(job, o) && (expected == "" || expected == string(uid)) {
+			if job.GetDeletionTimestamp() == nil {
+				err = c.api(jobs).Delete(ctx, name, meta.DeleteOptions{
+					PropagationPolicy: new(meta.DeletePropagationForeground),
+					Preconditions:     &meta.Preconditions{UID: &uid},
+				})
+				if apierrors.IsNotFound(err) {
+					err = nil
+				}
+			}
+			return false, err
+		}
+	} else if !apierrors.IsNotFound(err) {
+		return false, err
+	}
+
+	// A Job may also have been deleted in the background. Even completed
+	// Pods can keep PVC protection active until their objects disappear.
+	list, err := c.api(pods).List(ctx, meta.ListOptions{LabelSelector: "batch.kubernetes.io/job-name=" + name})
+	if err != nil {
+		return false, err
+	}
+	for i := range list.Items {
+		ref := meta.GetControllerOf(&list.Items[i])
+		if ref != nil && ref.Kind == "Job" && ref.Name == name && (expected == "" || string(ref.UID) == expected) {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 func (c reconciler) newJob(name string, o, repo *object, secret, claimName string) (*object, error) {
@@ -87,6 +158,9 @@ func (c reconciler) newJob(name string, o, repo *object, secret, claimName strin
 			SecurityContext: &core.PodSecurityContext{SeccompProfile: &core.SeccompProfile{Type: core.SeccompProfileTypeRuntimeDefault}},
 			Containers:      []core.Container{container}, Volumes: mounts,
 		}}},
+	}
+	if o.GetKind() == "Restore" {
+		job.Labels[restoreLabel] = string(o.GetUID())
 	}
 	m, err := runtime.DefaultUnstructuredConverter.ToUnstructured(&job)
 	return &object{Object: m}, err
