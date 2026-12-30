@@ -366,7 +366,7 @@ func (p *pass) run() (base.Result, error) {
 			return blocked, err
 		}
 	}
-	p.wanted[bindings] = map[string]bool{}
+	p.retainBindings = map[string]object{}
 	hosts := map[string][]string{}
 	sites := map[string][]site{}
 	for _, host := range slices.Sorted(maps.Keys(groups)) {
@@ -377,7 +377,7 @@ func (p *pass) run() (base.Result, error) {
 			// Keep the existing DNS request during Gateway replacement. Do not
 			// create new records pointing at an unavailable Gateway.
 			if first.rejected == "GatewayUnavailable" && first.dns() {
-				p.wanted[bindings][hostnameID(host)] = true
+				p.retainBindings[hostnameID(host)] = object{"name": host, "edge": edge}
 			}
 			continue
 		}

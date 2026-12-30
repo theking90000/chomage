@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	cache "github.com/envoyproxy/go-control-plane/pkg/cache/v3"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	u "k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -229,6 +230,12 @@ func TestGatewayReplacementPreservesClaim(t *testing.T) {
 		_, err := r.Reconcile(ctx)
 		check(t, err)
 		obj, err := c.Resource(bindings).Get(ctx, hostnameID(host), meta.GetOptions{})
+		if want == "" {
+			if !apierrors.IsNotFound(err) {
+				t.Fatalf("expected old binding withdrawn, got %v", err)
+			}
+			return
+		}
 		check(t, err)
 		if got, _, _ := u.NestedString(obj.Object, "spec", "edge"); got != want {
 			t.Fatalf("DNSBinding points at %s, want %s", got, want)
@@ -241,19 +248,27 @@ func TestGatewayReplacementPreservesClaim(t *testing.T) {
 	}
 	run("a-private")
 	gwAPI := c.Resource(gateways).Namespace(ns)
-	gateway, err := gwAPI.Get(ctx, "a-private", meta.GetOptions{})
-	check(t, err)
-	now := meta.Now()
-	gateway.SetDeletionTimestamp(&now)
-	_, err = gwAPI.Update(ctx, gateway, meta.UpdateOptions{})
-	check(t, err)
+	terminate := func(edge string) {
+		t.Helper()
+		gateway, err := gwAPI.Get(ctx, edge, meta.GetOptions{})
+		check(t, err)
+		now := meta.Now()
+		gateway.SetDeletionTimestamp(&now)
+		_, err = gwAPI.Update(ctx, gateway, meta.UpdateOptions{})
+		check(t, err)
+	}
+	terminate("a-private")
 	run("a-private")
 	first, err := api.Get(ctx, "a-private", meta.GetOptions{})
 	check(t, err)
 	checkRejected(t, first, "GatewayUnavailable")
 	check(t, gwAPI.Delete(ctx, "a-private", meta.DeleteOptions{}))
 	run("a-private")
+	// A replacement on a different Edge must not keep the previous binding.
+	terminate("b-public")
 	check(t, api.Delete(ctx, "a-private", meta.DeleteOptions{}))
+	run("")
+	check(t, gwAPI.Delete(ctx, "b-public", meta.DeleteOptions{}))
 	run("b-public")
 }
 
