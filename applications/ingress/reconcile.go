@@ -24,6 +24,7 @@ type attachment struct {
 	item                                       *u.Unstructured
 	route                                      gw.HTTPRoute
 	parent                                     object
+	rules                                      []rule
 	edge                                       string
 	rejected, backendIssue, dnsIssue, tlsIssue string
 }
@@ -66,12 +67,10 @@ func (p *pass) attachments(edges map[string][]address) ([]*attachment, error) {
 	if err != nil {
 		return nil, err
 	}
-	// A deterministic first claim prevents a new route taking over an existing host.
+	// This is also the tie-break order for equally specific matches.
 	slices.SortFunc(list.Items, func(a, b u.Unstructured) int {
 		return cmp.Or(a.GetCreationTimestamp().Time.Compare(b.GetCreationTimestamp().Time), cmp.Compare(a.GetNamespace()+"/"+a.GetName(), b.GetNamespace()+"/"+b.GetName()))
 	})
-	owners := map[string]bool{}
-	counts := map[string]int{}
 	var result []*attachment
 	for i := range list.Items {
 		a := &attachment{item: &list.Items[i]}
@@ -105,33 +104,58 @@ func (p *pass) attachments(edges map[string][]address) ([]*attachment, error) {
 				a.rejected = "UnsupportedValue"
 			}
 		}
-		seen := map[gw.Hostname]bool{}
-		for _, host := range a.route.Spec.Hostnames {
-			if owners[string(host)] || seen[host] {
-				a.rejected = "HostnameConflict"
-			}
-			seen[host] = true
-			if a.https() && len(host) > 239 {
-				a.rejected = "UnsupportedValue"
-			}
-		}
-		if a.https() && counts[a.edge]+len(a.route.Spec.Hostnames) > 63 {
-			a.rejected = "TooManyListeners"
-		}
-		if a.rejected != "" {
-			continue
-		}
-		if a.https() {
-			counts[a.edge] += len(a.route.Spec.Hostnames)
-		}
-		for _, host := range a.route.Spec.Hostnames {
-			owners[string(host)] = true
-		}
 	}
 	return result, nil
 }
 
 func (a *attachment) https() bool { return a.route.Annotations["ingress.chomage.dev/https"] != "false" }
+func (a *attachment) dns() bool   { return a.route.Annotations["ingress.chomage.dev/dns"] != "false" }
+
+// The first accepted route sets the Edge and publication policy for a hostname.
+// Admit all names of a route together so a rejected route reserves nothing.
+func groupHosts(attachments []*attachment) map[string][]*attachment {
+	groups := map[string][]*attachment{}
+	counts := map[string]int{}
+	for _, a := range attachments {
+		if a.parent == nil || a.rejected != "" {
+			continue
+		}
+		seen := map[gw.Hostname]bool{}
+		added := 0
+		for _, host := range a.route.Spec.Hostnames {
+			if seen[host] {
+				a.rejected = "HostnameConflict"
+				break
+			}
+			seen[host] = true
+			if a.https() && len(host) > 239 {
+				a.rejected = "UnsupportedValue"
+				break
+			}
+			if members := groups[string(host)]; len(members) > 0 {
+				first := members[0]
+				if first.edge != a.edge || first.dns() != a.dns() || first.https() != a.https() {
+					a.rejected = "HostnameConflict"
+					break
+				}
+			} else if a.https() {
+				added++
+			}
+		}
+		if a.rejected != "" {
+			continue
+		}
+		if counts[a.edge]+added > 63 {
+			a.rejected = "TooManyListeners"
+			continue
+		}
+		counts[a.edge] += added
+		for _, host := range a.route.Spec.Hostnames {
+			groups[string(host)] = append(groups[string(host)], a)
+		}
+	}
+	return groups
+}
 
 // Retry incomplete observations before publishing or pruning. Missing
 // objects and denied access still follow the normal withdrawal path.
@@ -142,11 +166,11 @@ func transientAPIError(err error) bool {
 		apierrors.IsTimeout(err) || apierrors.IsServerTimeout(err) || errors.As(err, &network)
 }
 
-func (p *pass) resolve(a *attachment, hosts map[string][]string) ([]site, error) {
+func (p *pass) resolveRules(a *attachment) error {
 	rules, err := p.rules(p, &a.route)
 	if err != nil {
 		if transientAPIError(err) {
-			return nil, err
+			return err
 		}
 		log.Printf("HTTPRoute %s/%s: %v", a.route.Namespace, a.route.Name, err)
 		a.backendIssue = "BackendUnavailable"
@@ -154,40 +178,53 @@ func (p *pass) resolve(a *attachment, hosts map[string][]string) ([]site, error)
 			a.backendIssue = "RefNotPermitted"
 		}
 	}
-	var result []site
-	for _, h := range a.route.Spec.Hostnames {
-		host := string(h)
-		s := site{host: host, rules: rules, tls: a.https()}
-		if a.route.Annotations["ingress.chomage.dev/dns"] != "false" {
-			binding, err := p.ensure(bindings, "DNSBinding", hostnameID(host), object{"name": host, "edge": a.edge})
-			if err != nil {
-				if transientAPIError(err) {
-					p.retry = errors.Join(p.retry, err)
-				}
-				log.Printf("DNSBinding for %s: %v", host, err)
-				a.dnsIssue = "DNSUnavailable"
-			} else if !current(binding, "Published") {
-				a.dnsIssue = "PublicationPending"
-			}
+	a.rules = rules
+	return nil
+}
+
+// Resolve DNS and TLS once per hostname. Service access and backend errors
+// stay with the HTTPRoute that declared each rule.
+func (p *pass) resolveHost(host string, members []*attachment) (site, error) {
+	first := members[0]
+	s := site{host: host, tls: first.https(), rules: first.rules}
+	if len(members) > 1 {
+		// A route may also serve other hostnames. Keep its own rules intact.
+		s.rules = slices.Clip(s.rules)
+		for _, a := range members[1:] {
+			s.rules = append(s.rules, a.rules...)
 		}
-		if s.tls {
-			hosts[a.edge] = append(hosts[a.edge], host)
-			if err := p.certificate(&s); err != nil {
-				if transientAPIError(err) {
-					return nil, err
-				}
-				log.Print(err)
-				a.tlsIssue = "CertificateUnavailable"
-				if errors.Is(err, errAmbiguous) {
-					a.tlsIssue = "AmbiguousCertificate"
-				}
+		sortRules(s.rules)
+	}
+	var dnsIssue, tlsIssue string
+	if first.dns() {
+		binding, err := p.ensure(bindings, "DNSBinding", hostnameID(host), object{"name": host, "edge": first.edge})
+		if err != nil {
+			if transientAPIError(err) {
+				p.retry = errors.Join(p.retry, err)
 			}
-		}
-		if len(rules) > 0 {
-			result = append(result, s)
+			log.Printf("DNSBinding for %s: %v", host, err)
+			dnsIssue = "DNSUnavailable"
+		} else if !current(binding, "Published") {
+			dnsIssue = "PublicationPending"
 		}
 	}
-	return result, nil
+	if s.tls {
+		if err := p.certificate(&s); err != nil {
+			if transientAPIError(err) {
+				return site{}, err
+			}
+			log.Print(err)
+			tlsIssue = "CertificateUnavailable"
+			if errors.Is(err, errAmbiguous) {
+				tlsIssue = "AmbiguousCertificate"
+			}
+		}
+	}
+	for _, a := range members {
+		a.dnsIssue = cmp.Or(a.dnsIssue, dnsIssue)
+		a.tlsIssue = cmp.Or(a.tlsIssue, tlsIssue)
+	}
+	return s, nil
 }
 
 func (r *reconciler) Reconcile(ctx context.Context) (base.Result, error) {
@@ -297,18 +334,33 @@ func (p *pass) run() (base.Result, error) {
 		}
 	}
 	p.tlsIndex = p.discoverCertificates(existing)
-	hosts := map[string][]string{}
-	sites := map[string][]site{}
 	for _, a := range attachments {
 		if unavailable[a.edge] {
 			a.rejected = "GatewayUnavailable"
 		}
+	}
+	groups := groupHosts(attachments)
+	for _, a := range attachments {
 		if a.parent != nil && a.rejected == "" {
-			resolved, err := p.resolve(a, hosts)
-			if err != nil {
+			if err := p.resolveRules(a); err != nil {
 				return blocked, err
 			}
-			sites[a.edge] = append(sites[a.edge], resolved...)
+		}
+	}
+	hosts := map[string][]string{}
+	sites := map[string][]site{}
+	for _, host := range slices.Sorted(maps.Keys(groups)) {
+		members := groups[host]
+		edge := members[0].edge
+		s, err := p.resolveHost(host, members)
+		if err != nil {
+			return blocked, err
+		}
+		if s.tls {
+			hosts[edge] = append(hosts[edge], host)
+		}
+		if len(s.rules) > 0 {
+			sites[edge] = append(sites[edge], s)
 		}
 	}
 	nodes := map[string]machine{}
@@ -317,7 +369,6 @@ func (p *pass) run() (base.Result, error) {
 	p.wanted[firewallRules] = map[string]bool{}
 	managed := map[string]*u.Unstructured{}
 	for _, edge := range slices.Sorted(maps.Keys(topology)) {
-		slices.Sort(hosts[edge])
 		gateway, err := p.ensure(gateways, "Gateway", edge, gatewaySpec(hosts[edge], p.tlsIndex.selected))
 		if err != nil {
 			if transientAPIError(err) {

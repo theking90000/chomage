@@ -35,9 +35,8 @@ func TestServiceReferenceGrants(t *testing.T) {
 		t.Helper()
 		c.ClearActions()
 		a := attachment{route: route}
-		sites, err := p.resolve(&a, map[string][]string{})
-		check(t, err)
-		r := sites[0].rules[0]
+		check(t, p.resolveRules(&a))
+		r := a.rules[0]
 		if r.backends[1].name != "apps/api/80" || r.weights[0] != 20 || r.weights[1] != 80 {
 			t.Fatal(r)
 		}

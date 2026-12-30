@@ -51,14 +51,35 @@ DNS-01 through Certs. For HTTP only, set `ingress.chomage.dev/https: "false"`.
 This implementation supports one whole Gateway per route, explicit hostnames
 (including leftmost wildcards), HTTP request matches and weighted
 TCP Service references with numeric Service ports. A Service in another
-namespace requires a ReferenceGrant in that namespace. Put all
-paths for one host in one route. The oldest claim wins, with namespace/name
-breaking ties. Each Gateway reserves one HTTP listener and supports up to
-63 HTTPS hostnames. Unsupported matches or filters prevent backend routing.
+namespace requires a ReferenceGrant in that namespace. Each Gateway
+reserves one HTTP listener and supports up to 63 distinct HTTPS hostnames.
+Unsupported matches or filters prevent backend routing.
 If a backend cannot be resolved, its share of traffic receives HTTP 500.
 Other backends keep their weights and unrelated paths continue routing.
 Use Service `internalTrafficPolicy: Local` to restrict forwarding to ready
 endpoints on the receiving node. Schedule the workload independently.
+
+## Share a hostname
+
+HTTPRoutes in any namespace can serve the same hostname when they select
+the same Edge and agree on DNS and HTTPS. Both settings default to enabled.
+For example, two routes can match `/git/prod` and `/git/dev` on
+`hooks.example.com` and rewrite each path to a different webhook. They
+share one DNSBinding, certificate selection and HTTPS listener. Each route
+keeps its own filters, backend permissions and ResolvedRefs condition.
+
+The oldest accepted route sets the Edge, DNS and HTTPS
+settings. A conflicting route gets `Accepted=False` with reason
+`HostnameConflict` for the whole route, including any other hostnames.
+Ingress evaluates matches across all compatible routes. Exact paths win,
+followed by longer non-root prefixes, regular expressions and the root
+fallback. Method, header and query specificity break further ties, then
+creation time, namespace/name and rule order.
+
+Before upgrading, review routes previously rejected for hostname conflicts.
+A compatible route can now serve traffic, including a more specific path
+under an existing prefix. Trust all route writers for the domains they
+can reach.
 
 ## Share a certificate
 
@@ -160,8 +181,10 @@ programs and checks every resolved member.
 Gateway Programmed tracks configuration acknowledgements from connected
 proxies on resolved members. Check HTTPRoute Accepted, ResolvedRefs,
 DNSReady and TLSReady separately. Missing optional APIs affect the
-corresponding route conditions. Removing a route withdraws its managed
-requests. DNS retains provider records on binding deletion. Check them
+corresponding route conditions. Removing one route preserves the hostname
+while other compatible routes remain. Removing the last route withdraws
+the managed DNS and certificate requests. DNS retains provider records
+on binding deletion. Check them
 and any retained TLS Secrets before reusing an address or removing Ingress.
 
 ## Removal

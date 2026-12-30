@@ -386,6 +386,12 @@ func (r *reconciler) rules(ctx context.Context, route *gw.HTTPRoute) ([]rule, er
 			rules = append(rules, matched)
 		}
 	}
+	sortRules(rules)
+	return rules, issue
+}
+
+// Preserve route creation order, namespace/name and declaration order on ties.
+func sortRules(rules []rule) {
 	slices.SortStableFunc(rules, func(a, b rule) int {
 		if a.exact != b.exact {
 			if a.exact {
@@ -405,7 +411,6 @@ func (r *reconciler) rules(ctx context.Context, route *gw.HTTPRoute) ([]rule, er
 		return cmp.Or(
 			len(b.headers)-len(a.headers), len(b.query)-len(a.query))
 	})
-	return rules, issue
 }
 
 // After exact matches, prefer longer non-root prefixes, then regular
