@@ -255,10 +255,16 @@ func (c reconciler) jobStatus(ctx context.Context, o, live *object, old fields) 
 			finished = &job.Status.Conditions[i]
 		}
 	}
-	// Once the ID is recorded, a completed check stays valid even after
-	// Kubernetes garbage-collects its Pod and termination message.
-	if o.GetKind() == "BackupRepository" && finished != nil && finished.Type == batch.JobComplete && repositoryReady(o) {
-		return fields{"phase": "Succeeded", "reason": "Completed", "repositoryID": expectedID(o)}, nil
+	// The Pod may be gone before the Job controller posts Complete. A
+	// replacement uses the same name, so only trust this exact Job's report.
+	if o.GetKind() == "BackupRepository" && job.UID != "" && string(job.UID) == field(o, "status", "verifiedJobUID") {
+		if id := field(o, "status", "repositoryID"); resticID.MatchString(id) {
+			s["repositoryID"] = id
+			if finished != nil && finished.Type == batch.JobComplete {
+				s["phase"], s["reason"] = "Succeeded", "Completed"
+				return s, nil
+			}
+		}
 	}
 	list, err := c.api(pods).List(ctx, meta.ListOptions{LabelSelector: "batch.kubernetes.io/job-name=" + job.Name})
 	if err != nil {

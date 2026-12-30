@@ -74,6 +74,14 @@ kubectl get backuprepositories.backup.chomage.dev primary -o jsonpath='{.status.
 Snapshot IDs identify individual backups. A pinned ID cannot be changed
 or removed from the same declaration.
 
+## Upgrade an existing installation
+
+Helm skips updates to definitions in `crds/` by default. Before upgrading
+the controller, apply the [BackupRepository definition](../../../applications/backup/chart/crds/backuprepositories.yaml)
+from the matching release so Kubernetes retains `status.verifiedJobUID`.
+If a previous check has already lost its Pod and has no saved Job UID,
+rotate the credential to trigger a fresh check.
+
 ## Verify access
 
 Wait for the `Ready` condition before submitting work. If the wait times
@@ -115,13 +123,16 @@ status:
 New Backup and Restore Jobs wait for `Ready=True` with `observedGeneration`
 matching `metadata.generation`. A change to the requested Secret in
 `chomage-system` or pinning the repository ID triggers another check.
-The controller uses one Job name per repository. It records the verified
-ID from a successful worker report even if Kubernetes has yet to mark the
-Job complete. Only a completed check with current inputs can set `Ready=True`.
-The controller waits for the old Job and its Pods to disappear before starting
-the replacement. During this transition, new operations
-wait for verification. `lastTransitionTime` changes only
-when the condition switches between `True`, `False` and `Unknown`.
+The controller uses one Job name per repository. If credentials rotate
+during the first check, the controller waits for the active worker to
+finish and saves its verified ID before retiring the Job. It waits for the
+old Job and Pods to disappear before starting the replacement.
+
+The controller saves `status.verifiedJobUID` with the verified ID. If the Pod
+disappears, only that exact Job can use the saved report. The Job must
+complete with current inputs before new operations can start.
+`lastTransitionTime` changes only when the condition switches between
+`True`, `False` and `Unknown`.
 
 After fixing a failed check, rotate the credential to trigger verification. Deleting the resource removes its owned Secrets and check Jobs.
 The external repository and its snapshots remain available.

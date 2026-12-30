@@ -6,6 +6,7 @@ import (
 	"time"
 
 	core "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/dynamic/fake"
@@ -295,4 +296,99 @@ func TestUnverifiedReportCannotSetIdentity(t *testing.T) {
 			t.Fatal("unexpected identity", id)
 		}
 	}
+}
+
+func newProbeFixture(t *testing.T) (reconciler, *object, *object) {
+	t.Helper()
+	ctx := t.Context()
+	repo := request("BackupRepository", "primary", fields{"initialize": true})
+	repo.SetNamespace("")
+	c := reconciler{fake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[resource]string{pods: "PodList"}), "system", "image"}
+	job, err := c.newJob("check-primary", repo, repo, "secret", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	job.SetUID("initial")
+	job.SetAnnotations(map[string]string{credentialVersion: "1"})
+	if _, err := c.api(jobs).Create(ctx, job, meta.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	return c, repo, job
+}
+
+func TestRotationWaitsForFirstWorkerReport(t *testing.T) {
+	ctx := t.Context()
+	c, repo, job := newProbeFixture(t)
+	pod := request("Pod", "verification", fields{})
+	pod.SetAPIVersion("v1")
+	pod.SetNamespace(c.namespace)
+	pod.SetOwnerReferences([]meta.OwnerReference{owner(job)})
+	pod.SetLabels(map[string]string{"batch.kubernetes.io/job-name": job.GetName()})
+	state := fields{"running": fields{}}
+	pod.Object["status"] = fields{"containerStatuses": []any{fields{"name": "restic", "state": state}}}
+	if _, err := c.api(pods).Create(ctx, pod, meta.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	observe := func() {
+		t.Helper()
+		result, err := c.observeProbe(ctx, repo, job.GetName(), map[string]string{credentialVersion: "2"})
+		if err != nil || result == nil {
+			t.Fatal(result, err)
+		}
+		repo.Object["status"] = repositoryStatus(repo, result)
+		if repositoryReady(repo) {
+			t.Fatal("obsolete worker authorized the new credential")
+		}
+	}
+	observe()
+	if _, err := c.api(jobs).Get(ctx, job.GetName(), meta.GetOptions{}); err != nil {
+		t.Fatal("deleted running worker", err)
+	}
+	delete(state, "running")
+	state["terminated"] = fields{"message": `{"reason":"Completed","repositoryID":"` + testID + `"}`}
+	if _, err := c.api(pods).UpdateStatus(ctx, pod, meta.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	observe()
+	if expectedID(repo) != testID {
+		t.Fatal("lost worker report")
+	}
+	if _, err := c.api(jobs).Get(ctx, job.GetName(), meta.GetOptions{}); err != nil {
+		t.Fatal("deleted Job before saving report", err)
+	}
+	observe()
+	if _, err := c.api(jobs).Get(ctx, job.GetName(), meta.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Fatal("obsolete Job was not retired", err)
+	}
+}
+
+func TestEarlyReportBelongsToOneJob(t *testing.T) {
+	ctx := t.Context()
+	c, repo, job := newProbeFixture(t)
+	completeProbe(t, c, job)
+	complete := job.Object["status"]
+	delete(job.Object, "status")
+	observe := func(want string) {
+		t.Helper()
+		result, err := c.jobStatus(ctx, repo, job, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		repo.Object["status"] = repositoryStatus(repo, result)
+		if readyCondition(repo)["status"] != want {
+			t.Fatal(repo)
+		}
+	}
+	observe("Unknown")
+	if field(repo, "status", "verifiedJobUID") != string(job.GetUID()) {
+		t.Fatal(repo)
+	}
+	if err := c.api(pods).Delete(ctx, "verification", meta.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	observe("Unknown")
+	job.Object["status"] = complete
+	observe("True")
+	job.SetUID("replacement")
+	observe("False")
 }

@@ -51,7 +51,13 @@ func (c reconciler) observeProbe(ctx context.Context, repo *object, name string,
 		}
 		id, _ := result["repositoryID"].(string)
 		if resticID.MatchString(id) {
-			return fields{"phase": "Pending", "reason": "ReplacingProbe", "repositoryID": id}, nil
+			result["phase"], result["reason"] = "Pending", "ReplacingProbe"
+			return result, nil
+		}
+		// A Pod can finish between the list and the Job delete. The Job's
+		// resourceVersion cannot protect a report written to a separate Pod.
+		if result["phase"] == "Running" || (result["phase"] == "Pending" && result["podName"] != nil) {
+			return result, nil
 		}
 	}
 	return status("Pending", "WaitingForWorkerDeletion"), c.deleteWorker(ctx, job)
@@ -136,6 +142,9 @@ func repositoryStatus(repo *object, check fields) fields {
 	}}}
 	if known != "" {
 		result["repositoryID"] = known
+		if uid, ok := check["jobUID"].(string); ok && uid != "" && check["repositoryID"] == known {
+			result["verifiedJobUID"] = uid
+		}
 	}
 	return result
 }
