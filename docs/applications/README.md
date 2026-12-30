@@ -23,6 +23,9 @@ See the [Edge resource](edge/edge.md) for member selectors and status.
 [Ingress](ingress/README.md) routes HTTP and HTTPS traffic from Edge addresses
 to Kubernetes Services through Envoy.
 
+[Backup](backup/README.md) saves a filesystem PVC to a Restic repository
+and restores a selected snapshot into an empty PVC.
+
 ## Install an application
 
 1. Choose a [Repository](../resources/packages.chomage.dev/package.md) for

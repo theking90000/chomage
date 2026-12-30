@@ -43,6 +43,7 @@ const groups = {
     application("dns"),
     application("certs"),
     application("ingress"),
+    application("backup"),
   ],
   "Resource API": [
     "docs/resources/README.md",

@@ -1,6 +1,8 @@
-# Back up and restore a volume
+# Backup
 
-Use one `Backup` per recovery point and one `Restore` per recovery attempt.
+Connect a [BackupRepository](backup-repository.md), then create one
+[Backup](backup.md) per recovery point and one [Restore](restore.md)
+per recovery attempt.
 Each operation runs a Kubernetes Job. This version supports existing Restic
 repositories on S3-compatible storage over HTTPS and filesystem PVCs.
 

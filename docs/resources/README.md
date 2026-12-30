@@ -15,6 +15,12 @@ Each resource describes one part of your installation. Use the same name to refe
 - [HTTPRoute](../applications/ingress/http-route.md) maps hostnames and paths to Services.
 - [ReferenceGrant](../applications/ingress/reference-grant.md) authorizes cross-namespace Secret references.
 
+[Backup](../applications/backup/README.md) provides three namespaced resources.
+
+- [BackupRepository](../applications/backup/backup-repository.md) connects to an existing Restic repository.
+- [Backup](../applications/backup/backup.md) takes one snapshot of a filesystem PVC.
+- [Restore](../applications/backup/restore.md) recovers a snapshot into an empty PVC.
+
 ## One server
 
 In the examples, `node01` is a server at home. Its [enrollment](talos.chomage.dev/talos-enrollment.md) brings together three choices.
