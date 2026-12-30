@@ -12,6 +12,17 @@ func exactConditions() gw.HTTPRouteMatch {
 		QueryParams: []gw.HTTPQueryParamMatch{{Name: "mode", Value: "v2"}, {Name: "mode", Value: "ignored"}}}
 }
 
+func TestRejectConnect(t *testing.T) {
+	var route gw.HTTPRoute
+	route.Spec.Rules = []gw.HTTPRouteRule{{
+		Filters: []gw.HTTPRouteFilter{{Type: gw.HTTPRouteFilterRequestRedirect, RequestRedirect: &gw.HTTPRequestRedirectFilter{}}},
+		Matches: []gw.HTTPRouteMatch{{Method: ptr.To(gw.HTTPMethodConnect)}},
+	}}
+	if supported(&route) {
+		t.Fatal("CONNECT requires a dedicated Envoy matcher and tunnel configuration")
+	}
+}
+
 func TestMatchPrecedence(t *testing.T) {
 	m := exactConditions()
 	var route gw.HTTPRoute
@@ -57,7 +68,7 @@ func TestRegexMatches(t *testing.T) {
 	}
 	for _, field := range []*string{m.Path.Value, &m.Headers[0].Value, &m.QueryParams[0].Value} {
 		old := *field
-		for _, bad := range []string{"[", "(?=a)", "a{500}"} {
+		for _, bad := range []string{"[", "(?=a)", "a{500}", "/[a-z]{96}", `/\p{L}+`, `/[a-zA-Z0-9_]{30}`, `/.{10}`} {
 			*field = bad
 			if supported(&route) {
 				t.Errorf("accepted %q", bad)

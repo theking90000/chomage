@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -38,7 +39,15 @@ func TestEnvoy(t *testing.T) {
 	if bin == "" {
 		t.Skip("set ENVOY_BIN to exercise the chart bootstrap")
 	}
+	uploadStarted := make(chan struct{}, 1)
 	backendServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path == "/upload" {
+			if _, err := io.ReadFull(req.Body, make([]byte, 1)); err == nil {
+				uploadStarted <- struct{}{}
+			}
+			io.Copy(io.Discard, req.Body)
+			return
+		}
 		if req.URL.Path == "/slow" {
 			time.Sleep(250 * time.Millisecond)
 		}
@@ -90,9 +99,19 @@ func TestEnvoy(t *testing.T) {
 	if !ok {
 		t.Fatal("invalid regex")
 	}
+	// Include a negated class and repeated ranges near the admission limit
+	// in the same listener as the ordinary routes.
+	edgeMatch := regexConditions()
+	*edgeMatch.Path.Value = `/files/[^/]+/[0-9]{18}`
+	edgeRule, ok := (rule{backends: []backend{{name: invalidBackend}}, weights: []int32{1}}).requestMatch(edgeMatch)
+	if !ok {
+		t.Fatal("valid bounded regex rejected")
+	}
 	first.rules = append([]rule{
+		edgeRule,
 		pattern,
-		{path: "/slow", timeout: "0.050s", backends: []backend{b}, weights: []int32{1}},
+		{path: "/upload", backendTimeout: 100 * time.Millisecond, backends: []backend{b}, weights: []int32{1}},
+		{path: "/slow", timeout: 50 * time.Millisecond, backends: []backend{b}, weights: []int32{1}},
 		conditional,
 		{path: "/split", backends: []backend{b, canary}, weights: []int32{1, 1}, filters: []gw.HTTPRouteFilter{
 			{Type: gw.HTTPRouteFilterRequestHeaderModifier, RequestHeaderModifier: &gw.HTTPHeaderFilter{Set: []gw.HTTPHeader{{Name: "X-Rule", Value: "all"}}}},
@@ -236,7 +255,8 @@ func TestEnvoy(t *testing.T) {
 				}
 				req.URL.Path, req.URL.RawQuery = "/", ""
 				for path, want := range map[string]int{"/?mode=v1": 200, "/?mode=v2": 500, "/?Mode=v2": 200,
-					"/items/42?mode=prod": 500, "/items/42/sub?mode=prod": 200, "/items/42?mode=production": 200, "/": 200} {
+					"/files/name/123456789012345678?mode=prod": 500,
+					"/items/42?mode=prod":                      500, "/items/42/sub?mode=prod": 200, "/items/42?mode=production": 200, "/": 200} {
 					req, err := http.NewRequest("GET", "https://127.0.0.1"+path, nil)
 					check(t, err)
 					req.Host = host
@@ -250,6 +270,24 @@ func TestEnvoy(t *testing.T) {
 				}
 				if got := statusFor("/?mode=v2"); got != 200 {
 					t.Fatal("missing header matched")
+				}
+				// Leave the body incomplete after the backend receives the first byte.
+				conn, err := tls.Dial("tcp", "127.0.0.1:443", &tls.Config{ServerName: host, RootCAs: pool})
+				check(t, err)
+				defer conn.Close()
+				check(t, conn.SetDeadline(time.Now().Add(2*time.Second)))
+				_, err = fmt.Fprintf(conn, "POST /upload HTTP/1.1\r\nHost: %s\r\nContent-Length: 2\r\n\r\na", host)
+				check(t, err)
+				select {
+				case <-uploadStarted:
+				case <-time.After(time.Second):
+					t.Fatal("upload did not reach backend")
+				}
+				upload, err := http.ReadResponse(bufio.NewReader(conn), nil)
+				check(t, err)
+				upload.Body.Close()
+				if upload.StatusCode != http.StatusRequestTimeout {
+					t.Fatalf("streaming upload returned %d", upload.StatusCode)
 				}
 				if got := statusFor("/slow"); got != 504 {
 					t.Fatalf("slow backend returned %d", got)

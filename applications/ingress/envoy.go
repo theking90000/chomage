@@ -1,15 +1,17 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"sync"
+	"time"
 
+	_ "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/header_mutation/v3"
 	_ "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/router/v3"
 	_ "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/listener/tls_inspector/v3"
 	_ "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/network/http_connection_manager/v3"
@@ -37,15 +39,15 @@ type backend struct {
 }
 
 type rule struct {
-	regex          bool
-	timeout        string
-	method         bool
-	headers, query []object
-	filters        []gw.HTTPRouteFilter
-	path           string
-	exact          bool
-	backends       []backend
-	weights        []int32
+	regex                   bool
+	timeout, backendTimeout time.Duration
+	method                  bool
+	headers, query          []object
+	filters                 []gw.HTTPRouteFilter
+	path                    string
+	exact                   bool
+	backends                []backend
+	weights                 []int32
 }
 
 type site struct {
@@ -117,7 +119,16 @@ func (r rule) route(s site) object {
 	}
 	action["cluster_not_found_response_code"] = "INTERNAL_SERVER_ERROR"
 	action["weighted_clusters"] = object{"clusters": weighted}
-	action["timeout"] = cmp.Or(r.timeout, "0s")
+	action["timeout"] = fmt.Sprintf("%d.%03ds", r.timeout/time.Second, r.timeout.Milliseconds()%1000)
+	// The router consumes this header before applying route header modifiers.
+	// Set it before the router so the upstream timer includes streaming uploads.
+	if r.backendTimeout > 0 {
+		limit := object{"header": object{"key": "x-envoy-upstream-stream-duration-ms", "value": strconv.FormatInt(r.backendTimeout.Milliseconds(), 10)}, "append_action": "OVERWRITE_IF_EXISTS_OR_ADD"}
+		result["typed_per_filter_config"] = object{mutationFilter: object{
+			"@type":     mutationType + "PerRoute",
+			"mutations": object{"request_mutations": []object{{"append": limit}}},
+		}}
+	}
 	result["route"] = action
 	return result
 }
@@ -136,12 +147,17 @@ func virtualHost(s site, redirect bool) object {
 
 const typePrefix = "type.googleapis.com/envoy.extensions."
 
+const mutationFilter = "envoy.filters.http.header_mutation"
+const mutationType = typePrefix + "filters.http.header_mutation.v3.HeaderMutation"
+
 func chain(hosts []object) object {
 	hcm := object{
 		"@type":       typePrefix + "filters.network.http_connection_manager.v3.HttpConnectionManager",
 		"stat_prefix": "ingress", "use_remote_address": true, "normalize_path": true,
 		"route_config": object{"name": "http", "ignore_port_in_host_matching": true, "validate_clusters": false, "virtual_hosts": hosts},
-		"http_filters": []object{{"name": "envoy.filters.http.router", "typed_config": object{"@type": typePrefix + "filters.http.router.v3.Router"}}},
+		"http_filters": []object{
+			{"name": mutationFilter, "typed_config": object{"@type": mutationType}},
+			{"name": "envoy.filters.http.router", "typed_config": object{"@type": typePrefix + "filters.http.router.v3.Router"}}},
 	}
 	return object{"filters": []object{{"name": "envoy.filters.network.http_connection_manager", "typed_config": hcm}}}
 }

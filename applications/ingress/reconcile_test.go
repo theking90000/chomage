@@ -88,6 +88,16 @@ func TestLateAPIsAndOverlappingEdges(t *testing.T) {
 			"rules":      []any{object{"backendRefs": []any{object{"name": edge, "port": int64(80)}}}},
 		}})
 	}
+	// An oversized match on the same Edge must not block other routes
+	// or create DNS and certificate requests for the rejected hostname.
+	add(routes, "HTTPRoute", "apps", "oversized", object{"spec": object{
+		"parentRefs": []any{object{"name": "internet", "namespace": ns}},
+		"hostnames":  []any{"oversized.example.com"},
+		"rules": []any{object{
+			"matches":     []any{object{"path": object{"type": "RegularExpression", "value": `/\p{L}+`}}},
+			"backendRefs": []any{object{"name": "internet", "port": int64(80)}},
+		}},
+	}})
 	run()
 	g, err := c.Resource(gateways).Namespace(ns).List(ctx, meta.ListOptions{})
 	check(t, err)

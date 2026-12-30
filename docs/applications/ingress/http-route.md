@@ -132,6 +132,8 @@ Run `kubectl -n apps get httproute web -o yaml` and inspect
 
 ## Request matching
 
+CONNECT is unsupported because it requires a dedicated tunnel configuration.
+
 A match can combine a path, HTTP method, exact header values and exact query
 parameter values. All conditions in one match must hold. Separate entries in
 `matches` are alternatives. Header names ignore case. Query names and values
@@ -148,9 +150,10 @@ Set `rules[].timeouts.request` for the overall request and
 An omitted or zero duration disables that deadline. A nonzero request limit
 must be at least as long as the backend limit.
 
-Ingress makes one upstream attempt. Envoy applies the shorter enabled limit
-after receiving the request body and waits for the full backend response.
-A timeout before response headers arrive returns HTTP 504.
+The request timer starts after Envoy receives the full request body. The
+backend timer starts when the upstream stream opens, including upload time.
+Both cover the response. Before response headers arrive, expiry during an
+upload returns HTTP 408 and expiry after the upload returns HTTP 504.
 
 ### Regular expressions
 
@@ -163,5 +166,8 @@ Path priority is exact, longest non-root prefix, regular expression, then
 the root prefix. Regex ties use method, header count, query count and rule
 order. Prefix replacement still requires a PathPrefix match.
 
-Ingress checks syntax and limits the Go regex program to 100 instructions.
-Envoy independently enforces its RE2 program size limit.
+Ingress validates a conservative subset of RE2 before publishing shared
+listeners. It accounts for repetitions, UTF-8 bytes and character ranges.
+Use ASCII ranges such as `[a-z]` or negated classes such as `[^/]`.
+Complex Unicode classes and expressions near Envoy's 100-instruction
+limit may be rejected with `UnsupportedValue` even if Envoy accepts them.
