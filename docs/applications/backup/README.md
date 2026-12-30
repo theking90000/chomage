@@ -3,7 +3,7 @@
 Connect a [BackupRepository](backup-repository.md), then create one
 [Backup](backup.md) per recovery point and one [Restore](restore.md)
 per recovery attempt.
-Each operation runs a Kubernetes Job. This version supports existing Restic
+Each operation runs a Kubernetes Job. This version supports Restic
 repositories on S3-compatible storage over HTTPS and filesystem volumes.
 
 ## Install
@@ -61,29 +61,33 @@ apply.
 
 ## Connect a repository
 
-Initialize the repository with Restic separately. Keep the URL, password
-and access keys available outside the cluster for disaster recovery.
+Use an existing Restic repository or choose a dedicated empty prefix for
+a new one. Keep the URL, password and access keys available outside the
+cluster for disaster recovery.
 
 Run `chomage add backup` again whenever you want to connect another
 repository. Once `Package/backup` exists, the wizard skips chart selection
 and goes straight to repository setup.
 
 1. Choose a unique BackupRepository name (`primary` if available). Enter the
-   existing Restic URL, for example `s3:https://s3.example.org/bucket/photos`.
+   Restic URL, for example `s3:https://s3.example.org/bucket/photos`.
    Keep passwords, access keys and query parameters out of this URL.
-2. At **Create a new Credential?**, choose **no** to enter an existing
+2. At **Initialize the Restic repository if missing?**, press Enter for
+   verification only. Choose **yes** to set [`initialize: true`](backup-repository.md#initialization).
+   Check the bucket and prefix carefully before authorizing creation.
+3. At **Create a new Credential?**, choose **no** to enter an existing
    operator-shared [Credential](../../resources/credentials.chomage.dev/credential.md)
    name. The CLI checks that it exists without unlocking or decrypting it.
-   The controller verifies access after deployment. Skip to step 5 if you
+   The controller verifies access after deployment. Skip to step 6 if you
    reuse a Credential.
-3. For a new Credential, accept the default name `backup-<repository name>`
+4. For a new Credential, accept the default name `backup-<repository name>`
    or choose another. Confirm sharing with the cluster operator and unlock
    your personal identity. This requires a Cluster and its operator key.
-4. Paste the new credential in either format below. Input is hidden in
+5. Paste the new credential in either format below. Input is hidden in
    an interactive terminal. Finish with a blank line. The CLI validates the
    fields, normalizes them to JSON and encrypts the payload for your
    identity and the cluster operator. No plaintext file is needed.
-5. Review the declarations, confirm the local commit and push it. Cancelling
+6. Review the declarations, confirm the local commit and push it. Cancelling
    at the review step discards all the proposed changes.
 
 ### Credential formats
@@ -114,7 +118,7 @@ keys, unknown keys and empty values are rejected.
 
 ### Generated repository
 
-With the default names, the wizard creates this declaration.
+With the default names and verification only, the wizard creates this declaration.
 
 ```yaml
 apiVersion: backup.chomage.dev/v1

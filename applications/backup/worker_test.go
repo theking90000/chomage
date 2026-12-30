@@ -16,15 +16,16 @@ func TestResticRoundTrip(t *testing.T) {
 	}
 	src, dst := t.TempDir(), t.TempDir()
 	env := []string{"RESTIC_REPOSITORY=" + t.TempDir(), "RESTIC_PASSWORD=testing"}
-	init := exec.Command("restic", "init")
-	init.Env = env
-	if out, err := init.CombinedOutput(); err != nil {
-		t.Fatalf("%v: %s", err, out)
+	if r := verifyRepository(env, false); r.Reason != "RepositoryNotFound" || r.ExitCode != 10 {
+		t.Fatal(r)
+	}
+	if r := verifyRepository(env, true); r.Reason != "Completed" {
+		t.Fatal(r)
 	}
 	if err := os.WriteFile(filepath.Join(src, "hello"), []byte("hello"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if r := execute("BackupRepository", "", "", "", env); r.Reason != "Completed" {
+	if r := verifyRepository(env, true); r.Reason != "Completed" {
 		t.Fatal(r)
 	}
 	b := execute("Backup", "", "uid", src, env)
@@ -42,7 +43,7 @@ func TestResticRoundTrip(t *testing.T) {
 		t.Fatal(r)
 	}
 	env[1] = "RESTIC_PASSWORD=wrong"
-	if r := execute("BackupRepository", "", "", "", env); r.Reason != "InvalidPassword" || r.ExitCode != 12 {
+	if r := verifyRepository(env, true); r.Reason != "InvalidPassword" || r.ExitCode != 12 {
 		t.Fatal(r)
 	}
 }
@@ -72,5 +73,50 @@ func TestRepositoryURL(t *testing.T) {
 	}
 	if !config.ValidEndpoint("s3:https://example.org/bucket/photos") {
 		t.Fatal("valid URL rejected")
+	}
+}
+
+func TestRepositoryInitializationGuard(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	// Simulate Restic responses and record the actual sequence of subcommands.
+	script := `#!/bin/sh
+echo "$3" >> "$TRACE"
+case "$3" in
+ cat)
+  if [ -e "$TRACE.initialized" ]; then exit "$RECHECK"; fi
+  exit "$CHECK" ;;
+ init)
+  : > "$TRACE.initialized"
+  exit "$INIT" ;;
+ *) exit 99 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(dir, "restic"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name                                string
+		enabled                             bool
+		check, init, recheck, reason, trace string
+	}{
+		{"disabled", false, "10", "0", "0", "RepositoryNotFound", "cat"},
+		{"exists", true, "0", "0", "0", "Completed", "cat"},
+		{"permission or network failure", true, "1", "0", "0", "ResticFailed", "cat"},
+		{"locked", true, "11", "0", "0", "RepositoryLocked", "cat"},
+		{"bad password", true, "12", "0", "0", "InvalidPassword", "cat"},
+		{"initialize", true, "10", "0", "0", "Completed", "cat init cat"},
+		{"write failure", true, "10", "1", "0", "InitializationFailed", "cat init"},
+		{"verify failed", true, "10", "0", "12", "InvalidPassword", "cat init cat"},
+		{"still missing", true, "10", "0", "10", "RepositoryNotFound", "cat init cat"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			trace := filepath.Join(t.TempDir(), "trace")
+			r := verifyRepository([]string{"TRACE=" + trace, "CHECK=" + tc.check, "INIT=" + tc.init, "RECHECK=" + tc.recheck}, tc.enabled)
+			got, err := os.ReadFile(trace)
+			if err != nil || strings.Join(strings.Fields(string(got)), " ") != tc.trace || r.Reason != tc.reason {
+				t.Fatalf("trace %q, report %+v, error %v", got, r, err)
+			}
+		})
 	}
 }

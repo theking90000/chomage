@@ -38,6 +38,10 @@ spec:
                   type: string
                   maxLength: 2048
                   pattern: '^s3:https://[^/@?# ]+/[^?# ]+$'
+                initialize:
+                  type: boolean
+                  default: false
+                  description: Initialize the repository only when Restic reports it missing, then verify access.
                 credentialRef:
                   type: object
                   required: [name]

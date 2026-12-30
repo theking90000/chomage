@@ -17,7 +17,7 @@ Each resource describes one part of your installation. Use the same name to refe
 
 [Backup](../applications/backup/README.md) provides a cluster-wide repository and two namespaced operations.
 
-- [BackupRepository](../applications/backup/backup-repository.md) connects to an existing Restic repository.
+- [BackupRepository](../applications/backup/backup-repository.md) connects to a Restic repository and can initialize it if missing.
 - [Backup](../applications/backup/backup.md) takes one snapshot of a filesystem volume.
 - [Restore](../applications/backup/restore.md) recovers a snapshot into an empty PVC.
 

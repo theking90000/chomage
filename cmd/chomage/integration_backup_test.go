@@ -33,9 +33,9 @@ func TestBackupIntegration(t *testing.T) {
 	}
 	check(t, doctorBackup(&wizard{Session: s}))
 	for input, want := range map[string]string{
-		"primary\ns3:https://example.org/b\nn\nmissing\n":        "check Credential/missing",
+		"primary\ns3:https://example.org/b\nn\nn\nmissing\n":     "check Credential/missing",
 		"primary\ns3:https://user:test-password@example.org/b\n": "expected an HTTPS",
-		"primary\ns3:https://example.org/b\ny\nnew\n":            "requires a Cluster",
+		"primary\ns3:https://example.org/b\nn\ny\nnew\n":         "requires a Cluster",
 	} {
 		var out bytes.Buffer
 		if err := run("add backup", strings.NewReader(input), &out); err == nil || !strings.Contains(err.Error(), want) || strings.Contains(out.String()+err.Error(), "test-password") {
@@ -52,16 +52,16 @@ func TestBackupCredentialWizard(t *testing.T) {
 	const endpoint = "s3:https://example.org/bucket/photos"
 	invoke(t, "init", "2", "", "", pass, pass, "", "n", "n", "y")
 	registry := testRegistry(t)
-	first := []string{"", registry, "main", "y", "", endpoint, "y", "", "y", pass,
+	first := []string{"", registry, "main", "y", "", endpoint, "y", "y", "", "y", pass,
 		"RESTIC_PASSWORD=test-password # raw", "AWS_ACCESS_KEY_ID=test-id", "AWS_SECRET_ACCESS_KEY=test-password==", "AWS_SESSION_TOKEN=token", "AWS_DEFAULT_REGION=eu-west-1", ""}
 	invoke(t, "add backup", "2", append(first, "n")...)
 	installed := invoke(t, "add backup", "3", append(first, "y")...)
 	key := id("packages", "Package", "backup")
 	before, err := installed.Get(key)
 	check(t, err)
-	invoke(t, "add backup", "4", "secondary", endpoint+"-2", "y", "another", "y", pass,
+	invoke(t, "add backup", "4", "secondary", endpoint+"-2", "", "y", "another", "y", pass,
 		`{`, `  "RESTIC_PASSWORD":"test-password # raw",`, `  "AWS_ACCESS_KEY_ID":"test-id",`, `  "AWS_SECRET_ACCESS_KEY":"test-password==",`, `  "AWS_SESSION_TOKEN":"token", "AWS_DEFAULT_REGION":"eu-west-1"`, `}`, "", "y")
-	s := invoke(t, "add backup", "5", "third", endpoint+"-3", "n", "backup-primary", "y")
+	s := invoke(t, "add backup", "5", "third", endpoint+"-3", "n", "n", "backup-primary", "y")
 	check(t, doctorBackup(&wizard{Session: s}))
 	after, err := s.Get(key)
 	check(t, err)
@@ -71,6 +71,9 @@ func TestBackupCredentialWizard(t *testing.T) {
 	for name, want := range map[string]string{"primary": "backup-primary", "secondary": "another", "third": "backup-primary"} {
 		r, err := s.Get(id("backup", "BackupRepository", name))
 		check(t, err)
+		if enabled, _ := r.Spec()["initialize"].(bool); enabled != (name == "primary") {
+			t.Fatalf("incorrect initialize setting for %s", name)
+		}
 		if r.Spec()["credentialRef"].(spec)["name"] != want {
 			t.Fatal("incorrect credential reference", name)
 		}
@@ -94,7 +97,7 @@ func TestBackupCredentialWizard(t *testing.T) {
 	if strings.Contains(history, pass) {
 		t.Fatal("plaintext in Git")
 	}
-	for _, input := range []string{"primary\n", "fourth\n" + endpoint + "\ny\nanother\n"} {
+	for _, input := range []string{"primary\n", "fourth\n" + endpoint + "\nn\ny\nanother\n"} {
 		var out bytes.Buffer
 		if err := run("add backup", strings.NewReader(input), &out); err == nil || !strings.Contains(err.Error(), "already exists") {
 			t.Fatal(err)

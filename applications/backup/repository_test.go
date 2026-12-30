@@ -126,3 +126,30 @@ func TestCredentialRotationRechecksRepository(t *testing.T) {
 		}
 	}
 }
+
+func TestInitializationOnlyOnOptedInProbe(t *testing.T) {
+	c := reconciler{namespace: "test", image: "test"}
+	for _, kind := range []string{"BackupRepository", "Backup", "Restore"} {
+		for _, setting := range []any{nil, false, true} {
+			repo := request("BackupRepository", "primary", fields{})
+			if setting != nil {
+				repo.Object["spec"].(fields)["initialize"] = setting
+			}
+			job, err := c.newJob("check", request(kind, "test", fields{}), repo, "credential", "claim")
+			if err != nil {
+				t.Fatal(err)
+			}
+			env := job.Object["spec"].(fields)["template"].(fields)["spec"].(fields)["containers"].([]any)[0].(fields)["env"].([]any)
+			enabled := false
+			for _, item := range env {
+				v := item.(fields)
+				if v["name"] == "INITIALIZE" {
+					enabled = v["value"] == "true"
+				}
+			}
+			if enabled != (kind == "BackupRepository" && setting == true) {
+				t.Fatal(kind, setting, env)
+			}
+		}
+	}
+}

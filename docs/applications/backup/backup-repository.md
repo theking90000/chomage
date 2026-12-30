@@ -1,14 +1,15 @@
 # BackupRepository CRD
 
 A BackupRepository connects [Backup](backup.md) and [Restore](restore.md)
-requests across all namespaces to an existing Restic repository.
-[Install Backup](README.md#install) once per cluster. Initialize the repository separately
-and keep its password and access keys available outside the cluster.
+requests across all namespaces to a Restic repository.
+[Install Backup](README.md#install) once per cluster. Keep the repository
+password and access keys available outside the cluster.
 
 Run `chomage add backup` to [connect a repository](README.md#connect-a-repository).
 On the first run, accept the repository setup prompt after chart selection.
 Subsequent runs add a repository directly. You can paste a new credential
-or reference an existing operator-shared Credential.
+or reference an existing operator-shared Credential. Answer **yes** to
+**Initialize the Restic repository if missing?** to generate this example.
 
 ```yaml
 apiVersion: backup.chomage.dev/v1
@@ -17,18 +18,20 @@ metadata:
   name: primary
 spec:
   url: s3:https://s3.example.org/bucket/photos
+  initialize: true
   credentialRef:
     name: backup-primary
 ```
 
 ## Spec
 
-Both fields are required and immutable. Neither has a default.
+The specification is immutable. Both `url` and `credentialRef.name` are required.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `url` | string | Restic S3 URL with an HTTPS endpoint, bucket and optional prefix. Maximum 2,048 characters. Omit user information, query parameters and fragments. |
 | `credentialRef.name` | string | Name of a Chomage [Credential](../../resources/credentials.chomage.dev/credential.md), up to 253 characters. |
+| `initialize` | boolean | Optional. Defaults to `false`. Allow the verification Job to initialize a missing repository. |
 
 The [credential payload](README.md#credential-formats) must contain
 `RESTIC_PASSWORD`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`.
@@ -38,6 +41,21 @@ annotation `credentials.chomage.dev/repository`. Read the
 [trust and permissions](README.md#trust-and-permissions) before sharing
 a repository.
 The Secret reconciler supplies `data.repository`.
+
+## Initialization
+
+The verification Job first runs `restic cat config`. An accessible repository
+passes immediately. Only Restic exit code 10 (repository missing) permits
+initialization, and only when `initialize: true`. The Job runs `restic init`
+once and then checks access again before reporting `Ready=True`.
+A password error, lock, network failure or permission error does not
+authorize initialization. Backup and Restore Jobs never initialize repositories.
+
+Use a dedicated prefix and credentials with write access when creating a
+repository. The setting applies to future verification Jobs too, including
+checks after credential rotation. If the original repository disappears,
+a new empty repository could be created at that URL. Initialization cannot
+recover missing snapshots.
 
 ## Verify access
 
@@ -72,6 +90,7 @@ status:
 | `False` | `CredentialConflict` | Check the requested Secret's owner and credential annotation. |
 | `False` | `InvalidCredential` or `InvalidPassword` | Check the credential payload or the Restic password. |
 | `False` | `InvalidRepository` or `RepositoryNotFound` | Verify the URL and confirm that the repository is initialized. |
+| `False` | `InitializationFailed` | Check write permissions and inspect the prefix for existing repository data. |
 | `False` | `RepositoryLocked` or `VerificationFailed` | Check repository locks, connectivity and access permissions. |
 
 New Backup and Restore Jobs wait for `Ready=True` with `observedGeneration`

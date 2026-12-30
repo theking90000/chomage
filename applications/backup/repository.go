@@ -44,6 +44,8 @@ func repositoryStatus(repo *object, check fields) fields {
 		state, reason, message = "False", "InvalidPassword", "Restic could not unlock the repository."
 	case "RepositoryNotFound":
 		state, reason, message = "False", "RepositoryNotFound", "Check the URL and confirm that the repository is initialized."
+	case "InitializationFailed":
+		state, reason, message = "False", "InitializationFailed", "Restic could not initialize the repository. Check the URL, existing data and write permissions."
 	case "RepositoryLocked":
 		state, reason, message = "False", "RepositoryLocked", "Restic could not acquire the repository lock."
 	}

@@ -47,15 +47,23 @@ func addBackup(w *wizard) error {
 	} else if !errors.Is(err, editor.ErrNotFound) {
 		return err
 	}
-	endpoint := w.ask("Existing Restic repository URL (s3:https://host/bucket/path)", "")
+	endpoint := w.ask("Restic repository URL (s3:https://host/bucket/path)", "")
 	if !config.ValidEndpoint(endpoint) {
 		return errors.New("expected an HTTPS S3 repository URL without credentials, query or fragment")
+	}
+	initialize := w.yes("Initialize the Restic repository if missing?", false)
+	if w.err != nil {
+		return w.err
 	}
 	credential, err := backupCredential(w, name)
 	if err != nil {
 		return err
 	}
-	return w.add(repo, spec{"url": endpoint, "credentialRef": spec{"name": credential}})
+	fields := spec{"url": endpoint, "credentialRef": spec{"name": credential}}
+	if initialize {
+		fields["initialize"] = true
+	}
+	return w.add(repo, fields)
 }
 
 func doctorBackup(w *wizard) error {

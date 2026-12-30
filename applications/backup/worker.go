@@ -56,7 +56,29 @@ func runWorker() report {
 			return report{Reason: "InvalidCredential"}
 		}
 	}
+	if os.Getenv("OPERATION") == "BackupRepository" {
+		return verifyRepository(env, os.Getenv("INITIALIZE") == "true")
+	}
 	return execute(os.Getenv("OPERATION"), os.Getenv("SNAPSHOT"), os.Getenv("REQUEST_UID"), "/data", env)
+}
+
+func verifyRepository(env []string, initialize bool) report {
+	check := execute("BackupRepository", "", "", "", env)
+	// Restic exit code 10 is the only signal that permits initialization.
+	if !initialize || check.ExitCode != 10 {
+		return check
+	}
+	cmd := exec.Command("restic", "--json", "--no-cache", "init")
+	cmd.Env = env
+	// Discard all output. Only a fresh check can establish readiness.
+	if err := cmd.Run(); err != nil {
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) {
+			return report{Reason: "WorkerError"}
+		}
+		return report{Reason: "InitializationFailed", ExitCode: exit.ExitCode()}
+	}
+	return execute("BackupRepository", "", "", "", env)
 }
 
 func execute(op, snapshot, uid, dir string, env []string) report {

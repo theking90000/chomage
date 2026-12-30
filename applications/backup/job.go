@@ -9,6 +9,7 @@ import (
 	core "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	u "k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 )
 
@@ -74,6 +75,9 @@ func (c reconciler) newJob(name string, o, repo *object, secret, claimName strin
 	}
 	if o.GetKind() == "BackupRepository" {
 		container.SecurityContext.RunAsUser = new(int64(65532))
+		if initialize, _, _ := u.NestedBool(repo.Object, "spec", "initialize"); initialize {
+			container.Env = append(container.Env, core.EnvVar{Name: "INITIALIZE", Value: "true"})
+		}
 	}
 	job := batch.Job{
 		TypeMeta:   meta.TypeMeta{APIVersion: "batch/v1", Kind: "Job"},
