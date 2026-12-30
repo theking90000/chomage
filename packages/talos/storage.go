@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -18,24 +19,53 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/resources/block"
 )
 
-// ExistingPartition describes a single already formatted partition. No disk
-// selector, provisioning or format directive is ever emitted.
-type ExistingPartition struct {
+// StorageVolume selects a directory on EPHEMERAL or an existing partition.
+// Neither source requests partitioning or formatting.
+type StorageVolume struct {
 	Name, PartitionUUID, FilesystemUUID string
-	ReadOnly                            bool
+	System, ReadOnly                    bool
 }
 
-func (p ExistingPartition) MountPath() string { return constants.UserVolumeMountPoint + "/" + p.Name }
+func (p StorageVolume) MountPath() string { return constants.UserVolumeMountPoint + "/" + p.Name }
 
-// EditExistingVolume returns nil for a matching configuration. Reject
+// EditStorageVolume returns nil for a matching configuration. Reject
 // conflicting documents even on withdrawal rather than overwriting them.
-func EditExistingVolume(data []byte, p ExistingPartition, remove bool) ([]byte, error) {
-	if !ValidUUID(p.PartitionUUID) || !ValidUUID(p.FilesystemUUID) {
+func EditStorageVolume(data []byte, p StorageVolume, remove bool) ([]byte, error) {
+	if !ValidUUID(p.FilesystemUUID) || (!p.System && !ValidUUID(p.PartitionUUID)) {
 		return nil, errors.New("invalid storage UUID")
 	}
 	cfg, err := configloader.NewFromBytes(data)
 	if err != nil {
 		return nil, errors.New("invalid Talos configuration")
+	}
+	docs := cfg.Documents()
+	if p.System {
+		if p.ReadOnly || p.PartitionUUID != "" {
+			return nil, errors.New("invalid system volume options")
+		}
+		desired := cfgblock.NewUserVolumeConfigV1Alpha1()
+		desired.MetaName = p.Name
+		desired.VolumeType = new(block.VolumeTypeDirectory)
+		for i, doc := range docs {
+			if other, ok := doc.(*cfgblock.ExistingVolumeConfigV1Alpha1); ok && other.Name() == p.Name {
+				return nil, errors.New("existing volume already uses this name")
+			}
+			v, ok := doc.(*cfgblock.UserVolumeConfigV1Alpha1)
+			if !ok || v.Name() != p.Name {
+				continue
+			}
+			if !reflect.DeepEqual(v, desired) {
+				return nil, errors.New("conflicting Talos user volume configuration")
+			}
+			if !remove {
+				return nil, nil
+			}
+			return encode(slices.Delete(docs, i, i+1)...)
+		}
+		if remove {
+			return nil, nil
+		}
+		return encode(append(docs, desired)...)
 	}
 	desired := cfgblock.NewExistingVolumeConfigV1Alpha1()
 	desired.MetaName = p.Name
@@ -46,8 +76,10 @@ func EditExistingVolume(data []byte, p ExistingPartition, remove bool) ([]byte, 
 	}
 	desired.VolumeDiscoverySpec.VolumeSelectorConfig.Match = expr
 	desired.MountSpec.MountReadOnly = new(p.ReadOnly)
-	docs := cfg.Documents()
 	for i, doc := range docs {
+		if other, ok := doc.(*cfgblock.UserVolumeConfigV1Alpha1); ok && other.Name() == p.Name {
+			return nil, errors.New("user volume already uses this name")
+		}
 		v, ok := doc.(*cfgblock.ExistingVolumeConfigV1Alpha1)
 		if !ok || v.Name() != p.Name {
 			continue
@@ -66,23 +98,26 @@ func EditExistingVolume(data []byte, p ExistingPartition, remove bool) ([]byte, 
 	return encode(append(docs, desired)...)
 }
 
-// PartitionState contains observation only. A matching directory alone is
+// StorageState contains observation only. A matching directory alone is
 // insufficient to establish the identity of the mounted filesystem.
-type PartitionState struct {
+type StorageState struct {
 	FilesystemUUID, Filesystem                            string
 	Size                                                  uint64
 	Mounted, Occupied, Protected, Ambiguous, MountPresent bool
 }
 
-func (c *Client) PartitionState(ctx context.Context, p ExistingPartition) (PartitionState, error) {
-	return partitionState(ctx, c.api.COSI, p)
+func (c *Client) StorageState(ctx context.Context, p StorageVolume) (StorageState, error) {
+	return storageState(ctx, c.api.COSI, p)
 }
 
-func partitionState(ctx context.Context, st state.CoreStateReader, p ExistingPartition) (PartitionState, error) {
-	var out PartitionState
+func storageState(ctx context.Context, st state.CoreStateReader, p StorageVolume) (StorageState, error) {
+	var out StorageState
 	system, err := safe.StateGetByID[*block.SystemDisk](ctx, st, block.SystemDiskID)
 	if err != nil || system.Metadata().Phase() != resource.PhaseRunning || system.TypedSpec().DevPath == "" {
 		return out, readError("system disk", err)
+	}
+	if p.System {
+		return systemStorageState(ctx, st, p, system.TypedSpec().DevPath)
 	}
 	boot, err := safe.StateGetByID[*block.BootDisk](ctx, st, block.BootDiskID)
 	if err != nil || boot.Metadata().Phase() != resource.PhaseRunning {
@@ -144,6 +179,68 @@ func partitionState(ctx context.Context, st state.CoreStateReader, p ExistingPar
 		out.MountPresent = true
 		out.Mounted = ready && mount.Metadata().Phase() == resource.PhaseRunning && !m.Detached && m.Source == path &&
 			m.Target == p.MountPath() && m.Filesystem.String() == out.Filesystem && m.ReadOnly == p.ReadOnly
+	}
+	return out, nil
+}
+
+// A directory volume has no device of its own. Verify its backing filesystem
+// separately and use the parent size only as shared capacity.
+func systemStorageState(ctx context.Context, st state.CoreStateReader, p StorageVolume, disk string) (StorageState, error) {
+	var out StorageState
+	parent, err := safe.StateGetByID[*block.VolumeStatus](ctx, st, constants.EphemeralPartitionLabel)
+	if err != nil {
+		return out, readError("EPHEMERAL volume", err)
+	}
+	v := parent.TypedSpec()
+	if parent.Metadata().Phase() != resource.PhaseRunning || v.Phase != block.VolumePhaseReady || v.ErrorMessage != "" ||
+		v.Type != block.VolumeTypePartition || v.MountLocation == "" || v.ParentLocation != "" && v.ParentLocation != disk {
+		return out, errors.New("EPHEMERAL partition is not ready on the system disk")
+	}
+	backing, err := safe.StateGetByID[*block.MountStatus](ctx, st, constants.EphemeralPartitionLabel)
+	if err != nil {
+		return out, readError("EPHEMERAL mount", err)
+	}
+	m := backing.TypedSpec()
+	if backing.Metadata().Phase() != resource.PhaseRunning || m.Detached || m.ReadOnly ||
+		m.Source != v.MountLocation || m.Target != constants.EphemeralMountPoint || m.Filesystem != v.Filesystem {
+		return out, errors.New("EPHEMERAL is not mounted writable at /var")
+	}
+	discovered, err := safe.StateListAll[*block.DiscoveredVolume](ctx, st)
+	if err != nil {
+		return out, readError("filesystem inventory", err)
+	}
+	for d := range discovered.All() {
+		if d.TypedSpec().DevPath == m.Source && d.Metadata().Phase() == resource.PhaseRunning && d.TypedSpec().Name == m.Filesystem.String() {
+			out.FilesystemUUID = d.TypedSpec().UUID
+			out.Filesystem = d.TypedSpec().Name
+			out.Size = d.TypedSpec().Size
+			break
+		}
+	}
+	if !ValidUUID(out.FilesystemUUID) || out.Size == 0 {
+		return out, errors.New("cannot verify EPHEMERAL filesystem identity and size")
+	}
+	id := constants.UserVolumePrefix + p.Name
+	mounts, err := safe.StateListAll[*block.MountStatus](ctx, st)
+	if err != nil {
+		return out, readError("mount status", err)
+	}
+	for mount := range mounts.All() {
+		target := mount.TypedSpec()
+		if mount.Metadata().ID() != id {
+			if target.Target == p.MountPath() {
+				out.Occupied = true
+			}
+			continue
+		}
+		out.MountPresent = true
+		vol, err := safe.StateGetByID[*block.VolumeStatus](ctx, st, id)
+		if err != nil {
+			return out, readError("directory volume", err)
+		}
+		dir := vol.TypedSpec()
+		out.Mounted = vol.Metadata().Phase() == resource.PhaseRunning && dir.Type == block.VolumeTypeDirectory && dir.Phase == block.VolumePhaseReady && dir.ErrorMessage == "" &&
+			mount.Metadata().Phase() == resource.PhaseRunning && !target.Detached && !target.ReadOnly && target.Target == p.MountPath()
 	}
 	return out, nil
 }

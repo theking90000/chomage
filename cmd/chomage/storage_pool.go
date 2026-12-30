@@ -34,25 +34,36 @@ func (w *wizard) addStoragePool() error {
 	if len(validation.IsDNS1123Label(name)) != 0 {
 		return errors.New("use a lowercase DNS label for the pool name")
 	}
-	fmt.Fprintln(w.out, "Use partition_uuid from talosctl get discoveredvolumes -o yaml on the selected machine. System and boot disks are excluded.")
-	uuid := strings.ToLower(w.ask("Existing partition UUID (PARTUUID)", ""))
-	if !talos.ValidUUID(uuid) {
-		return errors.New("invalid partition UUID")
+	pool := spec{"machine": host}
+	switch strings.ToLower(w.ask("Storage source (system or existing)", "")) {
+	case "system":
+		if len(name) > 34 {
+			return errors.New("system pool names must be at most 34 characters")
+		}
+		pool["system"] = spec{}
+		fmt.Fprintf(w.out, "Use /var/mnt/%s on %s. Space is shared with Kubernetes. A Talos reset can erase the data.\n", name, host)
+	case "existing":
+		fmt.Fprintln(w.out, "Use partition_uuid from talosctl get discoveredvolumes -o yaml on the selected machine. System and boot disks are excluded.")
+		uuid := strings.ToLower(w.ask("Existing partition UUID (PARTUUID)", ""))
+		if !talos.ValidUUID(uuid) {
+			return errors.New("invalid partition UUID")
+		}
+		fmt.Fprintln(w.out, "A writable Talos mount can change the filesystem root owner to root and permissions to 0755.")
+		ro := w.yes("Mount read-only?", false)
+		pool["existing"] = spec{"partitionUUID": uuid}
+		pool["readOnly"] = ro
+		fmt.Fprintf(w.out, "Mount partition %s on %s at /var/mnt/%s (readOnly=%t).\n", uuid, host, name, ro)
+	default:
+		return errors.New("choose system or existing")
 	}
-	fmt.Fprintln(w.out, "A writable Talos mount can change the filesystem root owner to root and permissions to 0755.")
-	ro := w.yes("Mount read-only?", false)
 	if w.err != nil {
 		return w.err
 	}
 	w.stem = "storage"
-	if err := w.add(id("storage", "StoragePool", name), spec{"machine": host, "existing": spec{"partitionUUID": uuid}, "readOnly": ro}); err != nil {
+	if err := w.add(id("storage", "StoragePool", name), pool); err != nil {
 		return err
 	}
-	if err := w.checkStoragePools(); err != nil {
-		return err
-	}
-	fmt.Fprintf(w.out, "Mount partition %s on %s at /var/mnt/%s (readOnly=%t).\n", uuid, host, name, ro)
-	return nil
+	return w.checkStoragePools()
 }
 
 func (w *wizard) checkStoragePools() error {
@@ -67,13 +78,30 @@ func (w *wizard) checkStoragePools() error {
 			continue
 		}
 		host, _ := item.Spec()["machine"].(string)
-		existing, _ := item.Spec()["existing"].(spec)
-		uuid, _ := existing["partitionUUID"].(string)
-		if len(validation.IsDNS1123Label(name)) != 0 || !talos.ValidUUID(uuid) || uuid != strings.ToLower(uuid) {
-			return fmt.Errorf("StoragePool/%s: invalid pool name or partition UUID", name)
-		}
 		if _, err := w.Get(id("", "Machine", host)); err != nil {
 			return fmt.Errorf("StoragePool/%s: check Machine/%s: %w", name, host, err)
+		}
+		sp := item.Spec()
+		_, system := sp["system"]
+		_, existing := sp["existing"]
+		if system == existing {
+			return fmt.Errorf("StoragePool/%s: choose exactly one of system or existing", name)
+		}
+		ro, valid := sp["readOnly"].(bool)
+		if _, present := sp["readOnly"]; present && !valid {
+			return fmt.Errorf("StoragePool/%s: readOnly must be boolean", name)
+		}
+		if system {
+			options, ok := sp["system"].(spec)
+			if !ok || len(options) != 0 || ro || len(name) > 34 || len(validation.IsDNS1123Label(name)) != 0 {
+				return fmt.Errorf("StoragePool/%s: use system: {} with a DNS label of at most 34 characters and no readOnly mount", name)
+			}
+			continue
+		}
+		partition, _ := item.Spec()["existing"].(spec)
+		uuid, _ := partition["partitionUUID"].(string)
+		if len(validation.IsDNS1123Label(name)) != 0 || !talos.ValidUUID(uuid) || uuid != strings.ToLower(uuid) {
+			return fmt.Errorf("StoragePool/%s: invalid pool name or partition UUID", name)
 		}
 		key := host + "/" + uuid
 		if previous := owners[key]; previous != "" {

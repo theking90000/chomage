@@ -62,7 +62,7 @@ Run these from the repository root with no pending Git changes.
 
 | To… | Run |
 | --- | --- |
-| Declare a [StoragePool](resources/storage.chomage.dev/storage-pool.md) on an existing partition | `chomage storage pool add` |
+| Declare a [StoragePool](resources/storage.chomage.dev/storage-pool.md) on system storage or an existing partition | `chomage storage pool add` |
 | Encrypt a file of up to 128 KiB and save it in Git | `chomage credential add` |
 | Protect new credentials with a separate passphrase | `chomage identity create` |
 | Add the operator and optionally [sync from Git](init-example.md#sync-from-git) | `chomage operator add` |

@@ -1,4 +1,4 @@
-// Package storagepool maintains explicit mounts of existing Talos partitions.
+// Package storagepool maintains Talos directory and existing partition volumes.
 package storagepool
 
 import (
@@ -55,7 +55,7 @@ func New() base.Reconciler       { return compose.Sequential{Resources(), kubern
 
 type machineAPI interface {
 	MachineConfiguration(context.Context, string) ([]byte, string, error)
-	PartitionState(context.Context, talos.ExistingPartition) (talos.PartitionState, error)
+	StorageState(context.Context, talos.StorageVolume) (talos.StorageState, error)
 	Apply(context.Context, []byte, talos.ApplyMode, bool) error
 }
 
@@ -114,8 +114,8 @@ func syncPools(ctx context.Context, k dynamic.Interface, api machineAPI, items [
 
 type observation struct {
 	hardware        string
-	partition       talos.ExistingPartition
-	state           talos.PartitionState
+	volume          talos.StorageVolume
+	state           talos.StorageState
 	reason, message string
 }
 
@@ -128,7 +128,7 @@ func syncPool(ctx, target context.Context, k dynamic.Interface, api machineAPI, 
 	readOnly, _, _ := u.NestedBool(obj.Object, "spec", "readOnly")
 	v := observation{
 		hardware: field(obj, "status", "hardwareUUID"),
-		partition: talos.ExistingPartition{
+		volume: talos.StorageVolume{
 			Name:           obj.GetName(),
 			PartitionUUID:  field(obj, "spec", "existing", "partitionUUID"),
 			FilesystemUUID: field(obj, "status", "filesystemUUID"),
@@ -174,8 +174,8 @@ func (v *observation) status(obj *u.Unstructured) map[string]any {
 	if v.hardware != "" {
 		result["hardwareUUID"] = v.hardware
 	}
-	if v.partition.FilesystemUUID != "" {
-		result["filesystemUUID"] = v.partition.FilesystemUUID
+	if v.volume.FilesystemUUID != "" {
+		result["filesystemUUID"] = v.volume.FilesystemUUID
 	}
 	ready := "False"
 	if v.reason == "ObservationFailed" {
@@ -183,7 +183,7 @@ func (v *observation) status(obj *u.Unstructured) map[string]any {
 	}
 	if v.reason == "Mounted" {
 		ready = "True"
-		result["mountPath"] = v.partition.MountPath()
+		result["mountPath"] = v.volume.MountPath()
 		result["filesystem"] = v.state.Filesystem
 		result["capacity"] = strconv.FormatUint(v.state.Size, 10)
 	}
@@ -205,6 +205,9 @@ func (v *observation) status(obj *u.Unstructured) map[string]any {
 }
 
 func duplicate(items []u.Unstructured, obj *u.Unstructured) bool {
+	if field(obj, "spec", "existing", "partitionUUID") == "" {
+		return false
+	}
 	for i := range items {
 		other := &items[i]
 		if other.GetUID() != obj.GetUID() &&
@@ -217,12 +220,20 @@ func duplicate(items []u.Unstructured, obj *u.Unstructured) bool {
 }
 
 func (v *observation) observe(ctx context.Context, k dynamic.Interface, api machineAPI, obj *u.Unstructured, items []u.Unstructured) error {
-	p := &v.partition
+	p := &v.volume
 	host := field(obj, "spec", "machine")
 	deleting := obj.GetDeletionTimestamp() != nil
 	owned := slices.Contains(obj.GetFinalizers(), finalizer)
-	if obj.GetUID() == "" || len(validation.IsDNS1123Label(p.Name)) != 0 || len(validation.IsDNS1123Subdomain(host)) != 0 || !talos.ValidUUID(p.PartitionUUID) {
-		return v.outcome("InvalidSpec", "Check the machine, pool name and partition UUID.")
+	system, hasSystem, sysErr := u.NestedMap(obj.Object, "spec", "system")
+	_, hasExisting, existingErr := u.NestedMap(obj.Object, "spec", "existing")
+	p.System = hasSystem
+	if sysErr != nil || existingErr != nil || hasSystem == hasExisting ||
+		hasSystem && (len(system) != 0 || p.ReadOnly || len(p.Name) > 34) ||
+		hasExisting && !talos.ValidUUID(p.PartitionUUID) {
+		return v.outcome("InvalidSpec", "Choose a system directory or an existing partition with a valid UUID.")
+	}
+	if obj.GetUID() == "" || len(validation.IsDNS1123Label(p.Name)) != 0 || len(validation.IsDNS1123Subdomain(host)) != 0 {
+		return v.outcome("InvalidSpec", "Check the machine and pool name.")
 	}
 	if !deleting {
 		if duplicate(items, obj) {
@@ -249,7 +260,7 @@ func (v *observation) observe(ctx context.Context, k dynamic.Interface, api mach
 	if !talos.ValidUUID(id) || (owned || v.hardware != "") && id != v.hardware || owned && !talos.ValidUUID(p.FilesystemUUID) {
 		return v.outcome("IdentityMismatch", "The recorded machine or filesystem identity is missing or changed.")
 	}
-	state, err := api.PartitionState(ctx, *p)
+	state, err := api.StorageState(ctx, *p)
 	if err != nil {
 		return err
 	}
@@ -259,7 +270,7 @@ func (v *observation) observe(ctx context.Context, k dynamic.Interface, api mach
 		case state.Ambiguous:
 			return v.outcome("AmbiguousPartition", "More than one partition has this UUID.")
 		case state.Protected:
-			return v.outcome("ProtectedDisk", "System and boot disks cannot supply a pool.")
+			return v.outcome("ProtectedDisk", "Existing partitions must be on a separate data disk.")
 		case state.Occupied:
 			return v.outcome("VolumeInUse", "Another volume uses this partition or mount path.")
 		case state.Size == 0:
@@ -275,7 +286,7 @@ func (v *observation) observe(ctx context.Context, k dynamic.Interface, api mach
 			return v.outcome("Identified", "Recorded machine and filesystem identities.")
 		}
 	}
-	change, err := talos.EditExistingVolume(current, *p, deleting)
+	change, err := talos.EditStorageVolume(current, *p, deleting)
 	if err != nil {
 		return v.outcome("ConfigurationConflict", err.Error())
 	}
@@ -324,7 +335,7 @@ func (v *observation) observe(ctx context.Context, k dynamic.Interface, api mach
 	if latestID != id || !bytes.Equal(current, latest) {
 		return errors.New("Talos machine or configuration changed during preview")
 	}
-	now, err := api.PartitionState(ctx, *p)
+	now, err := api.StorageState(ctx, *p)
 	if err != nil {
 		return err
 	}

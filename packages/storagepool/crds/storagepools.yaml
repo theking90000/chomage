@@ -24,18 +24,28 @@ spec:
           x-kubernetes-validations:
             - rule: "self.metadata.name.size() <= 63 && !self.metadata.name.contains('.')"
               message: Use a DNS label for the mount name.
+            - rule: "!has(self.spec.system) || self.metadata.name.size() <= 34"
+              message: Talos system pool names must be at most 34 characters.
           properties:
             spec:
               type: object
-              required: [machine, existing]
+              required: [machine]
               x-kubernetes-validations:
+                - rule: "has(self.system) != has(self.existing)"
+                  message: Choose exactly one of system or existing.
+                - rule: "!has(self.system) || !has(self.readOnly) || !self.readOnly"
+                  message: Only existing partitions support readOnly.
                 - rule: self == oldSelf
-                  message: Remove the pool before changing the machine, partition or mount mode.
+                  message: Remove the pool before changing the machine, source or mount mode.
               properties:
                 machine:
                   type: string
                   maxLength: 253
                   pattern: '^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$'
+                system:
+                  type: object
+                  description: A directory on the shared Talos EPHEMERAL filesystem.
+                  maxProperties: 0
                 existing:
                   type: object
                   required: [partitionUUID]

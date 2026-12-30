@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"google.golang.org/grpc/metadata"
@@ -59,9 +60,16 @@ func TestAdmission(t *testing.T) {
 		t.Fatal(err)
 	}
 	api := k.Resource(pools)
-	for _, key := range []string{"machine", "existing", "partitionUUID", "name"} {
+	for _, key := range []string{"machine", "existing", "partitionUUID", "name", "both", "readOnly", "long"} {
 		o := declaration()
 		switch key {
+		case "both":
+			o.Object["spec"].(fields)["system"] = fields{}
+		case "readOnly":
+			o.Object["spec"] = fields{"machine": "beacon", "system": fields{}, "readOnly": true}
+		case "long":
+			o.SetName(strings.Repeat("x", 35))
+			o.Object["spec"] = fields{"machine": "beacon", "system": fields{}}
 		case "name":
 			o.SetName("bad.name")
 		case "partitionUUID":
@@ -72,6 +80,17 @@ func TestAdmission(t *testing.T) {
 		if _, err := api.Create(ctx, o, meta.CreateOptions{}); !apierrors.IsInvalid(err) {
 			t.Fatalf("%s: %v", key, err)
 		}
+	}
+	sys := declaration()
+	sys.SetName("data")
+	sys.Object["spec"] = fields{"machine": "beacon", "system": fields{}}
+	saved, err := api.Create(ctx, sys, meta.CreateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved.Object["spec"] = declaration().Object["spec"]
+	if _, err := api.Update(ctx, saved, meta.UpdateOptions{}); !apierrors.IsInvalid(err) {
+		t.Fatal("mutable source", err)
 	}
 	o, err := api.Create(ctx, declaration(), meta.CreateOptions{})
 	if err != nil {
@@ -86,7 +105,7 @@ func TestAdmission(t *testing.T) {
 type hostAPI struct {
 	data             []byte
 	id               string
-	disk             talos.PartitionState
+	disk             talos.StorageState
 	writes, previews int
 	drift            bool
 }
@@ -98,9 +117,9 @@ func (h *hostAPI) MachineConfiguration(ctx context.Context, name string) ([]byte
 	}
 	return bytes.Clone(h.data), h.id, nil
 }
-func (h *hostAPI) PartitionState(_ context.Context, p talos.ExistingPartition) (talos.PartitionState, error) {
-	if p.PartitionUUID != part {
-		return talos.PartitionState{}, errors.New("wrong partition")
+func (h *hostAPI) StorageState(_ context.Context, p talos.StorageVolume) (talos.StorageState, error) {
+	if (p.System && p.PartitionUUID != "") || (!p.System && p.PartitionUUID != part) {
+		return talos.StorageState{}, errors.New("wrong partition")
 	}
 	return h.disk, nil
 }
@@ -126,10 +145,14 @@ func setup() (*fake.FakeDynamicClient, *hostAPI) {
 	node := &u.Unstructured{Object: fields{"apiVersion": "v1", "kind": "Node", "metadata": fields{"name": "beacon"}, "status": fields{"addresses": []any{fields{"type": "InternalIP", "address": "10.0.0.5"}}}}}
 	machine := &u.Unstructured{Object: fields{"apiVersion": "chomage.dev/v1", "kind": "Machine", "metadata": fields{"name": "beacon"}, "spec": fields{}}}
 	k := fake.NewSimpleDynamicClient(runtime.NewScheme(), o, node, machine)
-	return k, &hostAPI{data: []byte(baseline), id: hardware, disk: talos.PartitionState{Filesystem: "ext4", FilesystemUUID: fs, Size: 4096}}
+	return k, &hostAPI{data: []byte(baseline), id: hardware, disk: talos.StorageState{Filesystem: "ext4", FilesystemUUID: fs, Size: 4096}}
 }
 
 func TestPoolLifecycle(t *testing.T) {
+	t.Run("system", func(t *testing.T) { testPoolLifecycle(t, true) })
+	t.Run("existing", func(t *testing.T) { testPoolLifecycle(t, false) })
+}
+func testPoolLifecycle(t *testing.T, system bool) {
 	ctx := t.Context()
 	k, h := setup()
 	api := k.Resource(pools)
@@ -139,6 +162,19 @@ func TestPoolLifecycle(t *testing.T) {
 			t.Fatal(err)
 		}
 		return o
+	}
+	if system {
+		o := get()
+		o.Object["spec"] = fields{"machine": "beacon", "system": fields{}}
+		if _, err := api.Update(ctx, o, meta.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		other := o.DeepCopy()
+		other.SetName("other")
+		other.SetUID("different")
+		if duplicate([]u.Unstructured{*other}, o) {
+			t.Fatal("separate directories conflict")
+		}
 	}
 	step := func(reason string, writes int) {
 		t.Helper()
@@ -164,6 +200,9 @@ func TestPoolLifecycle(t *testing.T) {
 	step("ObservationFailed", 0)
 	h.drift = false
 	step("Applied", 1)
+	if system && (!bytes.Contains(h.data, []byte("volumeType: directory")) || bytes.Contains(h.data, []byte("provisioning"))) {
+		t.Fatalf("expected a directory only: %s", h.data)
+	}
 	step("WaitingForMount", 1)
 	h.disk.MountPresent = true
 	h.disk.Mounted = true
@@ -176,7 +215,7 @@ func TestPoolLifecycle(t *testing.T) {
 		}
 	}
 	original := h.disk
-	h.disk = talos.PartitionState{}
+	h.disk = talos.StorageState{}
 	step("PartitionMissing", 1)
 	h.disk = original
 	h.disk.FilesystemUUID = part
@@ -197,15 +236,15 @@ func TestPoolLifecycle(t *testing.T) {
 	if !slices.Contains(get().GetFinalizers(), finalizer) {
 		t.Fatal("released while still mounted")
 	}
-	h.disk = talos.PartitionState{}
+	h.disk = talos.StorageState{}
 	step("Unmounting", 2)
-	if slices.Contains(get().GetFinalizers(), finalizer) || bytes.Contains(h.data, []byte("ExistingVolumeConfig")) {
+	if slices.Contains(get().GetFinalizers(), finalizer) || bytes.Contains(h.data, []byte("VolumeConfig")) {
 		t.Fatal("withdrawal incomplete")
 	}
 }
 
 func TestUnsafePartition(t *testing.T) {
-	for reason, disk := range map[string]talos.PartitionState{
+	for reason, disk := range map[string]talos.StorageState{
 		"ProtectedDisk": {Protected: true}, "AmbiguousPartition": {Ambiguous: true}, "VolumeInUse": {Occupied: true}, "PartitionMissing": {}, "UnsupportedFilesystem": {Size: 4096},
 	} {
 		k, h := setup()
@@ -257,7 +296,7 @@ func TestConflictingDeclarations(t *testing.T) {
 	if err := api.Delete(ctx, "second", meta.DeleteOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	config, err := talos.EditExistingVolume(h.data, talos.ExistingPartition{Name: "media", PartitionUUID: part, FilesystemUUID: fs}, false)
+	config, err := talos.EditStorageVolume(h.data, talos.StorageVolume{Name: "media", PartitionUUID: part, FilesystemUUID: fs}, false)
 	if err != nil {
 		t.Fatal(err)
 	}

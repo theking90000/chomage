@@ -95,7 +95,7 @@ Choose a resource below for its fields, examples and constraints. The group name
 
 ### storage.chomage.dev
 
-- [StoragePool](storage.chomage.dev/storage-pool.md) mounts an existing partition on a selected machine.
+- [StoragePool](storage.chomage.dev/storage-pool.md) uses a system directory or mounts an existing partition on a selected machine.
 
 ### talos.chomage.dev
 
