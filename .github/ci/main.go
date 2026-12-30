@@ -1,4 +1,4 @@
-// Command ci selects executable packages affected by a change. Run from the
+// Command ci selects commands and Helm charts affected by a change. Run from the
 // repository root with an optional second checkout of the comparison revision.
 package main
 
@@ -15,15 +15,16 @@ import (
 	"strings"
 )
 
-type image struct {
+type artifact struct {
+	Image bool   `json:"image"`
 	Path  string `json:"path"`
 	Name  string `json:"name"`
 	Chart bool   `json:"chart"`
 }
 
 type plan struct {
-	Build  []string `json:"build"`
-	Images []image  `json:"images"`
+	Build   []string   `json:"build"`
+	Publish []artifact `json:"publish"`
 }
 
 func main() {
@@ -66,41 +67,61 @@ func discover(root, base string) plan {
 		}
 	}
 
-	targets := affected(root, changed)
+	commands := affected(root, changed)
 	if base != "" {
 		// The old graph also knows about deleted source files and globbed embeds.
 		old := affected(base, changed)
-		for path := range targets {
-			targets[path] = targets[path] || old[path]
+		for path := range commands {
+			commands[path] = commands[path] || old[path]
 		}
 	}
-	result := plan{Build: []string{}, Images: []image{}}
+	targets := maps.Clone(commands)
+	result := plan{Build: []string{}, Publish: []artifact{}}
+	// Standalone charts have no main package to discover through go list.
+	for _, dir := range []string{"applications", "cmd", "distribution"} {
+		charts, err := filepath.Glob(filepath.Join(root, dir, "*", "chart", "Chart.yaml"))
+		if err != nil {
+			log.Fatal(err)
+		}
+		for _, chart := range charts {
+			path, err := filepath.Rel(root, filepath.Dir(filepath.Dir(chart)))
+			if err != nil {
+				log.Fatal(err)
+			}
+			if !executable.MatchString(path) {
+				log.Fatalf("invalid chart path %s", path)
+			}
+			targets[path] = commands[path]
+		}
+	}
 	owners := map[string]string{}
 	for _, path := range slices.Sorted(maps.Keys(targets)) {
 		build := base == "" || targets[path]
-		if build {
+		if _, ok := commands[path]; ok && build {
 			result.Build = append(result.Build, "./"+path)
 		}
-		if !exists(root, path+"/Dockerfile") {
+		image := exists(root, path+"/Dockerfile")
+		chart := exists(root, path+"/chart/Chart.yaml")
+		if !image && !chart {
 			continue
 		}
 		// The chart and image share a name, e.g. operator for chomage-operator.
 		name := strings.TrimPrefix(filepath.Base(path), "chomage-")
 		if name == "" || strings.HasPrefix(name, "chomage-") {
-			log.Fatalf("invalid image name for %s", path)
+			log.Fatalf("invalid release name for %s", path)
 		}
 		if other, ok := owners[name]; ok {
 			log.Fatalf("%s and %s both publish %s", other, path, name)
 		}
 		owners[name] = path
-		chart := exists(root, path+"/chart/Chart.yaml")
+
 		for file := range changed {
 			if file == path+"/Dockerfile" || (chart && strings.HasPrefix(file, path+"/chart/")) {
 				build = true
 			}
 		}
 		if build {
-			result.Images = append(result.Images, image{path, name, chart})
+			result.Publish = append(result.Publish, artifact{Image: image, Path: path, Name: name, Chart: chart})
 		}
 	}
 	return result

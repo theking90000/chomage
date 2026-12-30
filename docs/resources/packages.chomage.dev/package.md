@@ -34,13 +34,14 @@ Before upgrading an existing cluster, run the updated **chomage-k8s** to enable 
 
 ## Registry names
 
-GitHub Packages lists two artifacts per release under `ghcr.io/theking90000/chomage/`.
+Chomage publishes charts and locally built images under `ghcr.io/theking90000/chomage/`.
 The Package selects the chart. The published chart pins its container image.
 
 | Application | Helm chart | Container image |
 | --- | --- | --- |
 | Operator | `charts/operator` | `images/operator` |
 | [Git Editor](../../applications/git-editor.md) | `charts/git-editor` | `images/git-editor` |
+| [Metrics Server](../../applications/metrics-server.md) | `charts/metrics-server` | Upstream `registry.k8s.io/metrics-server/metrics-server` |
 
 ## Private registries
 
