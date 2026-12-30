@@ -276,7 +276,7 @@ func (p *pass) run() (base.Result, error) {
 			log.Print(err)
 			gatewaysComplete = false
 			// Only these machines have an incomplete view of shared listeners.
-			// Keep their existing rules unchanged until the Gateway recovers.
+			// Preserve their ports while continuing to reconcile sources.
 			for _, addr := range topology[edge] {
 				p.wanted[firewallRules][firewallName(addr.node)] = true
 			}

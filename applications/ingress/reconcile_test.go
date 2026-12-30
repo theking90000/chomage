@@ -208,7 +208,20 @@ func TestLateAPIsAndOverlappingEdges(t *testing.T) {
 		"status": object{"members": []any{observation("node-1", "192.0.2.1")}},
 	})
 	add(gateways, "Gateway", ns, "conflict", object{"spec": object{"gatewayClassName": "other"}})
+	// The conflicting Gateway makes the port set uncertain, but the
+	// configured source policy must still apply to every serving machine.
+	r.firewallSources = []any{"10.0.0.0/8"}
+	run()
+	for _, name := range []string{"ingress-node-1", "ingress-node-2"} {
+		rule, err := c.Resource(firewallRules).Get(ctx, name, meta.GetOptions{})
+		check(t, err)
+		sources, _, _ := u.NestedSlice(rule.Object, "spec", "sources")
+		if !reflect.DeepEqual(sources, r.firewallSources) {
+			t.Fatalf("%s retained stale sources %v", name, sources)
+		}
+	}
 	check(t, c.Resource(routes).Namespace("apps").Delete(ctx, "fast", meta.DeleteOptions{}))
+	r.firewallSources = []any{"10.68.0.0/16"}
 	run()
 	verifyRules(map[string][]any{"node-1": both})
 
