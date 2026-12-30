@@ -40,8 +40,22 @@ func firewallName(node string) string {
 	return name
 }
 
-// Source policy comes from the Package. It applies to existing managed
-// rules even when listener discovery cannot tell us which ports to keep.
+// Before discovery, only narrow access. Any new source must wait for
+// firewall to confirm the machine and ports from the published snapshot.
+func sourcesCovered(current, desired []any) bool {
+	for _, raw := range desired {
+		want, err := netip.ParsePrefix(raw.(string))
+		if err != nil || !slices.ContainsFunc(current, func(value any) bool {
+			text, _ := value.(string)
+			have, err := netip.ParsePrefix(text)
+			return err == nil && have.Bits() <= want.Bits() && have.Contains(want.Addr())
+		}) {
+			return false
+		}
+	}
+	return true
+}
+
 func (p *pass) syncFirewallSources() error {
 	api := p.api(firewallRules)
 	list, err := api.List(p, meta.ListOptions{LabelSelector: owner + "=true"})
@@ -55,7 +69,7 @@ func (p *pass) syncFirewallSources() error {
 			continue
 		}
 		sources, _, err := u.NestedSlice(rule.Object, "spec", "sources")
-		if err == nil && slices.Equal(sources, p.firewallSources) {
+		if err != nil || slices.Equal(sources, p.firewallSources) || !sourcesCovered(sources, p.firewallSources) {
 			continue
 		}
 		if err := u.SetNestedSlice(rule.Object, p.firewallSources, "spec", "sources"); err != nil {

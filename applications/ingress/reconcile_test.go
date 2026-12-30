@@ -178,7 +178,14 @@ func TestLateAPIsAndOverlappingEdges(t *testing.T) {
 	delete(missing, "edges")
 	r.firewallSources = []any{"0.0.0.0/0"}
 	check(t, c.Resource(edges).Delete(ctx, "internet", meta.DeleteOptions{}))
+	c.ClearActions()
 	run()
+	// The withdrawn machine must never become public, even briefly before deletion.
+	for _, action := range c.Actions() {
+		if action.Matches("update", "firewallrules") && action.(kt.UpdateAction).GetObject().(*u.Unstructured).GetName() == "ingress-vps" {
+			t.Fatal("updated the withdrawn firewall rule before deleting it")
+		}
+	}
 	verify("vps", 0, 0, 0)
 	verify("storage", 2, 1, 1)
 	verifyRules(map[string][]any{"storage": both})
