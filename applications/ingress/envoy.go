@@ -36,11 +36,13 @@ type backend struct {
 }
 
 type rule struct {
-	filters  []gw.HTTPRouteFilter
-	path     string
-	exact    bool
-	backends []backend
-	weights  []int32
+	method         bool
+	headers, query []object
+	filters        []gw.HTTPRouteFilter
+	path           string
+	exact          bool
+	backends       []backend
+	weights        []int32
 }
 
 type site struct {
@@ -66,6 +68,12 @@ func (r rule) route(s site) object {
 		match["prefix"] = "/"
 	default:
 		match["path_separated_prefix"] = r.path
+	}
+	if len(r.headers) > 0 {
+		match["headers"] = r.headers
+	}
+	if len(r.query) > 0 {
+		match["query_parameters"] = r.query
 	}
 	result := object{"match": match}
 	action := object{}
