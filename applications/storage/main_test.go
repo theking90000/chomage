@@ -411,3 +411,87 @@ func TestUnavailablePoolAndClassDrift(t *testing.T) {
 		t.Fatal("used incompatible class")
 	}
 }
+
+func TestCancelledWorkerWithoutReservation(t *testing.T) {
+	f := setup(t)
+	f.claim("one", "media/$photos")
+	f.settle()
+	p := f.read(pools, "data")
+	p.SetAnnotations(nil)
+	p.SetFinalizers(append(p.GetFinalizers(), "storage.chomage.dev/consumer-other"))
+	f.save(pools, p)
+	f.remove(claims, "one")
+	f.settle()
+	if f.read(jobs, "pvc-one") != nil || !slices.Equal(f.read(pools, "data").GetFinalizers(), []string{"storage.chomage.dev/consumer-other"}) {
+		t.Fatal("worker or hold leaked, or unrelated hold removed")
+	}
+}
+
+func TestWorkerProtectsPathBeforePublication(t *testing.T) {
+	f := setup(t)
+	f.claim("z", "media/$photos")
+	f.settle()
+	p := f.read(pools, "data")
+	p.SetAnnotations(nil)
+	p.SetFinalizers(nil)
+	f.save(pools, p)
+	f.claim("a", "media")
+	f.settle()
+	p = f.read(pools, "data")
+	if f.read(jobs, "pvc-a") != nil || p.GetAnnotations()[reservation+"z"] != "media/$photos" || !slices.Contains(p.GetFinalizers(), provisioner+"/consumer-z") {
+		t.Fatal("worker lost exclusive access", p)
+	}
+}
+
+func TestForeignPVReplacement(t *testing.T) {
+	for _, dir := range []string{"/different", "/srv/volumes/custom/media"} {
+		t.Run(dir, func(t *testing.T) {
+			f := setup(t)
+			f.claim("one", "media")
+			f.settle()
+			f.finish("one")
+			f.remove(claims, "one")
+			f.remove(volumes, "pvc-one")
+			foreign := &object{Object: fields{"apiVersion": "v1", "kind": "PersistentVolume", "metadata": fields{"name": "pvc-one", "uid": "foreign"}, "spec": fields{"local": fields{"path": dir}}}}
+			if _, err := f.api(volumes).Create(t.Context(), foreign, meta.CreateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			r := f.settle()
+			held := len(f.read(pools, "data").GetFinalizers()) > 0
+			if dir == "/different" && held {
+				t.Fatal("unrelated replacement pins pool")
+			}
+			if dir != "/different" && (!held || r.State != base.Blocked || !strings.Contains(r.Message, "pvc-one")) {
+				t.Fatal("ambiguous replacement not reported", r)
+			}
+			if pv := f.read(volumes, "pvc-one"); pv == nil || pv.GetUID() != "foreign" || len(pv.GetAnnotations()) != 0 {
+				t.Fatal("modified foreign PV")
+			}
+		})
+	}
+}
+
+func TestPoolWithdrawalDuringWorkerRecovery(t *testing.T) {
+	f := setup(t)
+	f.claim("one", "")
+	f.settle()
+	p := f.read(pools, "data")
+	p.SetAnnotations(nil)
+	now := meta.Now()
+	p.SetDeletionTimestamp(&now)
+	f.save(pools, p)
+	f.k.ClearActions()
+	f.settle()
+	if f.read(jobs, "pvc-one") != nil || len(f.read(pools, "data").GetFinalizers()) > 0 || f.read(volumes, "pvc-one") != nil {
+		t.Fatal("pool withdrawal did not drain pending worker")
+	}
+	drained := false
+	for _, a := range f.k.Actions() {
+		if a.Matches("delete", "jobs") {
+			drained = true
+		}
+		if a.Matches("patch", "storagepools") && !drained && !strings.Contains(string(a.(ktesting.PatchAction).GetPatch()), provisioner+"/consumer-one") {
+			t.Fatal("released pool before worker deletion")
+		}
+	}
+}

@@ -48,8 +48,30 @@ func usesPool(pv, p *object) bool {
 	return field(p, "metadata", "annotations", reservation+id) != "" || slices.Contains(p.GetFinalizers(), provisioner+"/consumer-"+id)
 }
 
-func (c reconciler) protect(ctx context.Context, p *object, pvs map[string]*object) (base.Result, error) {
+func (c reconciler) protect(ctx context.Context, p *object, pvs, workers map[string]*object) (base.Result, error) {
 	annotations := p.GetAnnotations()
+	// A PV takes over the worker's reservation at publication. Repair one
+	// change per pass because each patch advances the pool resource version.
+	for name, job := range workers {
+		if !strings.HasPrefix(name, "pvc-") || !meta.IsControlledBy(job, p) {
+			continue
+		}
+		if pv := pvs[name]; pv != nil && usesPool(pv, p) {
+			continue
+		}
+		id := job.GetLabels()[owner]
+		if id == "" || name != "pvc-"+id {
+			return blocked("Ambiguous ownership of Job/" + name)
+		}
+		_, dir := workerPath(job)
+		if !config.ValidPath(dir) {
+			return blocked("Invalid directory on Job/" + name)
+		}
+		held := slices.Contains(p.GetFinalizers(), provisioner+"/consumer-"+id)
+		if annotations[reservation+id] != dir || (!held && p.GetDeletionTimestamp() == nil) {
+			return c.restore(ctx, p, jobs, job, id, dir)
+		}
+	}
 	root := field(p, "status", "mountPath")
 	for name, pv := range pvs {
 		if !usesPool(pv, p) {
@@ -71,16 +93,20 @@ func (c reconciler) protect(ctx context.Context, p *object, pvs map[string]*obje
 		if held && reserved && annotations[reservation+id] == relative {
 			continue
 		}
-		live, err := c.get(ctx, volumes, name)
-		if err != nil {
-			return base.Result{}, err
-		}
-		if live == nil || live.GetUID() != pv.GetUID() || live.GetResourceVersion() != pv.GetResourceVersion() {
-			return pending, nil
-		}
-		return c.reserve(ctx, p, id, relative)
+		return c.restore(ctx, p, volumes, pv, id, relative)
 	}
 	return done, nil
+}
+
+func (c reconciler) restore(ctx context.Context, p *object, r resource, source *object, id, dir string) (base.Result, error) {
+	live, err := c.get(ctx, r, source.GetName())
+	if err != nil {
+		return base.Result{}, err
+	}
+	if live == nil || live.GetUID() != source.GetUID() || live.GetResourceVersion() != source.GetResourceVersion() {
+		return pending, nil
+	}
+	return c.reserve(ctx, p, id, dir)
 }
 
 // Reserve the directory and protect the mount in one optimistic write.
@@ -88,7 +114,7 @@ func (c reconciler) protect(ctx context.Context, p *object, pvs map[string]*obje
 func (c reconciler) reserve(ctx context.Context, p *object, id string, value any) (base.Result, error) {
 	key := provisioner + "/consumer-" + id
 	fs := slices.DeleteFunc(slices.Clone(p.GetFinalizers()), func(s string) bool { return s == key })
-	if value != nil {
+	if value != nil && (p.GetDeletionTimestamp() == nil || slices.Contains(p.GetFinalizers(), key)) {
 		fs = append(fs, key)
 	}
 	patch, _ := json.Marshal(fields{"metadata": fields{"uid": string(p.GetUID()), "resourceVersion": p.GetResourceVersion(),
@@ -234,7 +260,20 @@ func (c reconciler) cleanup(ctx context.Context, p *object, id string, waiting b
 		return pending, c.api(jobs).Delete(ctx, name, meta.DeleteOptions{PropagationPolicy: new(meta.DeletePropagationForeground), Preconditions: &meta.Preconditions{UID: &uid, ResourceVersion: &rv}})
 	}
 	if pv != nil {
-		return done, nil
+		if usesPool(pv, p) {
+			return done, nil
+		}
+		// A reused name is not ownership. Release only when the replacement
+		// clearly uses a different path. Never mutate the foreign volume.
+		root := field(p, "status", "mountPath")
+		dir := p.GetAnnotations()[reservation+id]
+		other := field(pv, "spec", "local", "path")
+		if !path.IsAbs(root) || !config.ValidPath(dir) || !path.IsAbs(other) || config.Overlap(path.Join(root, dir), path.Clean(other)) {
+			return blocked("Check conflicting PV/" + name + " before releasing the pool")
+		}
+		if waiting && p.GetDeletionTimestamp() == nil {
+			return blocked("Conflicting PV/" + name)
+		}
 	}
 	return c.reserve(ctx, p, id, nil)
 }

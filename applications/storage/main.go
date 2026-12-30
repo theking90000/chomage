@@ -181,6 +181,16 @@ func (c claimReconciler) Reconcile(ctx context.Context) (base.Result, error) {
 		return base.Result{}, err
 	}
 
+	// Recover holds before another claim can reserve an overlapping path.
+	recovering := map[string]bool{}
+	for i := range inventory.Items {
+		pool := &inventory.Items[i]
+		r, err := c.protect(ctx, pool, pvs, workers)
+		if err != nil || r.State != base.Converged {
+			recovering[pool.GetName()] = true
+			out.record("StoragePool/"+pool.GetName(), r, err)
+		}
+	}
 	waiting := map[string]string{}
 	for i := range pvcs.Items {
 		o := &pvcs.Items[i]
@@ -201,21 +211,23 @@ func (c claimReconciler) Reconcile(ctx context.Context) (base.Result, error) {
 		if sc == nil || sc.GetDeletionTimestamp() != nil || field(sc, "provisioner") != provisioner {
 			continue
 		}
-		waiting[string(o.GetUID())] = field(sc, "parameters", "pool")
+		pool := field(sc, "parameters", "pool")
+		if recovering[pool] {
+			continue
+		}
+		waiting[string(o.GetUID())] = pool
 		r, err := c.provision(ctx, o, sc, pvs)
 		out.record("PVC/"+o.GetNamespace()+"/"+o.GetName(), r, err)
 	}
 	for i := range inventory.Items {
 		pool := &inventory.Items[i]
-		r, err := c.protect(ctx, pool, pvs)
-		if err != nil || r.State != base.Converged {
-			out.record("StoragePool/"+pool.GetName(), r, err)
+		if recovering[pool.GetName()] {
 			continue
 		}
 		for key := range pool.GetAnnotations() {
 			if id, ok := strings.CutPrefix(key, reservation); ok {
 				// Most retained PVs have no worker and need no individual reads.
-				if pvs["pvc-"+id] != nil && workers["pvc-"+id] == nil {
+				if pv := pvs["pvc-"+id]; pv != nil && usesPool(pv, pool) && workers["pvc-"+id] == nil {
 					continue
 				}
 				r, err := c.cleanup(ctx, pool, id, waiting[id] == pool.GetName())
