@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"reflect"
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -50,8 +51,13 @@ func (c reconciler) observeProbe(ctx context.Context, repo *object, name string,
 			return nil, err
 		}
 		id, _ := result["repositoryID"].(string)
-		if result["phase"] == "Succeeded" && resticID.MatchString(id) {
+		if resticID.MatchString(id) {
 			return fields{"phase": "Pending", "reason": "ReplacingProbe", "repositoryID": id}, nil
+		}
+		// Only a running Restic worker needs time to finish. Retire stale
+		// waiting Pods before they can start with obsolete initialization inputs.
+		if result["phase"] == "Running" {
+			return result, nil
 		}
 	}
 	return status("Pending", "WaitingForWorkerDeletion"), c.deleteWorker(ctx, job)
@@ -96,14 +102,21 @@ func repositoryStatus(repo *object, check fields) fields {
 			known = id
 			state, reason, message = "True", "RepositoryAccessible", "Restic opened the repository successfully."
 		}
+	case "Pending", "Running":
+		if id, ok := check["repositoryID"].(string); ok && resticID.MatchString(id) {
+			if known == "" {
+				known = id
+			}
+			if check["jobUID"] != nil {
+				reason, message = "AwaitingJobCompletion", "Restic verified the repository. Waiting for the Job to complete."
+			}
+		}
 	case "Failed":
 		state, reason, message = "False", "VerificationFailed", "Could not verify access to the Restic repository."
 	}
 	switch check["reason"] {
-	case "ReplacingProbe":
-		if id, ok := check["repositoryID"].(string); ok && known == "" && resticID.MatchString(id) {
-			known = id
-		}
+	case "MissingReport":
+		state, reason, message = "False", "MissingReport", "No verified report for this Job. Check the BackupRepository CRD and rotate the credential to retry."
 	case "WaitingForCredential":
 		reason, message = "WaitingForCredential", "Waiting for Chomage to deliver the repository credential."
 	case "CredentialConflict":
@@ -136,6 +149,12 @@ func repositoryStatus(repo *object, check fields) fields {
 	}}}
 	if known != "" {
 		result["repositoryID"] = known
+		// Older CRDs prune the optional UID. Include it with a real status
+		// change or retain it, but never issue a write just to add it back.
+		uid, _ := check["jobUID"].(string)
+		if uid != "" && check["repositoryID"] == known && !reflect.DeepEqual(repo.Object["status"], result) {
+			result["verifiedJobUID"] = uid
+		}
 	}
 	return result
 }

@@ -2,7 +2,10 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
+	"strings"
 	"time"
 
 	batch "k8s.io/api/batch/v1"
@@ -13,6 +16,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 )
 
+const destinationUID = "backup.chomage.dev/destination-uid"
 const restoreLabel = "backup.chomage.dev/restore-uid"
 const jobLabel = "backup.chomage.dev/worker"
 
@@ -42,8 +46,14 @@ func (c reconciler) findWorker(ctx context.Context, o *object) (*object, error) 
 	return job, err
 }
 
-// Job creation reserves the destination before any worker Pod exists.
-func (c reconciler) restoreJobName(ctx context.Context, destination string) (string, string, error) {
+// Jobs and claims share a namespace. Use a bounded DNS label even for
+// long PVC names. Recreating the claim must not change its reservation.
+func restoreJobName(destination string) string {
+	digest := sha256.Sum256([]byte(destination))
+	return fmt.Sprintf("restore-%x", digest[:20])
+}
+
+func (c reconciler) checkDestination(ctx context.Context, destination string) (string, string, error) {
 	pvc, err := c.api(volumes).Get(ctx, destination, meta.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		return "", "ClaimMissing", nil
@@ -54,7 +64,21 @@ func (c reconciler) restoreJobName(ctx context.Context, destination string) (str
 	if pvc.GetDeletionTimestamp() != nil || field(pvc, "spec", "volumeMode") == "Block" {
 		return "", "ClaimUnavailable", nil
 	}
-	name := "restore-" + string(pvc.GetUID())
+	name := restoreJobName(destination)
+	// During an upgrade a UID-named Job may still be waiting for its Pod.
+	workers, err := c.api(jobs).List(ctx, meta.ListOptions{LabelSelector: restoreLabel})
+	if err != nil {
+		return "", "", err
+	}
+	for i := range workers.Items {
+		var job batch.Job
+		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(workers.Items[i].Object, &job); err != nil {
+			return "", "", err
+		}
+		if usesClaim(job.Spec.Template.Spec, destination) {
+			return "", "DestinationInUse", nil
+		}
+	}
 	list, err := c.api(pods).List(ctx, meta.ListOptions{})
 	if err != nil {
 		return "", "", err
@@ -71,13 +95,20 @@ func (c reconciler) restoreJobName(ctx context.Context, destination string) (str
 		if pod.Status.Phase == core.PodSucceeded || pod.Status.Phase == core.PodFailed {
 			continue
 		}
-		for _, v := range pod.Spec.Volumes {
-			if v.PersistentVolumeClaim != nil && v.PersistentVolumeClaim.ClaimName == destination {
-				return "", "DestinationInUse", nil
-			}
+		if usesClaim(pod.Spec, destination) {
+			return "", "DestinationInUse", nil
 		}
 	}
-	return name, "", nil
+	return string(pvc.GetUID()), "", nil
+}
+
+func usesClaim(spec core.PodSpec, name string) bool {
+	for _, v := range spec.Volumes {
+		if v.PersistentVolumeClaim != nil && v.PersistentVolumeClaim.ClaimName == name {
+			return true
+		}
+	}
+	return false
 }
 
 // Only remove this request's worker. A later Restore can reuse the Job name.
@@ -181,6 +212,17 @@ func (c reconciler) newJob(name string, o, repo *object, secret, claimName strin
 	return &object{Object: m}, err
 }
 
+func verifiedID(term *core.ContainerStateTerminated) string {
+	var result report
+	if term.ExitCode != 0 || json.Unmarshal([]byte(term.Message), &result) != nil {
+		return ""
+	}
+	if result.Reason != "Completed" || result.ExitCode != 0 || !resticID.MatchString(result.RepositoryID) {
+		return ""
+	}
+	return result.RepositoryID
+}
+
 func (c reconciler) jobStatus(ctx context.Context, o, live *object, old fields) (fields, error) {
 	if !meta.IsControlledBy(live, o) || (old["jobUID"] != nil && old["jobUID"] != string(live.GetUID())) {
 		return status("Failed", "JobConflict"), nil
@@ -192,16 +234,37 @@ func (c reconciler) jobStatus(ctx context.Context, o, live *object, old fields) 
 	s := status("Pending", "WaitingForPod")
 	s["jobName"] = job.Name
 	s["jobUID"] = string(job.UID)
+	if o.GetKind() == "Restore" {
+		uid := live.GetAnnotations()[destinationUID]
+		if uid == "" && live.GetName() != restoreJobName(field(o, "spec", "destination")) {
+			// Earlier versions encoded the expected UID in the Job name.
+			uid = strings.TrimPrefix(live.GetName(), "restore-")
+		}
+		pvc, err := c.api(volumes).Get(ctx, field(o, "spec", "destination"), meta.GetOptions{})
+		if err != nil && !apierrors.IsNotFound(err) {
+			return nil, err
+		}
+		if apierrors.IsNotFound(err) || uid == "" || uid != string(pvc.GetUID()) || pvc.GetDeletionTimestamp() != nil {
+			s["phase"], s["reason"] = "Failed", "DestinationChanged"
+			return s, nil
+		}
+	}
 	var finished *batch.JobCondition
 	for i, cond := range job.Status.Conditions {
 		if cond.Status == core.ConditionTrue && (cond.Type == batch.JobComplete || cond.Type == batch.JobFailed) {
 			finished = &job.Status.Conditions[i]
 		}
 	}
-	// Once the ID is recorded, a completed check stays valid even after
-	// Kubernetes garbage-collects its Pod and termination message.
-	if o.GetKind() == "BackupRepository" && finished != nil && finished.Type == batch.JobComplete && repositoryReady(o) {
-		return fields{"phase": "Succeeded", "reason": "Completed", "repositoryID": expectedID(o)}, nil
+	// The Pod may be gone before the Job controller posts Complete. A
+	// replacement uses the same name, so only trust this exact Job's report.
+	if o.GetKind() == "BackupRepository" && job.UID != "" && string(job.UID) == field(o, "status", "verifiedJobUID") {
+		if id := field(o, "status", "repositoryID"); resticID.MatchString(id) {
+			s["repositoryID"] = id
+			if finished != nil && finished.Type == batch.JobComplete {
+				s["phase"], s["reason"] = "Succeeded", "Completed"
+				return s, nil
+			}
+		}
 	}
 	list, err := c.api(pods).List(ctx, meta.ListOptions{LabelSelector: "batch.kubernetes.io/job-name=" + job.Name})
 	if err != nil {
@@ -235,6 +298,13 @@ func (c reconciler) jobStatus(ctx context.Context, o, live *object, old fields) 
 			}
 			if cs.State.Terminated != nil {
 				term = cs.State.Terminated
+				// The Pod report can precede the Job controller's terminal
+				// condition. Retain the identity without declaring readiness.
+				if o.GetKind() == "BackupRepository" {
+					if id := verifiedID(term); id != "" {
+						s["repositoryID"] = id
+					}
+				}
 			}
 		}
 	}
@@ -273,7 +343,9 @@ func (c reconciler) jobStatus(ctx context.Context, o, live *object, old fields) 
 			return s, nil
 		}
 		if o.GetKind() == "BackupRepository" {
-			s["repositoryID"] = r.RepositoryID
+			if s["repositoryID"] == nil {
+				return s, nil
+			}
 		} else if !resticID.MatchString(r.Snapshot) {
 			return s, nil
 		}

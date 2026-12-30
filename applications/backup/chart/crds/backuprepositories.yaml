@@ -64,6 +64,9 @@ spec:
                   type: string
                   pattern: '^[0-9a-f]{64}$'
                   description: First verified Restic repository ID, retained across failures.
+                verifiedJobUID:
+                  type: string
+                  description: UID of the verification Job whose successful worker report supplied the recorded ID.
                 conditions:
                   type: array
                   maxItems: 1

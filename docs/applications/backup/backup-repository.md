@@ -74,6 +74,16 @@ kubectl get backuprepositories.backup.chomage.dev primary -o jsonpath='{.status.
 Snapshot IDs identify individual backups. A pinned ID cannot be changed
 or removed from the same declaration.
 
+## Upgrade an existing installation
+
+Helm skips updates to definitions in `crds/` by default. Before upgrading
+the controller, apply the [BackupRepository definition](../../../applications/backup/chart/crds/backuprepositories.yaml)
+from the matching release so Kubernetes retains `status.verifiedJobUID`.
+An older definition discards this optional field. The controller can still
+verify a live report, but cannot reuse it after Kubernetes removes the Pod.
+If you see `MissingReport`, update the definition and rotate the credential
+to trigger a fresh check.
+
 ## Verify access
 
 Wait for the `Ready` condition before submitting work. If the wait times
@@ -103,6 +113,8 @@ status:
 | --- | --- | --- |
 | `Unknown` | `WaitingForCredential` | Check the Credential name and Secret reconciler if delivery stalls. |
 | `Unknown` | `VerifyingAccess` | The controller is waiting for the access check to finish. |
+| `Unknown` | `AwaitingJobCompletion` | Restic verified the repository. Kubernetes has yet to mark the Job complete. |
+| `False` | `MissingReport` | No verified report is available for this Job. [Check the installed definition](#upgrade-an-existing-installation) and retry. |
 | `True` | `RepositoryAccessible` | Restic opened the repository. |
 | `False` | `CredentialConflict` | Check the requested Secret's owner and credential annotation. |
 | `False` | `InvalidCredential` or `InvalidPassword` | Check the credential payload or the Restic password. |
@@ -115,11 +127,16 @@ status:
 New Backup and Restore Jobs wait for `Ready=True` with `observedGeneration`
 matching `metadata.generation`. A change to the requested Secret in
 `chomage-system` or pinning the repository ID triggers another check.
-The controller uses one Job name per repository. It saves any newly
-verified ID before removing the old Job and waits for its Pods to disappear
-before starting the replacement. During this transition, new operations
-wait for verification. `lastTransitionTime` changes only
-when the condition switches between `True`, `False` and `Unknown`.
+The controller uses one Job name per repository. When inputs change during
+the first check, it retires an unstarted Job immediately. If Restic is already
+running, it waits for the result and saves any verified ID. The replacement
+starts only after the old Job and its Pods disappear.
+
+The controller saves `status.verifiedJobUID` with the verified ID. If the Pod
+disappears, only that exact Job can use the saved report. The Job must
+complete with current inputs before new operations can start.
+`lastTransitionTime` changes only when the condition switches between
+`True`, `False` and `Unknown`.
 
 After fixing a failed check, rotate the credential to trigger verification. Deleting the resource removes its owned Secrets and check Jobs.
 The external repository and its snapshots remain available.
