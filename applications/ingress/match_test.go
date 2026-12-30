@@ -33,7 +33,7 @@ func TestMatchPrecedence(t *testing.T) {
 	if !supported(&route) {
 		t.Fatal("match rejected")
 	}
-	rules, err := (&reconciler{}).rules(t.Context(), &route)
+	rules, err := (&reconciler{}).newPass(t.Context()).rules(&route)
 	check(t, err)
 	if len(rules) != 6 || rules[0].path != "/long" || !rules[1].method || len(rules[1].headers) != 2 || len(rules[1].query) != 1 || !rules[2].method || len(rules[3].headers) != 1 || len(rules[4].query) != 1 {
 		t.Fatal(rules)
@@ -61,7 +61,7 @@ func TestRegexMatches(t *testing.T) {
 	if !supported(&route) {
 		t.Fatal("regex rejected")
 	}
-	rules, err := (&reconciler{}).rules(t.Context(), &route)
+	rules, err := (&reconciler{}).newPass(t.Context()).rules(&route)
 	check(t, err)
 	if !rules[0].exact || rules[1].path != "/items" || !rules[2].regex || rules[3].path != "/" {
 		t.Fatal(rules)

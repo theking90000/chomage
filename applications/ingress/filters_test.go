@@ -38,7 +38,7 @@ func TestRuleFilters(t *testing.T) {
 	if !supported(&route) {
 		t.Fatal("redirect without backend rejected")
 	}
-	rules, err := (&reconciler{}).rules(t.Context(), &route)
+	rules, err := (&reconciler{}).newPass(t.Context()).rules(&route)
 	check(t, err)
 	result := rules[0].route(site{host: "app.example.com"})
 	if result["route"] != nil || result["redirect"].(object)["response_code"] != "FOUND" {
@@ -148,7 +148,7 @@ func TestBackendFilters(t *testing.T) {
 	}
 	r := &reconciler{client: client()}
 	// Even unresolved references retain their own weights and filters.
-	rules, err := r.rules(t.Context(), &route)
+	rules, err := r.newPass(t.Context()).rules(&route)
 	if err == nil {
 		t.Fatal("expected unresolved services")
 	}
