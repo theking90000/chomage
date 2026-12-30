@@ -18,6 +18,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/theking90000/chomage/base"
+	"github.com/theking90000/chomage/packages/controller"
 	"github.com/theking90000/chomage/packages/cryptography"
 	"github.com/theking90000/chomage/packages/resources"
 )
@@ -116,4 +117,9 @@ func Resolve(ctx context.Context, ref Ref) ([]byte, error) {
 		return nil, err
 	}
 	return payload, nil
+}
+
+// Watches observes changes to the encrypted values used by consumers.
+func Watches() []controller.Watch {
+	return []controller.Watch{{Resource: credentials}}
 }

@@ -18,6 +18,7 @@ import (
 
 	"github.com/theking90000/chomage/base"
 	"github.com/theking90000/chomage/packages/compose"
+	"github.com/theking90000/chomage/packages/controller"
 	"github.com/theking90000/chomage/packages/credentials"
 	"github.com/theking90000/chomage/packages/resources"
 )
@@ -202,4 +203,13 @@ func failure(ctx context.Context, operation string, err error) (base.Result, err
 		return base.Result{State: base.Blocked, Message: msg}, nil
 	}
 	return base.Result{}, fmt.Errorf("%s", msg)
+}
+
+// Watches observes declarations and drift in the managed specs. Flux owns readiness.
+func Watches() []controller.Watch {
+	return []controller.Watch{
+		{Resource: syncs},
+		{Resource: repositories, Namespace: namespace, GenerationOnly: true},
+		{Resource: kustomizations, Namespace: namespace, GenerationOnly: true},
+	}
 }

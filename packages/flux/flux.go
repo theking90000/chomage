@@ -16,6 +16,7 @@ import (
 
 	"github.com/theking90000/chomage/base"
 	"github.com/theking90000/chomage/packages/compose"
+	"github.com/theking90000/chomage/packages/controller"
 	"github.com/theking90000/chomage/packages/kubernetes"
 	"github.com/theking90000/chomage/packages/publish"
 )
@@ -37,11 +38,19 @@ var chart string
 //go:embed release.yaml
 var release string
 
+var deployments = schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "deployments"}
+
+// Watches observes the availability check used during bootstrap.
+func Watches() []controller.Watch {
+	return []controller.Watch{
+		{Resource: deployments, Namespace: namespace, FieldSelector: "metadata.name=" + operator},
+	}
+}
+
 // New maintains Flux in flux-system without configuring repository sync.
 func New() base.Reconciler { return kubernetes.Reconciler(reconcile) }
 
 func reconcile(ctx context.Context, client dynamic.Interface) (base.Result, error) {
-	deployments := schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "deployments"}
 	live, err := client.Resource(deployments).Namespace(namespace).Get(ctx, operator, metav1.GetOptions{})
 	desired := release
 	var results []base.Result
