@@ -86,6 +86,6 @@ those same node IPs. Restrict access to the namespace and its labels.
   The chart pins the service certificate in the APIService and reuses the
   TLS Secret across upgrades. Plan rotation before its ten-year expiry.
 - Before removal, check autoscalers that use CPU or memory. Remove the
-  declaration from Git, sync, then run `kubectl delete packages.packages.chomage.dev metrics-server`
-  if it still exists. Keep Flux, the operator and target machines online
+  declaration using the [Package removal instructions](../resources/packages.chomage.dev/package.md#flux).
+  Keep Flux, the operator and target machines online
   during cleanup. Helm retains the namespace.

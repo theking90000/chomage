@@ -71,7 +71,9 @@ Each Package owns an OCIRepository and HelmRelease of the same name in `chomage-
 
 Change `spec.digest` for an upgrade, including an upgrade of the operator itself. Change `repositoryRef.name` to switch one package to a mirror, or the Repository URL to redirect all its consumers. The workstation updates declarations it published. Keep their Git and cluster specs consistent.
 
-To uninstall, remove the declaration from Git and delete the cluster Package with `kubectl delete package chomage-operator`. Kubernetes collects its owned Flux resources and Flux uninstalls the release. A missing file alone leaves a running cluster intact. Keep Flux running through cleanup.
+To uninstall a Package managed by GitSync, remove its declaration from the tracked branch. Flux prunes the Package, Kubernetes collects its OCIRepository and HelmRelease, and Flux uninstalls the release. This also applies to `chomage-operator`. Keep Flux running through cleanup.
+
+For a Package published only by the workstation, remove its declaration and delete the live Package with `kubectl delete package <name>`.
 
 ## Annotated Secrets
 

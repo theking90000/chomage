@@ -96,5 +96,4 @@ the live declarations with the branch configured in Git Editor.
 
 Remove the policy annotation in Git. Once GitSync applies the change, Auto
 Updater removes its ImagePolicy and ImageRepository and leaves the digest
-pinned. Before uninstalling, opt out all packages and verify cleanup. GitSync
-has pruning disabled, so verify the live resources when removing declarations.
+pinned. Before uninstalling, opt out all packages and verify cleanup.

@@ -97,8 +97,8 @@ longer. On failure, status retains the last verified contributions.
 
 ## Remove
 
-Delete the live DNSBinding to stop reconciliation. GitSync can retain live
-resources when YAML disappears. Removing a binding, Domain or the application
+Remove the DNSBinding from Git. Reconciliation stops when Flux prunes
+the binding. Removing a binding, Domain or the application
 leaves published records in place. Remove obsolete values at the provider
 after reconciliation stops. Follow the [Package removal guide](../../resources/packages.chomage.dev/package.md#flux)
 to uninstall the controller. Helm retains CRDs. Revoke unused provider tokens.
