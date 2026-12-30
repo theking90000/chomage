@@ -40,8 +40,9 @@ certificate, see [ReferenceGrant](reference-grant.md).
 ## Routing rules
 
 This implementation supports one whole Gateway per route, explicit hostnames
-(including leftmost wildcards), Exact and PathPrefix matches and weighted
-same-namespace TCP Service references with numeric Service ports. Put all
+(including leftmost wildcards), HTTP request matches and weighted
+TCP Service references with numeric Service ports. A Service in another
+namespace requires a ReferenceGrant in that namespace. Put all
 paths for one host in one route. The oldest claim wins, with namespace/name
 breaking ties. Each Gateway reserves one HTTP listener and supports up to
 63 HTTPS hostnames. Unsupported matches or filters prevent backend routing.

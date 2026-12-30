@@ -150,6 +150,9 @@ func (p *pass) resolve(a *attachment, hosts map[string][]string) ([]site, error)
 		}
 		log.Printf("HTTPRoute %s/%s: %v", a.route.Namespace, a.route.Name, err)
 		a.backendIssue = "BackendUnavailable"
+		if errors.Is(err, errRefNotPermitted) {
+			a.backendIssue = "RefNotPermitted"
+		}
 	}
 	var result []site
 	for _, h := range a.route.Spec.Hostnames {
