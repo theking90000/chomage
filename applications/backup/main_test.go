@@ -74,7 +74,7 @@ func TestLifecycle(t *testing.T) {
 	update(secrets, secret)
 	pass()
 	check := probeJob(t, c, repo)
-	finish(check, report{Reason: "Completed"}, false)
+	finish(check, report{Reason: "Completed", RepositoryID: testID}, false)
 	pv := availablePV()
 	pv.Object["status"] = fields{"phase": "Bound"}
 	pv.Object["spec"].(fields)["claimRef"] = fields{"name": "library", "namespace": "test", "uid": "library"}

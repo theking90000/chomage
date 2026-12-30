@@ -18,6 +18,7 @@ import (
 // Only allow known fields into the Pod termination message. Restic diagnostics
 // can contain file names, repository URLs and sensitive provider responses.
 type report struct {
+	RepositoryID   string   `json:"repositoryID,omitempty"`
 	Reason         string   `json:"reason"`
 	Snapshot       string   `json:"snapshot,omitempty"`
 	BytesProcessed int64    `json:"bytesProcessed"`
@@ -27,7 +28,7 @@ type report struct {
 	ExitCode       int      `json:"exitCode"`
 }
 
-var snapshotID = regexp.MustCompile("^[0-9a-f]{64}$")
+var resticID = regexp.MustCompile("^[0-9a-f]{64}$")
 
 func worker() int {
 	r := runWorker()
@@ -56,14 +57,28 @@ func runWorker() report {
 			return report{Reason: "InvalidCredential"}
 		}
 	}
-	if os.Getenv("OPERATION") == "BackupRepository" {
-		return verifyRepository(env, os.Getenv("INITIALIZE") == "true")
+	probe := os.Getenv("OPERATION") == "BackupRepository"
+	expected := os.Getenv("EXPECTED_REPOSITORY_ID")
+	if probe || expected != "" {
+		check := verifyRepository(env, probe && os.Getenv("INITIALIZE") == "true", expected)
+		if probe || check.Reason != "Completed" {
+			return check
+		}
 	}
 	return execute(os.Getenv("OPERATION"), os.Getenv("SNAPSHOT"), os.Getenv("REQUEST_UID"), "/data", env)
 }
 
-func verifyRepository(env []string, initialize bool) report {
+func verifyRepository(env []string, initialize bool, expected string) report {
 	check := execute("BackupRepository", "", "", "", env)
+	if expected != "" {
+		if check.ExitCode == 10 {
+			check.Reason = "RepositoryLost"
+		}
+		if check.Reason == "Completed" && check.RepositoryID != expected {
+			check.Reason = "RepositoryMismatch"
+		}
+		return check
+	}
 	// Restic exit code 10 is the only signal that permits initialization.
 	if !initialize || check.ExitCode != 10 {
 		return check
@@ -89,7 +104,7 @@ func execute(op, snapshot, uid, dir string, env []string) report {
 	case "Backup":
 		args = append(args, "backup", "--force", "--host", "chomage", "--tag", "backup-"+uid, ".")
 	case "Restore":
-		if !snapshotID.MatchString(snapshot) {
+		if !resticID.MatchString(snapshot) {
 			return report{Reason: "InvalidSnapshot"}
 		}
 		f, err := os.Open(dir)
@@ -215,8 +230,15 @@ func logProgress(out io.Writer, op string, latest *atomic.Pointer[progress], sto
 
 func summary(reader io.Reader, op string, out io.Writer) report {
 	if op == "BackupRepository" {
+		var cfg struct {
+			ID string `json:"id"`
+		}
+		err := json.NewDecoder(reader).Decode(&cfg)
 		io.Copy(io.Discard, reader)
-		return report{Reason: "Completed"}
+		if err != nil || !resticID.MatchString(cfg.ID) {
+			return report{Reason: "InvalidRepositoryID"}
+		}
+		return report{Reason: "Completed", RepositoryID: cfg.ID}
 	}
 	var latest atomic.Pointer[progress]
 	stop := make(chan struct{})
@@ -263,7 +285,7 @@ func summary(reader io.Reader, op string, out io.Writer) report {
 		if m.Type != "summary" {
 			continue
 		}
-		if op == "Backup" && snapshotID.MatchString(m.Snapshot) {
+		if op == "Backup" && resticID.MatchString(m.Snapshot) {
 			r = report{Reason: "Completed", Snapshot: m.Snapshot, BytesProcessed: m.Bytes, FilesProcessed: m.Files, BytesAdded: m.Added}
 		} else if op == "Restore" {
 			r = report{Reason: "Completed", BytesProcessed: m.Restored, FilesProcessed: m.Count}

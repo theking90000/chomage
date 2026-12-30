@@ -16,20 +16,31 @@ func TestResticRoundTrip(t *testing.T) {
 	}
 	src, dst := t.TempDir(), t.TempDir()
 	env := []string{"RESTIC_REPOSITORY=" + t.TempDir(), "RESTIC_PASSWORD=testing"}
-	if r := verifyRepository(env, false); r.Reason != "RepositoryNotFound" || r.ExitCode != 10 {
+	if r := verifyRepository(env, false, ""); r.Reason != "RepositoryNotFound" || r.ExitCode != 10 {
 		t.Fatal(r)
 	}
-	if r := verifyRepository(env, true); r.Reason != "Completed" {
+	initial := verifyRepository(env, true, "")
+	if initial.Reason != "Completed" || !resticID.MatchString(initial.RepositoryID) {
+		t.Fatal(initial)
+	}
+	missing := t.TempDir()
+	if r := verifyRepository([]string{"RESTIC_REPOSITORY=" + missing, env[1]}, true, initial.RepositoryID); r.Reason != "RepositoryLost" {
+		t.Fatal(r)
+	}
+	if _, err := os.Stat(filepath.Join(missing, "config")); !os.IsNotExist(err) {
+		t.Fatal("missing repository recreated")
+	}
+	if r := verifyRepository(env, true, testID); r.Reason != "RepositoryMismatch" {
 		t.Fatal(r)
 	}
 	if err := os.WriteFile(filepath.Join(src, "hello"), []byte("hello"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if r := verifyRepository(env, true); r.Reason != "Completed" {
+	if r := verifyRepository(env, true, ""); r.Reason != "Completed" {
 		t.Fatal(r)
 	}
 	b := execute("Backup", "", "uid", src, env)
-	if b.Reason != "Completed" || b.BytesProcessed != 5 || b.BytesAdded < 1 || b.FilesProcessed != 1 || !snapshotID.MatchString(b.Snapshot) || len(b.Warnings) > 0 {
+	if b.Reason != "Completed" || b.BytesProcessed != 5 || b.BytesAdded < 1 || b.FilesProcessed != 1 || !resticID.MatchString(b.Snapshot) || len(b.Warnings) > 0 {
 		t.Fatal(b)
 	}
 	r := execute("Restore", b.Snapshot, "", dst, env)
@@ -43,7 +54,7 @@ func TestResticRoundTrip(t *testing.T) {
 		t.Fatal(r)
 	}
 	env[1] = "RESTIC_PASSWORD=wrong"
-	if r := verifyRepository(env, true); r.Reason != "InvalidPassword" || r.ExitCode != 12 {
+	if r := verifyRepository(env, true, ""); r.Reason != "InvalidPassword" || r.ExitCode != 12 {
 		t.Fatal(r)
 	}
 }
@@ -84,6 +95,7 @@ func TestRepositoryInitializationGuard(t *testing.T) {
 echo "$3" >> "$TRACE"
 case "$3" in
  cat)
+  echo '{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}'
   if [ -e "$TRACE.initialized" ]; then exit "$RECHECK"; fi
   exit "$CHECK" ;;
  init)
@@ -112,7 +124,7 @@ esac
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			trace := filepath.Join(t.TempDir(), "trace")
-			r := verifyRepository([]string{"TRACE=" + trace, "CHECK=" + tc.check, "INIT=" + tc.init, "RECHECK=" + tc.recheck}, tc.enabled)
+			r := verifyRepository([]string{"TRACE=" + trace, "CHECK=" + tc.check, "INIT=" + tc.init, "RECHECK=" + tc.recheck}, tc.enabled, "")
 			got, err := os.ReadFile(trace)
 			if err != nil || strings.Join(strings.Fields(string(got)), " ") != tc.trace || r.Reason != tc.reason {
 				t.Fatalf("trace %q, report %+v, error %v", got, r, err)

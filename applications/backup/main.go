@@ -207,7 +207,10 @@ func (c reconciler) observe(ctx context.Context, r resource, o *object, old fiel
 		return status("Pending", reason), err
 	}
 	if r == repos {
-		version := fmt.Sprintf("%x", sha256.Sum256([]byte(secret.GetResourceVersion())))[:12]
+		if pin := field(repo, "spec", "repositoryID"); pin != "" && pin != expectedID(repo) {
+			return status("Failed", "RepositoryMismatch"), nil
+		}
+		version := fmt.Sprintf("%x", sha256.Sum256([]byte("id/"+secret.GetResourceVersion()+"/"+field(repo, "spec", "repositoryID"))))[:12]
 		name = "check-" + string(o.GetUID()) + "-" + version
 		job, err := c.api(jobs).Get(ctx, name, meta.GetOptions{})
 		if err == nil {

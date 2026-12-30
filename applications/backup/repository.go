@@ -16,18 +16,35 @@ func readyCondition(repo *object) fields {
 	return nil
 }
 
+func expectedID(repo *object) string {
+	if known := field(repo, "status", "repositoryID"); known != "" {
+		return known
+	}
+	return field(repo, "spec", "repositoryID")
+}
+
 func repositoryReady(repo *object) bool {
 	condition := readyCondition(repo)
-	return condition["status"] == "True" && condition["observedGeneration"] == repo.GetGeneration()
+	return field(repo, "status", "repositoryID") != "" && condition["status"] == "True" && condition["observedGeneration"] == repo.GetGeneration()
 }
 
 // Publish only repository access information. Keep Pod diagnostics and
 // potentially sensitive provider output out of the cluster-wide resource.
 func repositoryStatus(repo *object, check fields) fields {
+	known := field(repo, "status", "repositoryID")
 	state, reason, message := "Unknown", "VerifyingAccess", "Checking access to the Restic repository."
 	switch check["phase"] {
 	case "Succeeded":
-		state, reason, message = "True", "RepositoryAccessible", "Restic opened the repository successfully."
+		id, _ := check["repositoryID"].(string)
+		switch {
+		case !resticID.MatchString(id):
+			state, reason, message = "False", "VerificationFailed", "Restic did not return a valid repository ID."
+		case expectedID(repo) != "" && expectedID(repo) != id:
+			state, reason, message = "False", "RepositoryMismatch", "The repository ID differs from the expected ID."
+		default:
+			known = id
+			state, reason, message = "True", "RepositoryAccessible", "Restic opened the repository successfully."
+		}
 	case "Failed":
 		state, reason, message = "False", "VerificationFailed", "Could not verify access to the Restic repository."
 	}
@@ -42,6 +59,10 @@ func repositoryStatus(repo *object, check fields) fields {
 		state, reason, message = "False", "InvalidRepository", "Check the repository URL."
 	case "InvalidPassword":
 		state, reason, message = "False", "InvalidPassword", "Restic could not unlock the repository."
+	case "RepositoryLost":
+		state, reason, message = "False", "RepositoryLost", "The expected repository is missing. Check the storage location and recover the original repository."
+	case "RepositoryMismatch":
+		state, reason, message = "False", "RepositoryMismatch", "The repository ID differs from the expected ID."
 	case "RepositoryNotFound":
 		state, reason, message = "False", "RepositoryNotFound", "Check the URL and confirm that the repository is initialized."
 	case "InitializationFailed":
@@ -54,8 +75,12 @@ func repositoryStatus(repo *object, check fields) fields {
 	if previous["status"] != state || transition == "" {
 		transition = time.Now().UTC().Format(time.RFC3339)
 	}
-	return fields{"conditions": []any{fields{
+	result := fields{"conditions": []any{fields{
 		"type": "Ready", "status": state, "reason": reason, "message": message,
 		"observedGeneration": repo.GetGeneration(), "lastTransitionTime": transition,
 	}}}
+	if known != "" {
+		result["repositoryID"] = known
+	}
+	return result
 }
