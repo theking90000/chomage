@@ -125,7 +125,7 @@ func (c rule) requestMatch(m gw.HTTPRouteMatch) (rule, bool) {
 	if m.Method != nil {
 		c.method = true
 		switch *m.Method {
-		case "GET", "HEAD", "POST", "PUT", "DELETE", "CONNECT", "OPTIONS", "TRACE", "PATCH":
+		case "GET", "HEAD", "POST", "PUT", "DELETE", "OPTIONS", "TRACE", "PATCH":
 			c.headers = append(c.headers, object{"name": ":method", "string_match": object{"exact": *m.Method}})
 		default:
 			return c, false
