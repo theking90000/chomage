@@ -21,35 +21,36 @@ request certificates for all managed zones. Protect the privileged
 
 ## Allow traffic on Talos
 
-Check that the [operator](../../distributions.md#inside-kubernetes) has
-installed the firewall API and identify the nodes serving your Edge.
+Ingress can maintain [FirewallRules](../../resources/networking.chomage.dev/firewall-rule.md)
+for the IPv4 listeners it sends to Envoy. The [operator](../../distributions.md#inside-kubernetes)
+applies these rules to Talos. Check that the API is installed with
+`kubectl get crd firewallrules.networking.chomage.dev`.
 
-```sh
-kubectl get crd firewallrules.networking.chomage.dev
-kubectl get nodes -o wide
-```
+**Ingress allows public IPv4 traffic by default.** Omitting
+`spec.values.firewallSources` uses `["0.0.0.0/0"]` on new installs and
+upgrades. This opens the selected ports on all IPv4 addresses of every
+serving machine.
 
-For public IPv4 traffic, save this as `firewall.yaml`. Replace `node01`
-with the Node name. Use a separate [FirewallRule](../../resources/networking.chomage.dev/firewall-rule.md)
-with a unique name for each serving machine.
+For private access, set the allowed networks in the Ingress Package before
+installing or upgrading. For example, to allow clients in `10.0.0.0/8` only,
+use the following values.
 
 ```yaml
-apiVersion: networking.chomage.dev/v1
-kind: FirewallRule
-metadata:
-  name: ingress-node01
 spec:
-  machine: node01
-  protocol: tcp
-  ports: [80, 443]
-  sources: [0.0.0.0/0]
+  values:
+    firewallSources:
+      - 10.0.0.0/8
 ```
 
-This allows connections from any IPv4 source on all IPv4 addresses of the
-machine. For a private service, restrict `sources` to your clients' networks.
-Commit the file to the repository watched by Flux or apply it directly
-with `kubectl apply -f firewall.yaml`. Check the result with
-`kubectl get firewallrule ingress-node01 -o yaml`.
+The source list applies to every Edge. Set `firewallSources: []` to disable
+automatic rules and manage access separately.
+
+Ingress combines all Edges on a machine into one rule, such as
+`ingress-freak1` for `freak1`. It allows TCP 80 for HTTP, including
+redirects, and adds TCP 443 when Envoy has an HTTPS listener with a
+certificate. Removing one Edge keeps the ports that other Edges still need.
+Ingress leaves rules created by other writers alone. Resolve any name
+collision before enabling automation.
 
 ## Expose a Service
 
@@ -75,6 +76,7 @@ kubectl -n chomage-ingress get deployment ingress
 kubectl -n chomage-ingress get daemonset envoy
 kubectl -n chomage-ingress get gateway internet -o yaml
 kubectl -n apps get httproute web -o yaml
+kubectl get firewallrules -l ingress.chomage.dev/managed=true
 curl -I https://www.example.com/
 ```
 
@@ -83,7 +85,7 @@ checks the configuration port. Check the Gateway's `Programmed` condition
 and the HTTPRoute conditions to verify routing. A disconnected Envoy
 keeps its last configuration until it reconnects or restarts.
 
-If the route is accepted but connections time out, check that the
+If automatic access is enabled and connections time out, check that the
 FirewallRule reports `ready: true` for the current generation. Test from
 outside the cluster and check any router or provider firewall on the path.
 
@@ -94,13 +96,13 @@ YAML from Git alone can leave resources running. [DNS retains published
 records](../dns/dns-binding.md#ownership) when bindings disappear. Check
 those records before reusing an address.
 
-Ingress leaves independently declared firewall rules in place. If no other
-service needs those ports, withdraw the rule from Git and verify deletion
-while the original machine is reachable. For a directly applied rule, run
-`kubectl delete firewallrule ingress-node01`.
+Ingress withdraws a machine's rule when its last IPv4 listener disappears.
+To withdraw all automatic rules, set `spec.values.firewallSources: []`.
+Check that the rules disappear while the original machines are reachable.
+Remove independent rules separately if they are no longer needed.
 
 Follow the [Package removal instructions](../../resources/packages.chomage.dev/package.md#flux)
 to uninstall Ingress. Helm removes the GatewayClass. Kubernetes garbage
-collects its Gateways, DNSBindings and automatic Certificates. Helm retains
+collects its Gateways, DNSBindings, automatic Certificates and managed FirewallRules. Helm retains
 the namespace and CRDs. Review remaining Secrets and independent resources
 before deleting the privileged namespace.

@@ -34,6 +34,14 @@ rules:
     resources: [gatewayclasses]
     resourceNames: [chomage]
     verbs: [get]
+  - apiGroups: ["networking.chomage.dev"]
+    resources: [firewallrules]
+    {{- if .Values.firewallSources }}
+    verbs: [get, list, watch, create, update, delete]
+    {{- else }}
+    # Withdraw rules from a previous configuration when automation is disabled.
+    verbs: [list, delete]
+    {{- end }}
   - apiGroups: ["dns.chomage.dev"]
     resources: [dnsbindings]
     verbs: [get, list, watch, create, update, delete]

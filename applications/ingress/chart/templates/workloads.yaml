@@ -87,6 +87,9 @@ spec:
       containers:
         - name: controller
           image: {{ required "set image to the published Ingress image" .Values.image | quote }}
+          env:
+            - name: INGRESS_FIREWALL_SOURCES
+              value: {{ join "," .Values.firewallSources | quote }}
           readinessProbe:
             tcpSocket: {port: 18000}
           volumeMounts:

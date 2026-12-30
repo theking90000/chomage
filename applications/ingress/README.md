@@ -12,6 +12,15 @@ the xDS port. A missing Edge API blocks reconciliation without preventing
 installation or withdrawing the last snapshot. Each Edge gets a Gateway
 of the same name in `chomage-ingress`, using GatewayClass `chomage`.
 
+## Talos firewall
+
+By default, Ingress uses `firewallSources: ["0.0.0.0/0"]` to allow public
+HTTP and, when configured, HTTPS on all IPv4 addresses of each serving
+machine. Set `spec.values.firewallSources` on the Ingress Package to
+narrower IPv4 CIDRs for private access or `[]` to withdraw automatic
+rules. The operator owns Talos access and cleanup. See the
+[setup and verification guide](../../docs/applications/ingress/README.md#allow-traffic-on-talos).
+
 ## Expose a Service
 
 For a Service named `web` in `apps` and an Edge named `internet`, declare
@@ -157,7 +166,7 @@ and any retained TLS Secrets before reusing an address or removing Ingress.
 ## Removal
 
 Helm removes the `chomage` GatewayClass on uninstall. Kubernetes garbage
-collects its Gateways, DNSBindings and automatic Certificates. Helm retains
+collects its Gateways, DNSBindings, automatic Certificates and managed FirewallRules. Helm retains
 the `chomage-ingress` namespace to protect independent resources. Review
 retained Secrets and the privileged namespace before deleting it.
 

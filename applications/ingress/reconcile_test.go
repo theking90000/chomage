@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"reflect"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -37,7 +38,7 @@ func gatewayClass() *u.Unstructured {
 
 func client() *fake.FakeDynamicClient {
 	return fake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
-		edges: "EdgeList", classes: "GatewayClassList", gateways: "GatewayList", routes: "HTTPRouteList", services: "ServiceList", endpoints: "EndpointSliceList", grants: "ReferenceGrantList", certificates: "CertificateList", bindings: "DNSBindingList", secrets: "SecretList",
+		firewallRules: "FirewallRuleList", edges: "EdgeList", classes: "GatewayClassList", gateways: "GatewayList", routes: "HTTPRouteList", services: "ServiceList", endpoints: "EndpointSliceList", grants: "ReferenceGrantList", certificates: "CertificateList", bindings: "DNSBindingList", secrets: "SecretList",
 	}, gatewayClass())
 }
 
@@ -51,7 +52,7 @@ func TestLateAPIsAndOverlappingEdges(t *testing.T) {
 		}
 		return false, nil, nil
 	})
-	r := reconciler{client: c, cache: cache.NewSnapshotCache(false, cache.IDHash{}, nil)}
+	r := reconciler{firewallSources: []any{"0.0.0.0/0"}, client: c, cache: cache.NewSnapshotCache(false, cache.IDHash{}, nil)}
 	run := func() { t.Helper(); _, err := r.Reconcile(ctx); check(t, err) }
 	run() // Record GatewayClass acceptance.
 	if result, err := r.Reconcile(ctx); err != nil || result.State != base.Blocked {
@@ -103,6 +104,25 @@ func TestLateAPIsAndOverlappingEdges(t *testing.T) {
 		}
 	}
 	verify("storage", 1, 0, 0)
+	verifyRules := func(want map[string][]any) {
+		t.Helper()
+		list, err := c.Resource(firewallRules).List(ctx, meta.ListOptions{})
+		check(t, err)
+		if len(list.Items) != len(want) {
+			t.Fatalf("expected rules %v, got %v", want, list.Items)
+		}
+		for i := range list.Items {
+			item := &list.Items[i]
+			node, _, _ := u.NestedString(item.Object, "spec", "machine")
+			spec := object{"machine": node, "protocol": "tcp", "ports": want[node], "sources": r.firewallSources}
+			if !meta.IsControlledBy(item, gatewayClass()) || item.GetName() != "ingress-"+node || !reflect.DeepEqual(item.Object["spec"], spec) {
+				t.Fatalf("unexpected firewall rule: %v", item)
+			}
+		}
+	}
+	http := []any{int64(80)}
+	both := []any{int64(80), int64(443)}
+	verifyRules(map[string][]any{"storage": http, "vps": http})
 	delete(missing, "dnsbindings")
 	run()
 	dns, err := c.Resource(bindings).List(ctx, meta.ListOptions{})
@@ -128,6 +148,7 @@ func TestLateAPIsAndOverlappingEdges(t *testing.T) {
 	run()
 	verify("storage", 2, 2, 2)
 	verify("vps", 2, 1, 1)
+	verifyRules(map[string][]any{"storage": both, "vps": both})
 	for _, g := range []schema.GroupVersionResource{gateways, bindings, certificates} {
 		items, err := (&pass{reconciler: &r}).api(g).List(ctx, meta.ListOptions{})
 		check(t, err)
@@ -147,14 +168,27 @@ func TestLateAPIsAndOverlappingEdges(t *testing.T) {
 			t.Fatalf("wrote at convergence: %v", action)
 		}
 	}
+	// Source restrictions must reach both machines even without Edge
+	// discovery. Keep the last known ports and Envoy configuration.
 	missing["edges"] = true
+	r.firewallSources = []any{"10.0.0.0/8"}
 	run()
 	verify("vps", 2, 1, 1)
+	verifyRules(map[string][]any{"storage": both, "vps": both})
 	delete(missing, "edges")
+	r.firewallSources = []any{"0.0.0.0/0"}
 	check(t, c.Resource(edges).Delete(ctx, "internet", meta.DeleteOptions{}))
+	c.ClearActions()
 	run()
+	// The withdrawn machine must never become public, even briefly before deletion.
+	for _, action := range c.Actions() {
+		if action.Matches("update", "firewallrules") && action.(kt.UpdateAction).GetObject().(*u.Unstructured).GetName() == "ingress-vps" {
+			t.Fatal("updated the withdrawn firewall rule before deleting it")
+		}
+	}
 	verify("vps", 0, 0, 0)
 	verify("storage", 2, 1, 1)
+	verifyRules(map[string][]any{"storage": both})
 
 	// The Gateway status limit must not constrain the xDS inventory.
 	edge, err := c.Resource(edges).Get(ctx, "fast", meta.GetOptions{})
@@ -178,6 +212,40 @@ func TestLateAPIsAndOverlappingEdges(t *testing.T) {
 	if len(addresses) != 16 || len(conditions) != 3 || conditions[2].(object)["type"] != "AddressesTruncated" {
 		t.Fatal(gateway.Object["status"])
 	}
+	// A conflicting Gateway leaves only its own machine uncertain. The
+	// other 16 rules must still be withdrawn when the last route disappears.
+	add(edges, "Edge", "", "conflict", object{
+		"spec":   object{"members": []any{object{"machine": "node-1"}}},
+		"status": object{"members": []any{observation("node-1", "192.0.2.1")}},
+	})
+	add(gateways, "Gateway", ns, "conflict", object{"spec": object{"gatewayClassName": "other"}})
+	// The conflicting Gateway makes the port set uncertain, but the
+	// configured source policy must still apply to every serving machine.
+	r.firewallSources = []any{"10.0.0.0/8"}
+	run()
+	for _, name := range []string{"ingress-node-1", "ingress-node-2"} {
+		rule, err := c.Resource(firewallRules).Get(ctx, name, meta.GetOptions{})
+		check(t, err)
+		sources, _, _ := u.NestedSlice(rule.Object, "spec", "sources")
+		if !reflect.DeepEqual(sources, r.firewallSources) {
+			t.Fatalf("%s retained stale sources %v", name, sources)
+		}
+	}
+	check(t, c.Resource(routes).Namespace("apps").Delete(ctx, "fast", meta.DeleteOptions{}))
+	r.firewallSources = []any{"10.68.0.0/16"}
+	run()
+	verifyRules(map[string][]any{"node-1": both})
+
+	// Once the conflicting Edge no longer targets node-1, the last rule
+	// can be removed even though the Gateway conflict persists.
+	conflict, err := c.Resource(edges).Get(ctx, "conflict", meta.GetOptions{})
+	check(t, err)
+	conflict.Object["spec"] = object{"members": []any{object{"machine": "other"}}}
+	conflict.Object["status"] = object{"members": []any{observation("other", "192.0.2.99")}}
+	_, err = c.Resource(edges).Update(ctx, conflict, meta.UpdateOptions{})
+	check(t, err)
+	run()
+	verifyRules(nil)
 }
 
 func observation(node, ip string) object {
