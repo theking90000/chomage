@@ -1,4 +1,4 @@
-package main
+package bootstrap
 
 import (
 	"context"
@@ -60,19 +60,19 @@ current-context: test
 	ctx, cancel := context.WithTimeout(kubernetes.WithKubeconfig(t.Context(), []byte(config)), 5*time.Second)
 	defer cancel()
 	calls := 0
-	target := &watchedTarget{changes: make(chan struct{}, 1), child: observation(func(context.Context) (base.Result, error) {
+	target := &Target{Changes: make(chan struct{}, 1), Child: observation(func(context.Context) (base.Result, error) {
 		calls++
 		if calls == 1 {
 			return base.Result{State: base.Unknown}, nil
 		}
 		return base.Result{State: base.Converged}, nil
 	})}
-	defer target.stop()
+	defer target.Stop()
 	root := observation(func(ctx context.Context) (base.Result, error) {
-		target.stop()
+		target.Stop()
 		return target.Reconcile(ctx)
 	})
-	got, err := runner.RunUntilSettledWithWakeup(ctx, root, time.Hour, target.changes)
+	got, err := runner.RunUntilSettledWithWakeup(ctx, root, time.Hour, target.Changes)
 	if err != nil || got.State != base.Converged || calls != 2 {
 		t.Fatalf("got %+v after %d calls, error %v", got, calls, err)
 	}

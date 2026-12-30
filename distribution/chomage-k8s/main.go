@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/theking90000/chomage/base"
+	"github.com/theking90000/chomage/packages/bootstrap"
 	"github.com/theking90000/chomage/packages/chart"
 	"github.com/theking90000/chomage/packages/compose"
 	"github.com/theking90000/chomage/packages/credentials"
@@ -22,6 +23,7 @@ import (
 	"github.com/theking90000/chomage/packages/network"
 	"github.com/theking90000/chomage/packages/resources/server"
 	"github.com/theking90000/chomage/packages/secrets"
+	"github.com/theking90000/chomage/packages/storagepool"
 	"github.com/theking90000/chomage/packages/talos"
 	"github.com/theking90000/chomage/packages/talosenrollment"
 	"github.com/theking90000/chomage/runner"
@@ -39,9 +41,9 @@ func run() int {
 		slog.SetLogLoggerLevel(slog.LevelDebug)
 	}
 
-	target := &watchedTarget{
-		changes: make(chan struct{}, 1),
-		child: compose.Group{
+	target := &bootstrap.Target{
+		Changes: make(chan struct{}, 1),
+		Child: compose.Group{
 			network.New(),
 			talosenrollment.New(),
 			flux.New(),
@@ -55,6 +57,7 @@ func run() int {
 		chart.Resources(),
 		gitsync.Resources(),
 		machine.New(),
+		storagepool.Resources(),
 		credentials.New(),
 		etcd.New(),
 		kubernetes.New(),
@@ -62,14 +65,14 @@ func run() int {
 		// A failed or partial publication cannot establish the voter set.
 		compose.Sequential{source, identity.New(target)},
 	}
-	root := bootstrap{target: target}
+	root := bootstrap.Root{Target: target}
 	defer root.Destroy()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
 	ctx, closeClients := network.WithClients(ctx)
 	defer closeClients()
-	defer target.stop()
-	result, err := runner.RunUntilSettledWithWakeup(server.WithChild(ctx, children), &root, 5*time.Second, target.changes)
+	defer target.Stop()
+	result, err := runner.RunUntilSettledWithWakeup(server.WithChild(ctx, children), &root, 5*time.Second, target.Changes)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err, result.Message)
 		return 1

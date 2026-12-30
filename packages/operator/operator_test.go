@@ -1,4 +1,4 @@
-package main
+package operator
 
 import (
 	"context"
@@ -56,7 +56,7 @@ contexts:
 current-context: pod
 `)
 	run := kubernetes.WithKubeconfig(resources.WithKubeconfig(ctx, config), config)
-	_, err = operator(path).Reconcile(run)
+	_, err = New(path).Reconcile(run)
 	mu.Lock()
 	defer mu.Unlock()
 	if err != context.Canceled || len(waiting) != 0 {

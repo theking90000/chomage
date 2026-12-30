@@ -1,4 +1,4 @@
-package main
+package bootstrap
 
 import (
 	"context"
@@ -16,27 +16,27 @@ import (
 
 // Release access before rechecking Git and identity, even when either
 // prerequisite prevents the target from running on this pass.
-type bootstrap struct {
+type Root struct {
 	server.Reconciler
-	target *watchedTarget
+	Target *Target
 }
 
-func (b *bootstrap) Reconcile(ctx context.Context) (base.Result, error) {
-	b.target.stop()
+func (b *Root) Reconcile(ctx context.Context) (base.Result, error) {
+	b.Target.Stop()
 	return b.Reconciler.Reconcile(ctx)
 }
 
 // The managed API is available only inside the identity child. Borrow that
 // access for one Unknown wait, then recheck the route and identity next pass.
-type watchedTarget struct {
-	child   base.Reconciler
-	changes chan struct{}
+type Target struct {
+	Child   base.Reconciler
+	Changes chan struct{}
 	cancel  context.CancelFunc
 	done    chan struct{}
 }
 
-func (t *watchedTarget) Reconcile(ctx context.Context) (base.Result, error) {
-	result, err := t.child.Reconcile(ctx)
+func (t *Target) Reconcile(ctx context.Context) (base.Result, error) {
+	result, err := t.Child.Reconcile(ctx)
 	if err == nil && result.State == base.Unknown {
 		// Client setup also consumes the retry budget. A missing target or
 		// failed watch must never delay the next ordinary observation.
@@ -48,7 +48,7 @@ func (t *watchedTarget) Reconcile(ctx context.Context) (base.Result, error) {
 	return result, err
 }
 
-func (t *watchedTarget) listen(ctx context.Context) {
+func (t *Target) listen(ctx context.Context) {
 	defer close(t.done)
 	client, err := kubernetes.ClientFromContext(ctx)
 	if err != nil {
@@ -60,19 +60,19 @@ func (t *watchedTarget) listen(ctx context.Context) {
 		WakeOnReconnect: true,
 		Watches:         slices.Concat(chart.Watches(), flux.Watches(), secrets.Watches()),
 	}
-	stop := config.Listen(ctx, client, t.changes)
+	stop := config.Listen(ctx, client, t.Changes)
 	defer stop()
 	<-ctx.Done()
 }
 
-func (t *watchedTarget) stop() {
+func (t *Target) Stop() {
 	if t.cancel != nil {
 		t.cancel()
 		<-t.done
 		t.cancel = nil
 		// A timer and a change may have fired together.
 		select {
-		case <-t.changes:
+		case <-t.Changes:
 		default:
 		}
 	}

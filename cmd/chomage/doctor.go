@@ -80,6 +80,9 @@ func doctor(in io.Reader, out io.Writer) error {
 		return nil
 	}
 	var failures []error
+	if err := w.checkStoragePools(); err != nil {
+		failures = append(failures, err)
+	}
 	for _, name := range integrationNames() {
 		if err := integrations[name].Doctor(&w); err != nil {
 			failures = append(failures, fmt.Errorf("%s: %w", name, err))

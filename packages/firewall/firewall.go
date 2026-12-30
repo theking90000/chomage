@@ -26,16 +26,25 @@ import (
 
 	"github.com/theking90000/chomage/base"
 	"github.com/theking90000/chomage/packages/compose"
+	"github.com/theking90000/chomage/packages/controller"
 	"github.com/theking90000/chomage/packages/kubernetes"
 	"github.com/theking90000/chomage/packages/resources"
 	"github.com/theking90000/chomage/packages/talos"
 )
 
+// Watches tracks intent and withdrawal, ignoring status-only updates.
+func Watches() []controller.Watch {
+	return []controller.Watch{
+		{Resource: rules, Revision: func(obj *unstructured.Unstructured) string {
+			return fmt.Sprintf("%d/%t/%t", obj.GetGeneration(), obj.GetDeletionTimestamp() != nil, slices.Contains(obj.GetFinalizers(), finalizer))
+		}},
+	}
+}
+
 //go:embed crds/*.yaml
 var definitions embed.FS
 
 var rules = schema.GroupVersionResource{Group: "networking.chomage.dev", Version: "v1", Resource: "firewallrules"}
-var nodes = schema.GroupVersionResource{Version: "v1", Resource: "nodes"}
 
 var errIdentity = errors.New("Talos hardware UUID missing, invalid or different from the original machine")
 
@@ -209,7 +218,7 @@ func configure(ctx context.Context, k dynamic.Interface, api machineAPI, obj *un
 			return false, "", err
 		}
 	}
-	ip, err := internalIP(ctx, k, s.Machine)
+	ip, err := kubernetes.InternalIP(ctx, k, s.Machine)
 	if err != nil {
 		return false, "", err
 	}
@@ -259,27 +268,4 @@ func configure(ctx context.Context, k dynamic.Interface, api machineAPI, obj *un
 		return false, "", err
 	}
 	return true, id, nil
-}
-
-func internalIP(ctx context.Context, k dynamic.Interface, machine string) (string, error) {
-	node, err := k.Resource(nodes).Get(ctx, machine, metav1.GetOptions{})
-	if err != nil {
-		return "", err
-	}
-	return nodeInternalIP(node)
-}
-
-func nodeInternalIP(node *unstructured.Unstructured) (string, error) {
-	addresses, _, err := unstructured.NestedSlice(node.Object, "status", "addresses")
-	if err != nil {
-		return "", err
-	}
-	for _, address := range addresses {
-		entry, _ := address.(map[string]any)
-		raw, _ := entry["address"].(string)
-		if ip, err := netip.ParseAddr(raw); entry["type"] == "InternalIP" && err == nil {
-			return ip.String(), nil
-		}
-	}
-	return "", errors.New("node has no internal IP")
 }
