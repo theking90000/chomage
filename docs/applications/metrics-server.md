@@ -4,41 +4,6 @@ Metrics Server provides recent pod and node CPU and memory usage for
 `kubectl top` and resource-based autoscaling. Install one instance per
 cluster. It keeps recent samples in memory.
 
-## Before installing
-
-Check for an existing metrics provider, the
-[FirewallPolicy](../resources/networking.chomage.dev/firewall-policy.md)
-definition and a schedulable control plane.
-
-```sh
-kubectl get apiservice v1beta1.metrics.k8s.io --ignore-not-found
-kubectl get crd firewallpolicies.networking.chomage.dev
-kubectl get nodes -l node-role.kubernetes.io/control-plane -o wide
-```
-
-If the first command returns an APIService, identify its owner before
-installing. The chart needs the aggregation layer and kubelet webhook
-authentication and authorization. Upgrade the Chomage operator first if
-the firewall definition is missing.
-
-**Check kubelet serving certificates.** Each kubelet must present a
-certificate trusted by the Kubernetes CA with its internal IP in the
-subject alternative names. From a host with access to the kubelet port,
-check each internal IP against the cluster CA PEM file.
-
-```sh
-openssl s_client -connect "$NODE_IP:10250" -verify_ip "$NODE_IP" \
-  -verify_return_error -CAfile "$CLUSTER_CA" </dev/null
-```
-
-Talos nodes using self-signed kubelet certificates need a trusted serving
-certificate before scraping works. With Talos 1.15, configure
-`KubeletConfig.config.serverTLSBootstrap` and arrange for verification and
-approval of kubelet serving CSRs, including renewals. Check `kubectl get csr`.
-Verify node identity and requested addresses before approval. The chart
-does not edit Talos or approve certificates. Metrics Server always uses
-the CA bundle mounted with its Kubernetes service account.
-
 ## Install
 
 In your cluster repository, run the helper, review the proposed commit
@@ -114,7 +79,9 @@ those same node IPs. Restrict access to the namespace and its labels.
 
 - For pending pods, check node labels, taints and available resources.
 - For missing samples, inspect `kubectl -n chomage-metrics-server logs deployment/metrics-server`.
-  Check the kubelet CA and IP names for TLS errors. For timeouts, inspect
+  For TLS errors, check that each kubelet serving certificate covers its
+  internal IP and chains to the CA mounted with the service account.
+  For timeouts, inspect
   [generated rules](../resources/networking.chomage.dev/firewall-policy.md#apply-and-verify).
 - For an unavailable APIService, run `kubectl describe apiservice v1beta1.metrics.k8s.io`.
   The chart pins the service certificate in the APIService and reuses the
