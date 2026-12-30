@@ -116,15 +116,16 @@ func TestServingApproval(t *testing.T) {
 		}
 	}
 	const ip = "10.68.0.2"
-	node := &unstructured.Unstructured{Object: obj{"apiVersion": "v1", "kind": "Node", "metadata": obj{"name": "beacon"}, "status": obj{"addresses": []any{obj{"type": "InternalIP", "address": ip}}}}}
+	node := &unstructured.Unstructured{Object: obj{"apiVersion": "v1", "kind": "Node", "metadata": obj{"name": "beacon", "creationTimestamp": "2026-02-01T10:00:00Z"}, "status": obj{"addresses": []any{obj{"type": "InternalIP", "address": ip}}}}}
 	k := fake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{csrs: "CertificateSigningRequestList"}, node)
+	requested := "2026-02-01T10:01:00Z"
 	submit := func(name string, spec certificates.CertificateSigningRequestSpec) {
 		t.Helper()
 		raw, err := runtime.DefaultUnstructuredConverter.ToUnstructured(&spec)
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = k.Resource(csrs).Create(ctx, &unstructured.Unstructured{Object: obj{"apiVersion": csrs.GroupVersion().String(), "kind": "CertificateSigningRequest", "metadata": obj{"name": name, "uid": name, "resourceVersion": "1"}, "spec": raw}}, metav1.CreateOptions{})
+		_, err = k.Resource(csrs).Create(ctx, &unstructured.Unstructured{Object: obj{"apiVersion": csrs.GroupVersion().String(), "kind": "CertificateSigningRequest", "metadata": obj{"name": name, "uid": name, "resourceVersion": "1", "creationTimestamp": requested}, "spec": raw}}, metav1.CreateOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -185,6 +186,24 @@ func TestServingApproval(t *testing.T) {
 	// An unrelated enrollment can arrive before its configuration.
 	create("talos.chomage.dev", "TalosEnrollment", "other", obj{"machine": "quay", "configuration": "unavailable", "network": obj{"member": "quay-private"}})
 	submit("renew", servingRequest(t, ip, "beacon"))
+	step(base.Pending, 1)
+	step(base.Converged, 0)
+	// A replacement can reuse both the name and IP while an old CSR is pending.
+	submit("stale", servingRequest(t, ip, "beacon"))
+	if err := k.Resource(nodes).Delete(ctx, "beacon", metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	node.SetUID("replacement")
+	node.Object["metadata"].(obj)["creationTimestamp"] = "2026-02-01T10:05:00Z"
+	if _, err := k.Resource(nodes).Create(ctx, node, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	step(base.Blocked, 0)
+	if err := k.Resource(csrs).Delete(ctx, "stale", metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	requested = "2026-02-01T10:06:00Z"
+	submit("fresh", servingRequest(t, ip, "beacon"))
 	step(base.Pending, 1)
 	step(base.Converged, 0)
 	submit("wrong", servingRequest(t, "10.68.0.3", "beacon"))

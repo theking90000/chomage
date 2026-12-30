@@ -67,7 +67,7 @@ func reconcileServing(ctx context.Context, k dynamic.Interface) (base.Result, er
 			results = append(results, base.Result{State: base.Blocked, Message: "CSR/" + csr.Name + ": unexpected kubelet serving request"})
 			continue
 		}
-		if err := verifyServingNode(ctx, k, name, ip); err != nil {
+		if err := verifyServingNode(ctx, k, name, ip, csr.CreationTimestamp); err != nil {
 			results = append(results, base.Result{State: base.Blocked, Message: fmt.Sprintf("CSR/%s: %v", csr.Name, err)})
 			continue
 		}
@@ -88,7 +88,7 @@ func reconcileServing(ctx context.Context, k dynamic.Interface) (base.Result, er
 	return compose.Merge(results...), errors.Join(errs...)
 }
 
-func verifyServingNode(ctx context.Context, k dynamic.Interface, name string, ip netip.Addr) error {
+func verifyServingNode(ctx context.Context, k dynamic.Interface, name string, ip netip.Addr, requested metav1.Time) error {
 	node, err := k.Resource(nodes).Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
 		return err
@@ -96,6 +96,9 @@ func verifyServingNode(ctx context.Context, k dynamic.Interface, name string, ip
 	var current core.Node
 	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(node.Object, &current); err != nil {
 		return err
+	}
+	if requested.IsZero() || current.CreationTimestamp.IsZero() || requested.Before(&current.CreationTimestamp) {
+		return fmt.Errorf("cannot establish that the request belongs to the current Node/%s", name)
 	}
 	expected := core.NodeAddress{Type: core.NodeInternalIP, Address: ip.String()}
 	if current.DeletionTimestamp != nil || !slices.Contains(current.Status.Addresses, expected) {
