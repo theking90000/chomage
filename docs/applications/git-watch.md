@@ -12,13 +12,24 @@ access to Git.
    [Ingress](ingress/README.md) with a reachable Edge, DNS and HTTPS.
 2. Run `chomage add git-watch`, review and push the Package commit.
    Wait for `kubectl get crd gitwatches.git.chomage.dev` to succeed.
-3. Generate a dedicated random secret in a password manager. Use
-   `chomage credential add` to encrypt a file containing just the secret
-   without a trailing newline. Share it with the cluster operator. Keep
-   the plaintext outside Git and remove the temporary file after use.
-4. Run `chomage add git-watch` again to declare a watch using that
-   Credential. Leave the public path blank to use Flux's generated path
-   without a rewrite. Review and push the commit.
+3. Run `chomage add git-watch` again. Choose the GitSync, provider,
+   Credential, Edge and a dedicated hostname. Accept the stable public
+   path or enter your own. Review the HTTPS URL before committing.
+4. If the Credential is missing, confirm sharing with the cluster operator
+   and unlock your identity. Paste a dedicated secret from your password
+   manager at the hidden prompt. For GitHub with `gh` installed, press
+   Enter to generate a secret instead. Both identities can decrypt it.
+   The wizard commits the encrypted Credential alongside GitWatch.
+5. For a GitHub.com GitSync with `gh` installed, the interactive wizard
+   asks after the local commit whether to register the push webhook.
+   Check the repository, URL and Credential before approving. The CLI
+   passes the secret to `gh api` over standard input. Push your commit
+   and verify delivery once Ingress is ready.
+
+Registration defaults to no. To retry, run `chomage add git-watch` with
+the same GitSync and watch name. This also works for a generated secret
+if you declined registration. Existing hooks at the URL are left alone.
+For manual registration, use a secret you have saved separately.
 
 Restrict GitWatch writes to trusted administrators. They can request
 credentials and publish routes. In `flux-system`, the application service
@@ -46,15 +57,16 @@ spec:
   ingress:
     edge: internet
     domain: hooks.example.com
+    path: /git/production
 ```
 
 Use a dedicated hostname per watch. Ingress assigns one route per host.
-A custom exact path requires Gateway API URLRewrite support. GitWatch
-rewrites that path to the current Flux Receiver path. Omit `path` to
+The CLI defaults to `/git/<watch-name>` with dots replaced by hyphens.
+GitWatch rewrites this exact path to the current Flux Receiver path. Omit `path` in YAML to
 expose the generated path directly. In that case update the provider URL
-after rotating the token.
+after rotating the token. Automatic registration requires a fixed path.
 
-## Connect the provider
+## Manual setup and verification
 
 Check `kubectl get gitwatch production -o yaml`. Once `status.ready` is
 true for the current generation, register `status.url` in the repository
