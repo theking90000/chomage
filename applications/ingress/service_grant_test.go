@@ -10,7 +10,7 @@ import (
 
 func TestServiceReferenceGrants(t *testing.T) {
 	ctx, c := t.Context(), client()
-	p := pass{Context: ctx, reconciler: &reconciler{client: c}}
+	controller := &reconciler{client: c}
 	for _, namespace := range []string{"apps", "shared"} {
 		svc := &u.Unstructured{Object: object{"apiVersion": "v1", "kind": "Service", "metadata": object{"namespace": namespace, "name": "api"},
 			"spec": object{"ports": []any{object{"port": int64(80), "protocol": "TCP"}}}}}
@@ -34,6 +34,7 @@ func TestServiceReferenceGrants(t *testing.T) {
 	verify := func(allowed bool) {
 		t.Helper()
 		c.ClearActions()
+		p := controller.newPass(ctx)
 		a := attachment{route: route}
 		sites, err := p.resolve(&a, map[string][]string{})
 		check(t, err)

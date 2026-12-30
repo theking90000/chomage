@@ -11,7 +11,6 @@ import (
 	"github.com/theking90000/chomage/applications/certs/request"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	u "k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	gw "sigs.k8s.io/gateway-api/apis/v1"
 )
 
 var errAmbiguous = errors.New("multiple matching Certificates")
@@ -34,38 +33,6 @@ type certificateIndex struct {
 	err                error
 }
 
-// Gateway API authorization is distinct from the controller's RBAC permission
-// to read a Secret. Never try a foreign Secret without a matching grant.
-func grantsForGateways(list *u.UnstructuredList) (map[secretRef]bool, error) {
-	allowed := map[secretRef]bool{}
-	for i := range list.Items {
-		obj := &list.Items[i]
-		if obj.GetDeletionTimestamp() != nil {
-			continue
-		}
-		var grant gw.ReferenceGrant
-		if err := convert.FromUnstructured(obj.Object, &grant); err != nil {
-			return nil, err
-		}
-		for _, from := range grant.Spec.From {
-			if from.Group != group || from.Kind != "Gateway" || from.Namespace != ns {
-				continue
-			}
-			for _, to := range grant.Spec.To {
-				if to.Group != "" || to.Kind != "Secret" {
-					continue
-				}
-				ref := secretRef{namespace: grant.Namespace}
-				if to.Name != nil {
-					ref.name = string(*to.Name)
-				}
-				allowed[ref] = true
-			}
-		}
-	}
-	return allowed, nil
-}
-
 func (p *pass) discoverCertificates(existing *u.UnstructuredList) *certificateIndex {
 	idx := &certificateIndex{
 		loaded:    map[secretRef]material{},
@@ -79,16 +46,12 @@ func (p *pass) discoverCertificates(existing *u.UnstructuredList) *certificateIn
 		idx.err = err
 		return idx
 	}
-	permissions, err := p.api(grants).List(p, meta.ListOptions{})
-	if err != nil {
-		idx.err = err
+	permissions := p.referenceGrants()
+	if permissions.err != nil {
+		idx.err = permissions.err
 		return idx
 	}
-	allowed, err := grantsForGateways(permissions)
-	if err != nil {
-		idx.err = err
-		return idx
-	}
+	allowed := permissions.secrets
 	for i := range list.Items {
 		obj := &list.Items[i]
 		if obj.GetDeletionTimestamp() != nil {

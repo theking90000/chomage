@@ -19,11 +19,12 @@ const owner = "ingress.chomage.dev/managed"
 type pass struct {
 	*reconciler
 	context.Context
-	class    *u.Unstructured
-	tlsIndex *certificateIndex
-	changed  bool
-	retry    error // Non-routing API errors reported after publishing the snapshot.
-	wanted   map[schema.GroupVersionResource]map[string]bool
+	class       *u.Unstructured
+	tlsIndex    *certificateIndex
+	permissions *grantIndex
+	changed     bool
+	retry       error // Non-routing API errors reported after publishing the snapshot.
+	wanted      map[schema.GroupVersionResource]map[string]bool
 }
 
 func (p *pass) api(g schema.GroupVersionResource) dynamic.ResourceInterface {
