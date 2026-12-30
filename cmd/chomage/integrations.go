@@ -20,6 +20,7 @@ var integrations = map[string]integration{
 	"ingress":      {Add: addIngress, Doctor: doctorIngress},
 	"operator":     {NeedsIdentity: true, Add: addOperator, Doctor: doctorOperator},
 	"git-editor":   {NeedsIdentity: true, Add: addGitEditor, Doctor: doctorGitEditor},
+	"git-watch":    {Add: addGitWatch, Doctor: doctorGitWatch},
 }
 
 func integrationNames() []string { return slices.Sorted(maps.Keys(integrations)) }
