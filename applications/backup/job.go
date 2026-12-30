@@ -12,15 +12,10 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 )
 
-func claim(o *object) string {
-	if o.GetKind() == "Backup" {
-		return field(o, "spec", "source")
-	}
-	return field(o, "spec", "destination")
-}
+const jobLabel = "backup.chomage.dev/worker"
 
-func (c reconciler) checkVolume(ctx context.Context, o *object) (string, error) {
-	pvc, err := c.api(volumes).Get(ctx, claim(o), meta.GetOptions{})
+func (c reconciler) checkDestination(ctx context.Context, destination string) (string, error) {
+	pvc, err := c.api(volumes).Get(ctx, destination, meta.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		return "ClaimMissing", nil
 	}
@@ -29,9 +24,6 @@ func (c reconciler) checkVolume(ctx context.Context, o *object) (string, error) 
 	}
 	if pvc.GetDeletionTimestamp() != nil || field(pvc, "spec", "volumeMode") == "Block" {
 		return "ClaimUnavailable", nil
-	}
-	if o.GetKind() == "Backup" {
-		return "", nil
 	}
 	list, err := c.api(pods).List(ctx, meta.ListOptions{})
 	if err != nil {
@@ -46,7 +38,7 @@ func (c reconciler) checkVolume(ctx context.Context, o *object) (string, error) 
 			continue
 		}
 		for _, v := range pod.Spec.Volumes {
-			if v.PersistentVolumeClaim != nil && v.PersistentVolumeClaim.ClaimName == claim(o) {
+			if v.PersistentVolumeClaim != nil && v.PersistentVolumeClaim.ClaimName == destination {
 				return "DestinationInUse", nil
 			}
 		}
@@ -54,7 +46,7 @@ func (c reconciler) checkVolume(ctx context.Context, o *object) (string, error) 
 	return "", nil
 }
 
-func (c reconciler) newJob(name string, o, repo *object, secret string) (*object, error) {
+func (c reconciler) newJob(name string, o, repo *object, secret, claimName string) (*object, error) {
 	container := core.Container{
 		Name: "restic", Image: c.image, Args: []string{"worker"},
 		Env: []core.EnvVar{
@@ -78,14 +70,14 @@ func (c reconciler) newJob(name string, o, repo *object, secret string) (*object
 			container.SecurityContext.Capabilities.Add = append(container.SecurityContext.Capabilities.Add, "CHOWN", "FOWNER")
 		}
 		container.VolumeMounts = append(container.VolumeMounts, core.VolumeMount{Name: "data", MountPath: "/data", ReadOnly: ro})
-		mounts = append(mounts, core.Volume{Name: "data", VolumeSource: core.VolumeSource{PersistentVolumeClaim: &core.PersistentVolumeClaimVolumeSource{ClaimName: claim(o), ReadOnly: ro}}})
+		mounts = append(mounts, core.Volume{Name: "data", VolumeSource: core.VolumeSource{PersistentVolumeClaim: &core.PersistentVolumeClaimVolumeSource{ClaimName: claimName, ReadOnly: ro}}})
 	}
 	if o.GetKind() == "BackupRepository" {
 		container.SecurityContext.RunAsUser = new(int64(65532))
 	}
 	job := batch.Job{
 		TypeMeta:   meta.TypeMeta{APIVersion: "batch/v1", Kind: "Job"},
-		ObjectMeta: meta.ObjectMeta{Name: name, Namespace: c.namespace, OwnerReferences: []meta.OwnerReference{owner(o)}},
+		ObjectMeta: meta.ObjectMeta{Name: name, Namespace: c.namespace, Labels: map[string]string{jobLabel: "true"}, OwnerReferences: []meta.OwnerReference{owner(o)}},
 		Spec: batch.JobSpec{BackoffLimit: new(int32(0)), Template: core.PodTemplateSpec{Spec: core.PodSpec{
 			RestartPolicy: core.RestartPolicyNever, AutomountServiceAccountToken: new(false), EnableServiceLinks: new(false),
 			SecurityContext: &core.PodSecurityContext{SeccompProfile: &core.SeccompProfile{Type: core.SeccompProfileTypeRuntimeDefault}},

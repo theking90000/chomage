@@ -1,8 +1,8 @@
 # Restore CRD
 
 A Restore recovers one Restic snapshot into an empty filesystem PVC.
-[Install Backup](README.md#install) and create the destination claim and
-[BackupRepository](backup-repository.md) in the Restore namespace.
+[Install Backup](README.md#install) and create the destination claim in the Restore
+namespace. Select a cluster-wide [BackupRepository](backup-repository.md).
 The original [Backup](backup.md) resource can be absent.
 
 ```yaml

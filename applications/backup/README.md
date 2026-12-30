@@ -17,7 +17,10 @@ The Dockerfile also accepts a prebuilt static binary at `<arch>/backup` with
 The worker emits a bounded JSON report through the container termination
 message. Keep raw Restic output out of logs and status.
 
-For a cluster test use a disposable namespace and repository. Follow the
+For a cluster test use a disposable cluster and repository. Follow the
 guide with two filesystem claims. Verify restored checksums, a refusal to
 restore over existing files, and no new Job after restarting the controller.
 Rotate the Credential and verify that the repository check runs again.
+For a disposable retained PV, exercise `onUnclaimed: CreatePVC` twice.
+Check that the temporary claim disappears and the PV becomes available
+again after both successful and failed Jobs.

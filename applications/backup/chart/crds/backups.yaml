@@ -42,9 +42,15 @@ spec:
                   maxLength: 253
                   pattern: '^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$'
                 source:
+                  description: Name of the cluster-scoped filesystem PersistentVolume.
                   type: string
                   maxLength: 253
                   pattern: '^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$'
+                onUnclaimed:
+                  type: string
+                  description: CreatePVC temporarily claims an available Retain volume for this backup.
+                  enum: [Fail, CreatePVC]
+                  default: Fail
             status:
               type: object
               properties:
@@ -65,3 +71,6 @@ spec:
                 bytesProcessed: {type: integer, format: int64}
                 filesProcessed: {type: integer, format: int64}
                 bytesAdded: {type: integer, format: int64}
+                temporaryClaimUID: {type: string}
+                volumeUID: {type: string}
+                cleanup: {type: string}

@@ -4,30 +4,55 @@ Connect a [BackupRepository](backup-repository.md), then create one
 [Backup](backup.md) per recovery point and one [Restore](restore.md)
 per recovery attempt.
 Each operation runs a Kubernetes Job. This version supports existing Restic
-repositories on S3-compatible storage over HTTPS and filesystem PVCs.
+repositories on S3-compatible storage over HTTPS and filesystem volumes.
 
 ## Install
 
-Install the chart once per trusted workload namespace. Replace the image
-with the Backup image available to your cluster.
+Run `chomage add backup` once in your infrastructure checkout. Select the
+chart repository and tag, review the proposed commit and confirm it. Run
+`chomage doctor`, review `git show` and push the commit. The CLI writes a
+[Package](../../resources/packages.chomage.dev/package.md) with the resolved
+chart digest. The published chart pins the worker and controller image.
 
-```sh
-helm install backup applications/backup/chart --namespace photos \
-  --set image=registry.example.org/chomage/backup:1
+```yaml
+apiVersion: packages.chomage.dev/v1
+kind: Package
+metadata:
+  name: backup
+spec:
+  repositoryRef:
+    name: official
+  chart: backup
+  digest: sha256:1111111111111111111111111111111111111111111111111111111111111111
 ```
 
-Helm installs the three cluster-wide CRDs from the chart's `crds/` directory.
-Review and apply CRD changes separately on upgrades. The controller's Role
-is limited to its release namespace. It reads PVCs and Pods, requests Secrets,
-creates and observes Jobs, and updates status. Jobs run without a service
-account token. Filesystem workers run as root with DAC_OVERRIDE to read
-private files. Restore also uses CHOWN and FOWNER to restore metadata.
+The digest above is an example. Keep the one resolved by the CLI.
+Wait for the controller before creating a repository.
 
-Restrict writes to these resources to trusted operators who can already
-access the namespace's data and referenced credentials. A repository author
-can select a destination for data and request a Chomage Credential. A restore
-author can read any snapshot in that repository. Use separate repositories
-and credentials across trust boundaries.
+```sh
+kubectl -n chomage-system rollout status deployment/backup
+```
+
+One controller in `chomage-system` serves all namespaces. Declare a
+cluster-wide BackupRepository once. Submit each Backup or Restore in the
+namespace of its PVC. The controller creates the Job and requests credential
+delivery there automatically. No namespace-specific installation is needed.
+
+### Trust and permissions
+
+Use this version in a trusted cluster. There is no per-repository access
+policy. The controller can read PVs, PVCs and Secrets, list Pods,
+and create Secrets and Jobs across namespaces. Temporary claim support
+also grants it PVC creation and deletion, PV patch access to release its
+own binding, and Backup patch access for cleanup finalizers. A user who can submit Backup or
+Restore requests can select any repository. Users able to read Secrets or
+run Pods in a participating namespace may access the repository credentials
+and all of its snapshots. Restrict write access to the three resources.
+
+Workers run without a service account token. Filesystem workers use root
+and DAC_OVERRIDE to read private files. Restore also uses CHOWN and FOWNER.
+Kubernetes scheduling, storage access modes and Pod security rules still
+apply.
 
 ## Connect a repository
 
@@ -53,7 +78,6 @@ apiVersion: backup.chomage.dev/v1
 kind: BackupRepository
 metadata:
   name: primary
-  namespace: photos
 spec:
   url: s3:https://s3.example.org/bucket/photos
   credentialRef:
@@ -62,7 +86,7 @@ spec:
 
 The controller requests the `repository` key of an owned Secret using
 `credentials.chomage.dev/repository`. It waits for delivery and checks
-access with `restic cat config`. A changed Secret version triggers a new
+access with `restic cat config`. A changed Secret version in `chomage-system` triggers a new
 check. `Ready` records the last successful check. If a check fails, correct
 the problem and rotate the credential or recreate the repository declaration
 to retry. Deleting the declaration leaves the external repository intact.
@@ -77,10 +101,13 @@ metadata:
   namespace: photos
 spec:
   repository: primary
-  source: library
+  source: library-disk
 ```
 
-The source is an existing PVC in the same namespace. The Job reads the
+`source` always names a PersistentVolume. For a bound volume, find its name
+in the `VOLUME` column of `kubectl -n photos get pvc`. Backup resolves the
+claim automatically. For an [unclaimed PV](backup.md#back-up-an-unclaimed-pv),
+set `onUnclaimed: CreatePVC` to request a temporary claim. The Job reads the
 mounted volume without writing to it. This is a live file copy. Pause writers
 or use an application-consistent export when files must agree with one
 another. Kubernetes applies the PV's node affinity. An existing writer or

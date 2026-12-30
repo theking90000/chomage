@@ -57,15 +57,19 @@ func main() {
 		log.Fatal("POD_NAMESPACE and IMAGE required")
 	}
 	cfg := controller.Config{Interval: 30 * time.Second, Timeout: 5 * time.Minute}
-	for _, r := range []resource{repos, backups, restores, jobs} {
-		cfg.Watches = append(cfg.Watches, controller.Watch{Resource: r, Namespace: c.namespace})
+	for _, r := range []resource{repos, backups, restores} {
+		cfg.Watches = append(cfg.Watches, controller.Watch{Resource: r})
 	}
+	cfg.Watches = append(cfg.Watches, controller.Watch{Resource: jobs, LabelSelector: jobLabel + "=true"})
 	if err := cfg.Run(ctx, c, watches); err != nil && ctx.Err() == nil {
 		log.Fatal(err)
 	}
 }
 
 func (c reconciler) api(r resource) dynamic.ResourceInterface {
+	if r == repos {
+		return c.client.Resource(r)
+	}
 	return c.client.Resource(r).Namespace(c.namespace)
 }
 
@@ -78,18 +82,24 @@ func (c reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 	var results []base.Result
 	var failures []error
 	for _, r := range []resource{repos, backups, restores} {
-		list, err := c.api(r).List(ctx, meta.ListOptions{})
+		list, err := c.client.Resource(r).List(ctx, meta.ListOptions{})
 		if err != nil {
 			return base.Result{}, err
 		}
 		for i := range list.Items {
 			o := &list.Items[i]
-			if o.GetDeletionTimestamp() != nil {
+			if o.GetDeletionTimestamp() != nil && (r != backups || !hasCleanup(o)) {
 				continue
 			}
-			result, err := c.sync(ctx, r, o)
+			// Repository probes run beside the controller. PVC Jobs must run
+			// in the namespace of the request and its claim.
+			scoped := c
+			if r != repos {
+				scoped.namespace = o.GetNamespace()
+			}
+			result, err := scoped.sync(ctx, r, o)
 			if err != nil {
-				failures = append(failures, fmt.Errorf("%s/%s: %w", r.Resource, o.GetName(), err))
+				failures = append(failures, fmt.Errorf("%s %s/%s: %w", r.Resource, scoped.namespace, o.GetName(), err))
 			}
 			results = append(results, result)
 		}
@@ -99,9 +109,19 @@ func (c reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 
 func (c reconciler) sync(ctx context.Context, r resource, o *object) (base.Result, error) {
 	old, _, _ := u.NestedMap(o.Object, "status")
+	if r == backups && hasCleanup(o) && (o.GetDeletionTimestamp() != nil || old["phase"] == "Succeeded" || old["phase"] == "Failed") {
+		return c.cleanup(ctx, o, old)
+	}
 	next, err := c.observe(ctx, r, o, old)
 	if err != nil {
 		return base.Result{}, err
+	}
+	if next == nil {
+		return base.Result{State: base.Pending}, nil
+	}
+	if old["temporaryClaimUID"] != nil && next["temporaryClaimUID"] == nil {
+		next["temporaryClaimUID"] = old["temporaryClaimUID"]
+		next["volumeUID"] = old["volumeUID"]
 	}
 	if !reflect.DeepEqual(old, next) {
 		o.Object["status"] = next
@@ -151,12 +171,26 @@ func (c reconciler) observe(ctx context.Context, r resource, o *object, old fiel
 	if !validEndpoint(field(repo, "spec", "url")) {
 		return status("Failed", "InvalidRepository"), nil
 	}
-	secret, reason, err := c.credential(ctx, repo, r == repos)
+	claimName := field(o, "spec", "destination")
+	if r == backups {
+		var state fields
+		var err error
+		claimName, state, err = c.pvSource(ctx, o)
+		if claimName == "" || state != nil || err != nil {
+			return state, err
+		}
+	} else if r == restores {
+		reason, err := c.checkDestination(ctx, claimName)
+		if err != nil || reason != "" {
+			return status("Pending", reason), err
+		}
+	}
+	secret, reason, err := c.credential(ctx, repo)
 	if err != nil || reason != "" {
 		return status("Pending", reason), err
 	}
-	version := fmt.Sprintf("%x", sha256.Sum256([]byte(secret.GetResourceVersion())))[:12]
 	if r == repos {
+		version := fmt.Sprintf("%x", sha256.Sum256([]byte(secret.GetResourceVersion())))[:12]
 		name = "check-" + string(o.GetUID()) + "-" + version
 		if old["jobName"] == name && (old["phase"] == "Ready" || old["phase"] == "Failed") {
 			return old, nil
@@ -172,22 +206,18 @@ func (c reconciler) observe(ctx context.Context, r resource, o *object, old fiel
 		if !apierrors.IsNotFound(err) {
 			return nil, err
 		}
-	} else {
-		if field(repo, "status", "jobName") != "check-"+string(repo.GetUID())+"-"+version {
-			return status("Pending", "CredentialChanged"), nil
-		}
-		reason, err := c.checkVolume(ctx, o)
-		if err != nil || reason != "" {
-			return status("Pending", reason), err
-		}
 	}
-	job, err := c.newJob(name, o, repo, secret.GetName())
+	job, err := c.newJob(name, o, repo, secret.GetName(), claimName)
 	if err != nil {
 		return nil, err
 	}
 	live, err := c.api(jobs).Create(ctx, job, meta.CreateOptions{})
 	if err != nil {
-		return status("Pending", "JobCreationFailed"+string(apierrors.ReasonForError(err))), nil
+		phase := "Pending"
+		if apierrors.IsForbidden(err) || apierrors.IsInvalid(err) {
+			phase = "Failed"
+		}
+		return status(phase, "JobCreationFailed"+string(apierrors.ReasonForError(err))), nil
 	}
 	return c.jobStatus(ctx, o, live, nil)
 }
@@ -199,11 +229,11 @@ func owner(o *object) meta.OwnerReference {
 const annotation = "credentials.chomage.dev/repository"
 
 // Repository specs are immutable. Never adopt another request or write Secret data.
-func (c reconciler) credential(ctx context.Context, repo *object, create bool) (*object, string, error) {
+func (c reconciler) credential(ctx context.Context, repo *object) (*object, string, error) {
 	name := "repository-" + string(repo.GetUID())
 	ref := field(repo, "spec", "credentialRef", "name")
 	s, err := c.api(secrets).Get(ctx, name, meta.GetOptions{})
-	if apierrors.IsNotFound(err) && create {
+	if apierrors.IsNotFound(err) {
 		s = &object{}
 		s.SetAPIVersion("v1")
 		s.SetKind("Secret")

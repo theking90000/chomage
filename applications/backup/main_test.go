@@ -61,6 +61,7 @@ func TestLifecycle(t *testing.T) {
 		create(pods, pod)
 	}
 	repo := request("BackupRepository", "primary", fields{"url": "s3:https://example.org/b", "credentialRef": fields{"name": "cred"}})
+	repo.SetNamespace("")
 	create(repos, repo)
 	create(backups, request("Backup", "copy", fields{"repository": "primary", "source": "photos"}))
 	pass()
@@ -73,18 +74,21 @@ func TestLifecycle(t *testing.T) {
 	pass()
 	check := get(jobs, field(get(repos, "primary"), "status", "jobName"))
 	finish(check, report{Reason: "Completed"}, false)
-	pass()
-	if o := get(backups, "copy"); field(o, "status", "reason") != "ClaimMissing" {
-		t.Fatal(o)
+	pv := availablePV()
+	pv.Object["status"] = fields{"phase": "Bound"}
+	pv.Object["spec"].(fields)["claimRef"] = fields{"name": "library", "namespace": "test", "uid": "library"}
+	if _, err := client.Resource(pvs).Create(ctx, pv, meta.CreateOptions{}); err != nil {
+		t.Fatal(err)
 	}
-	pvc := request("PersistentVolumeClaim", "photos", fields{})
+	pvc := request("PersistentVolumeClaim", "library", fields{"volumeName": "photos"})
 	pvc.SetAPIVersion("v1")
+	pvc.Object["status"] = fields{"phase": "Bound"}
 	create(volumes, pvc)
 	pass()
 	job := get(jobs, "backup-copy")
 	spec := job.Object["spec"].(fields)["template"].(fields)["spec"].(fields)
 	source := spec["volumes"].([]any)[2].(fields)["persistentVolumeClaim"].(fields)
-	if source["readOnly"] != true || source["claimName"] != "photos" || spec["automountServiceAccountToken"] != false {
+	if source["readOnly"] != true || source["claimName"] != "library" || spec["automountServiceAccountToken"] != false {
 		t.Fatal(job)
 	}
 	snap := strings.Repeat("a", 64)
@@ -137,8 +141,7 @@ func TestOccupiedRestore(t *testing.T) {
 	pod.SetAPIVersion("v1")
 	client := fake.NewSimpleDynamicClient(runtime.NewScheme(), pvc, pod)
 	c := reconciler{client, "test", "image"}
-	o := request("Restore", "recover", fields{"destination": "photos"})
-	if reason, err := c.checkVolume(t.Context(), o); reason != "DestinationInUse" || err != nil {
+	if reason, err := c.checkDestination(t.Context(), "photos"); reason != "DestinationInUse" || err != nil {
 		t.Fatal(reason, err)
 	}
 }

@@ -24,15 +24,16 @@ helm template edge applications/edge/chart --include-crds \
 
 CI also builds with `SOURCE=prebuilt` and a context containing
 `amd64/edge` and `arm64/edge`. It pins the published image in chart values.
-Helm installs the CRD from `chart/crds` on first install. Apply any updated
-schema separately before an upgrade.
+The chart includes the CRD in `chart/crds`. Review schema changes separately
+before an upgrade.
 
-Use a disposable cluster with access to the test image. The ownership test
+In a disposable cluster, use `chomage add edge` and push the resulting
+`Package/edge` declaration as described in the installation guide. Wait for
+the Edge CRD and DaemonSet before running the ownership test. The test
 creates a uniquely named Edge and removes it by UID. It verifies concurrent
 writes and withdrawal against the API server's actual merge semantics.
 
 ```sh
-helm install edge applications/edge/chart --set image=edge:test
 EDGE_TEST_KUBECONFIG="$KUBECONFIG" go test -count=1 ./applications/edge -run TestStatusOwnership
 ```
 

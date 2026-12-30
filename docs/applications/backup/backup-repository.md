@@ -1,8 +1,8 @@
 # BackupRepository CRD
 
 A BackupRepository connects [Backup](backup.md) and [Restore](restore.md)
-requests to an existing Restic repository. [Install Backup](README.md#install)
-in the namespace that contains the PVCs. Initialize the repository separately
+requests across all namespaces to an existing Restic repository.
+[Install Backup](README.md#install) once per cluster. Initialize the repository separately
 and keep its password and access keys available outside the cluster.
 
 ```yaml
@@ -10,7 +10,6 @@ apiVersion: backup.chomage.dev/v1
 kind: BackupRepository
 metadata:
   name: primary
-  namespace: photos
 spec:
   url: s3:https://s3.example.org/bucket/photos
   credentialRef:
@@ -28,14 +27,17 @@ Both fields are required and immutable. Neither has a default.
 
 The [credential payload](README.md#connect-a-repository) must contain
 `RESTIC_PASSWORD`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`.
-The controller creates a Secret in the repository's namespace and requests
-delivery with the annotation `credentials.chomage.dev/repository`.
+The controller requests an owned Secret in `chomage-system` for the access
+check and in each namespace that uses this repository. Requests use the
+annotation `credentials.chomage.dev/repository`. Read the
+[trust and permissions](README.md#trust-and-permissions) before sharing
+a repository.
 The Secret reconciler supplies `data.repository`.
 
 ## Verify access
 
 ```sh
-kubectl -n photos get backuprepositories.backup.chomage.dev primary -o yaml
+kubectl get backuprepositories.backup.chomage.dev primary -o yaml
 ```
 
 Check `status.phase` and `status.reason` before submitting work.
@@ -48,7 +50,7 @@ Check `status.phase` and `status.reason` before submitting work.
 | `Failed` | Check the URL, payload and password. Inspect the [Job details](README.md#read-the-result) for warnings and exit codes. |
 
 After fixing a failed check, rotate the credential or recreate the declaration
-to retry. Deleting the resource removes its owned Secret and check Jobs.
+to retry. Deleting the resource removes its owned Secrets and check Jobs.
 The external repository and its snapshots remain available.
 
 [API definition](../../../applications/backup/chart/crds/backuprepositories.yaml)

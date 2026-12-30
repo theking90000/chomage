@@ -1,4 +1,4 @@
 apiVersion: v2
 name: backup
-description: One-shot Restic backups and restores for Kubernetes filesystem claims
+description: Restic backups of filesystem PVs and restores into empty PVCs
 version: 0.1.0
