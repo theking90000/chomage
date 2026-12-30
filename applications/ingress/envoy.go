@@ -32,6 +32,7 @@ import (
 const invalidBackend = "invalid-backend"
 
 type backend struct {
+	grant   *serviceRef
 	filters []gw.HTTPRouteFilter
 	name    string
 	targets []object
@@ -251,24 +252,31 @@ func (m machine) snapshot(node string) (*cache.Snapshot, error) {
 
 func (r *reconciler) publish(ctx context.Context, nodes map[string]machine) error {
 	// A connected node that lost its last route must receive explicit empty lists.
-	for _, name := range append(r.cache.GetStatusKeys(), r.previous...) {
+	for _, name := range slices.AppendSeq(r.cache.GetStatusKeys(), maps.Keys(r.previous)) {
 		if nodes[name] == nil {
 			nodes[name] = machine{}
 		}
 	}
-	r.previous = slices.Collect(maps.Keys(nodes))
+	return r.publishMachines(ctx, nodes)
+}
+
+func (r *reconciler) publishMachines(ctx context.Context, nodes map[string]machine) error {
+	if r.previous == nil {
+		r.previous = map[string]machine{}
+	}
 	for name, m := range nodes {
 		snapshot, err := m.snapshot(name)
 		if err != nil {
 			return err
 		}
 		old, _ := r.cache.GetSnapshot(name)
-		if old != nil && old.GetVersion(xds.ListenerType) == snapshot.GetVersion(xds.ListenerType) {
-			continue
+		if old == nil || old.GetVersion(xds.ListenerType) != snapshot.GetVersion(xds.ListenerType) {
+			if err = r.cache.SetSnapshot(ctx, name, snapshot); err != nil {
+				return err
+			}
 		}
-		if err = r.cache.SetSnapshot(ctx, name, snapshot); err != nil {
-			return err
-		}
+		// Keep the source namespace even when two routes produce identical xDS.
+		r.previous[name] = m
 	}
 	return nil
 }

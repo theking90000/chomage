@@ -202,6 +202,43 @@ func (r *reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 	return result, nil
 }
 
+// Discovery outages freeze placement. Recheck only previously allowed
+// references, without opening new listeners or resolving new endpoints.
+func (r *reconciler) revokeServices(ctx context.Context) error {
+	refs := map[serviceRef][]*backend{}
+	for _, m := range r.previous {
+		for _, sites := range m {
+			for _, s := range sites {
+				for _, rule := range s.rules {
+					for i := range rule.backends {
+						b := &rule.backends[i]
+						if b.grant != nil {
+							refs[*b.grant] = append(refs[*b.grant], b)
+						}
+					}
+				}
+			}
+		}
+	}
+	var retry error
+	for ref, backends := range refs {
+		err := r.authorizeService(ctx, ref.source, ref.target, ref.name)
+		if err == nil {
+			continue
+		}
+		if transientAPIError(err) {
+			retry = errors.Join(retry, err)
+			continue
+		}
+		log.Printf("withdraw Service reference from %s: %v", ref.source, err)
+		for _, b := range backends {
+			*b = backend{name: invalidBackend, filters: b.filters}
+		}
+	}
+	// Retry a failed publication even if the cached entries are already denied.
+	return errors.Join(retry, r.publishMachines(ctx, r.previous))
+}
+
 func (p *pass) run() (base.Result, error) {
 	blocked := base.Result{State: base.Blocked, Message: "check Gateway and HTTPRoute conditions"}
 	class, err := p.api(classes).Get(p, "chomage", meta.GetOptions{})
@@ -223,12 +260,12 @@ func (p *pass) run() (base.Result, error) {
 		return blocked, err
 	}
 	list, err := p.api(edges).List(p, meta.ListOptions{})
-	if apierrors.IsNotFound(err) {
-		// Missing discovery is not an empty inventory. Retry without withdrawing routes.
-		return base.Result{State: base.Blocked, Message: "waiting for the Edge API"}, nil
-	}
 	if err != nil {
-		return blocked, fmt.Errorf("list edges.edge.chomage.dev/v1: %w", err)
+		revokeErr := p.revokeServices(p)
+		if apierrors.IsNotFound(err) {
+			return base.Result{State: base.Blocked, Message: "waiting for the Edge API"}, revokeErr
+		}
+		return blocked, errors.Join(fmt.Errorf("list edges.edge.chomage.dev/v1: %w", err), revokeErr)
 	}
 	topology := map[string][]address{}
 	for i := range list.Items {

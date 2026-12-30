@@ -80,12 +80,20 @@ func TestLateAPIsAndOverlappingEdges(t *testing.T) {
 			observations = append(observations, observation("vps", "192.0.2.2"))
 		}
 		add(edges, "Edge", "", edge, object{"spec": object{"members": members}, "status": object{"members": observations}})
-		add(services, "Service", "apps", edge, object{"spec": object{"ports": []any{object{"port": int64(80), "protocol": "TCP"}}}})
-		add(endpoints, "EndpointSlice", "apps", edge, object{"metadata": object{"labels": object{"kubernetes.io/service-name": edge}}, "ports": []any{object{"port": int64(8080)}}, "endpoints": []any{object{"addresses": []any{"10.0.0.1"}}}})
+		target := "apps"
+		if edge == "internet" {
+			target = "shared"
+			add(grants, "ReferenceGrant", "shared", "allow", object{"spec": object{
+				"from": []any{object{"group": group, "kind": "HTTPRoute", "namespace": "apps"}},
+				"to":   []any{object{"group": "", "kind": "Service", "name": "internet"}},
+			}})
+		}
+		add(services, "Service", target, edge, object{"spec": object{"ports": []any{object{"port": int64(80), "protocol": "TCP"}}}})
+		add(endpoints, "EndpointSlice", target, edge, object{"metadata": object{"labels": object{"kubernetes.io/service-name": edge}}, "ports": []any{object{"port": int64(8080)}}, "endpoints": []any{object{"addresses": []any{"10.0.0.1"}}}})
 		add(routes, "HTTPRoute", "apps", edge, object{"spec": object{
 			"parentRefs": []any{object{"name": edge, "namespace": ns}},
 			"hostnames":  []any{edge + ".example.com"},
-			"rules":      []any{object{"backendRefs": []any{object{"name": edge, "port": int64(80)}}}},
+			"rules":      []any{object{"backendRefs": []any{object{"name": edge, "namespace": target, "port": int64(80)}}}},
 		}})
 	}
 	// An oversized match on the same Edge must not block other routes
@@ -185,6 +193,25 @@ func TestLateAPIsAndOverlappingEdges(t *testing.T) {
 	r.firewallSources = []any{"10.0.0.0/8"}
 	run()
 	verify("vps", 2, 1, 1)
+	verifyRules(map[string][]any{"storage": both, "vps": both})
+	// A revoked grant must remove the foreign backend on both machines
+	// without dropping the unrelated local Service or the listeners.
+	before, err := r.cache.GetSnapshot("vps")
+	check(t, err)
+	check(t, c.Resource(grants).Namespace("shared").Delete(ctx, "allow", meta.DeleteOptions{}))
+	run()
+	verify("vps", 2, 0, 1)
+	verify("storage", 2, 1, 2)
+	after, err := r.cache.GetSnapshot("vps")
+	check(t, err)
+	if before.GetVersion(xds.ListenerType) == after.GetVersion(xds.ListenerType) {
+		t.Fatal("listener still references the revoked Service")
+	}
+	local, err := r.cache.GetSnapshot("storage")
+	check(t, err)
+	if local.GetResources(xds.ClusterType)["apps/fast/80"] == nil {
+		t.Fatal("local Service withdrawn")
+	}
 	verifyRules(map[string][]any{"storage": both, "vps": both})
 	delete(missing, "edges")
 	r.firewallSources = []any{"0.0.0.0/0"}

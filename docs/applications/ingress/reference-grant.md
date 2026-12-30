@@ -110,3 +110,8 @@ Omitting `to[].name` authorizes all Services in `shared`. Same-namespace
 references need no grant. Removing the last matching grant sets
 `ResolvedRefs=False` with reason `RefNotPermitted` on reconciliation.
 The denied backend's share of traffic receives HTTP 500.
+
+If Edge discovery becomes unavailable, Ingress keeps the last published
+listeners and rechecks their cross-namespace Service grants. Revocation
+still withdraws the affected backend. New grants take effect after discovery
+recovers. Route status updates also wait for discovery to recover.

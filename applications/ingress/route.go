@@ -57,6 +57,11 @@ func addresses(edge *u.Unstructured, now time.Time) []address {
 	return result
 }
 
+type serviceRef struct {
+	source, target string
+	name           gw.ObjectName
+}
+
 var errRefNotPermitted = errors.New("HTTPRoute Service reference not permitted")
 
 // Only the target namespace can authorize the reference. Check before
@@ -351,6 +356,9 @@ func (r *reconciler) rules(ctx context.Context, route *gw.HTTPRoute) ([]rule, er
 			var b backend
 			if err == nil && weight > 0 {
 				b, err = r.backend(ctx, target, ref)
+				if err == nil && target != route.Namespace {
+					b.grant = &serviceRef{route.Namespace, target, ref.Name}
+				}
 			}
 			if err != nil {
 				if transientAPIError(err) {

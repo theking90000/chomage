@@ -57,7 +57,7 @@ type reconciler struct {
 	firewallSources []any
 	client          dynamic.Interface
 	cache           cache.SnapshotCache
-	previous        []string
+	previous        map[string]machine
 	acks            acknowledgements
 }
 
