@@ -101,9 +101,10 @@ func EditStorageVolume(data []byte, p StorageVolume, remove bool) ([]byte, error
 // StorageState contains observation only. A matching directory alone is
 // insufficient to establish the identity of the mounted filesystem.
 type StorageState struct {
-	FilesystemUUID, Filesystem                            string
-	Size                                                  uint64
-	Mounted, Occupied, Protected, Ambiguous, MountPresent bool
+	FilesystemUUID, Filesystem              string
+	Size                                    uint64
+	Mounted, Occupied, Protected, Ambiguous bool
+	MountPresent, VolumePresent             bool
 }
 
 func (c *Client) StorageState(ctx context.Context, p StorageVolume) (StorageState, error) {
@@ -161,6 +162,7 @@ func storageState(ctx context.Context, st state.CoreStateReader, p StorageVolume
 			}
 			continue
 		}
+		out.VolumePresent = true
 		ready = volume.Metadata().Phase() == resource.PhaseRunning && v.Phase == block.VolumePhaseReady && v.ErrorMessage == "" &&
 			path != "" && v.Location == path && v.MountLocation == path && v.UUID == out.FilesystemUUID && v.PartitionUUID == p.PartitionUUID
 	}
@@ -221,6 +223,11 @@ func systemStorageState(ctx context.Context, st state.CoreStateReader, p Storage
 		return out, errors.New("cannot verify EPHEMERAL filesystem identity and size")
 	}
 	id := constants.UserVolumePrefix + p.Name
+	vol, err := safe.StateGetByID[*block.VolumeStatus](ctx, st, id)
+	if err != nil && !state.IsNotFoundError(err) {
+		return out, readError("directory volume", err)
+	}
+	out.VolumePresent = err == nil
 	mounts, err := safe.StateListAll[*block.MountStatus](ctx, st)
 	if err != nil {
 		return out, readError("mount status", err)
@@ -234,9 +241,8 @@ func systemStorageState(ctx context.Context, st state.CoreStateReader, p Storage
 			continue
 		}
 		out.MountPresent = true
-		vol, err := safe.StateGetByID[*block.VolumeStatus](ctx, st, id)
-		if err != nil {
-			return out, readError("directory volume", err)
+		if !out.VolumePresent {
+			continue
 		}
 		dir := vol.TypedSpec()
 		out.Mounted = vol.Metadata().Phase() == resource.PhaseRunning && dir.Type == block.VolumeTypeDirectory && dir.Phase == block.VolumePhaseReady && dir.ErrorMessage == "" &&

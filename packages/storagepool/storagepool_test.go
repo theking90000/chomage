@@ -204,6 +204,7 @@ func testPoolLifecycle(t *testing.T, system bool) {
 		t.Fatalf("expected a directory only: %s", h.data)
 	}
 	step("WaitingForMount", 1)
+	h.disk.VolumePresent = true
 	h.disk.MountPresent = true
 	h.disk.Mounted = true
 	step("Mounted", 1)
@@ -235,6 +236,12 @@ func testPoolLifecycle(t *testing.T, system bool) {
 	step("Unmounting", 2)
 	if !slices.Contains(get().GetFinalizers(), finalizer) {
 		t.Fatal("released while still mounted")
+	}
+	// The mount controller has removed MountStatus but is retrying a busy unmount.
+	h.disk = talos.StorageState{VolumePresent: true}
+	step("Unmounting", 2)
+	if !slices.Contains(get().GetFinalizers(), finalizer) {
+		t.Fatal("released before volume teardown completed")
 	}
 	h.disk = talos.StorageState{}
 	step("Unmounting", 2)

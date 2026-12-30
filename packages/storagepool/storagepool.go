@@ -292,7 +292,9 @@ func (v *observation) observe(ctx context.Context, k dynamic.Interface, api mach
 	}
 	if change == nil {
 		switch {
-		case deleting && state.MountPresent:
+		// Talos destroys MountStatus before unmounting. A busy mount
+		// keeps its VolumeStatus until the unmount succeeds.
+		case deleting && (state.MountPresent || state.VolumePresent):
 			return v.outcome("Unmounting", "Waiting for Talos to remove the mount.")
 		case deleting:
 			return v.outcome("Release", "")

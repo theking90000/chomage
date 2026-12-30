@@ -126,9 +126,13 @@ drive. Status alone cannot protect in-flight writes against physical removal.
 
 Stop consumers, then remove the StoragePool declaration while the original
 machine is reachable. The controller removes its matching Talos document
-and waits for the mount to disappear before releasing the finalizer. It
-does not request deletion of files or partitions. Removing a system pool
-leaves the shared `EPHEMERAL` filesystem mounted. Keep the operator running
-until deletion completes.
+and waits for both the pool's `MountStatus` and `VolumeStatus` to disappear
+before releasing the finalizer. Talos can remove `MountStatus` while it is
+still retrying a busy unmount. If deletion stalls at `Unmounting`, check
+for consumers that still use the volume.
+
+The operator does not request deletion of files or partitions. Removing a
+system pool leaves the shared `EPHEMERAL` filesystem mounted. Keep the
+operator running until deletion completes.
 
 [API definition](../../../packages/storagepool/crds/storagepools.yaml)

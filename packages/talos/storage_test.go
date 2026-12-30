@@ -70,7 +70,7 @@ func TestStorageState(t *testing.T) {
 	*volume.TypedSpec() = block.VolumeStatusSpec{Phase: block.VolumePhaseReady, Location: "/dev/sdb1", MountLocation: "/dev/sdb1", PartitionUUID: p.PartitionUUID, UUID: p.FilesystemUUID}
 	add(volume)
 	got, err := storageState(ctx, st, p)
-	if err != nil || got.Mounted || got.MountPresent || got.Filesystem != "ext4" || got.Size != 4096 {
+	if err != nil || got.Mounted || got.MountPresent || !got.VolumePresent || got.Filesystem != "ext4" || got.Size != 4096 {
 		t.Fatal(got, err)
 	}
 	mount := block.NewMountStatus(ns, "e-media")
@@ -122,12 +122,16 @@ func TestSystemStorageState(t *testing.T) {
 	*d.TypedSpec() = block.DiscoveredVolumeSpec{DevPath: "/dev/vda6", Name: "xfs", Size: 4096, UUID: "abcdef01-1234-1234-1234-123456789abc"}
 	add(d)
 	got, err := storageState(ctx, st, p)
-	if err != nil || got.Mounted || got.Size != 4096 || got.FilesystemUUID != d.TypedSpec().UUID || got.Filesystem != "xfs" {
+	if err != nil || got.Mounted || got.VolumePresent || got.Size != 4096 || got.FilesystemUUID != d.TypedSpec().UUID || got.Filesystem != "xfs" {
 		t.Fatal(got, err)
 	}
 	vol := block.NewVolumeStatus(ns, "u-data")
 	*vol.TypedSpec() = block.VolumeStatusSpec{Phase: block.VolumePhaseReady, Type: block.VolumeTypeDirectory}
 	add(vol)
+	got, err = storageState(ctx, st, p)
+	if err != nil || got.MountPresent || !got.VolumePresent {
+		t.Fatal("directory volume without mount", got, err)
+	}
 	m := block.NewMountStatus(ns, "u-data")
 	m.TypedSpec().Target = "/var/mnt/data"
 	add(m)
