@@ -39,6 +39,10 @@ func TestEnvoy(t *testing.T) {
 		t.Skip("set ENVOY_BIN to exercise the chart bootstrap")
 	}
 	backendServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path == "/split" {
+			fmt.Fprintf(w, "%s/%s/%s", req.Host, req.Header.Get("X-Rule"), req.Header.Get("X-Backend"))
+			return
+		}
 		if req.Host == "internal.example.com" {
 			w.Header().Set("X-Remove", "old")
 			fmt.Fprint(w, req.RequestURI, " ", req.Header.Get("X-Test"))
@@ -72,7 +76,13 @@ func TestEnvoy(t *testing.T) {
 	b := backend{name: "test", targets: []object{{"endpoint": object{"address": socket("127.0.0.1", int32(port))}}}}
 	m := machine{"127.0.0.1": {{host: host, secret: "shared/wildcard", tls: true, cert: crt, key: key, rules: []rule{{path: "/", backends: []backend{b}, weights: []int32{1}}}}}}
 	first := &m["127.0.0.1"][0]
+	canary := b
+	canary.name = "canary"
+	canary.filters = backendTestFilters()
 	first.rules = append([]rule{
+		{path: "/split", backends: []backend{b, canary}, weights: []int32{1, 1}, filters: []gw.HTTPRouteFilter{
+			{Type: gw.HTTPRouteFilterRequestHeaderModifier, RequestHeaderModifier: &gw.HTTPHeaderFilter{Set: []gw.HTTPHeader{{Name: "X-Rule", Value: "all"}}}},
+		}},
 		{path: "/api", backends: []backend{b}, weights: []int32{1}, filters: []gw.HTTPRouteFilter{
 			{Type: gw.HTTPRouteFilterURLRewrite, URLRewrite: &gw.HTTPURLRewriteFilter{Hostname: ptr.To(gw.PreciseHostname("internal.example.com")), Path: &gw.HTTPPathModifier{Type: gw.PrefixMatchHTTPPathModifier, ReplacePrefixMatch: ptr.To("/")}}},
 			{Type: gw.HTTPRouteFilterRequestHeaderModifier, RequestHeaderModifier: &gw.HTTPHeaderFilter{Set: []gw.HTTPHeader{{Name: "X-Test", Value: "%REQ(Authorization)%"}}}},
@@ -173,6 +183,19 @@ func TestEnvoy(t *testing.T) {
 					return res.StatusCode
 				}
 				httpClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+				req.URL.Path = "/split"
+				seen := map[string]bool{}
+				for range 64 {
+					res, err := httpClient.Do(req)
+					check(t, err)
+					data, err := io.ReadAll(res.Body)
+					res.Body.Close()
+					check(t, err)
+					seen[string(data)+"/"+res.Header.Get("X-Selected")] = true
+				}
+				if len(seen) != 2 || !seen[host+"/all//"] || !seen["canary.example.com/all/canary/yes"] {
+					t.Fatal(seen)
+				}
 				req.URL.Path, req.URL.RawQuery = "/api/users", "page=1"
 				req.Header.Set("X-Test", "old")
 				filtered, err := httpClient.Do(req)
