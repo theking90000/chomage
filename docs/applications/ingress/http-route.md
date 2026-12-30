@@ -131,6 +131,8 @@ Run `kubectl -n apps get httproute web -o yaml` and inspect
 
 ## Request matching
 
+CONNECT is unsupported because it requires a dedicated tunnel configuration.
+
 A match can combine a path, HTTP method, exact header values and exact query
 parameter values. All conditions in one match must hold. Separate entries in
 `matches` are alternatives. Header names ignore case. Query names and values
