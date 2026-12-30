@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/theking90000/chomage/packages/network"
+	"github.com/theking90000/chomage/packages/talos"
 )
 
 const (
@@ -84,6 +85,24 @@ func (a clusterIngress) rules(base documents, node network.View) documents {
 	return docs
 }
 
+// Only the per-rule Talos documents with individual source addresses can
+// supplement the control-plane grant. Keep rejecting arbitrary overrides.
+func kubeletGrant(d object) bool {
+	uid, ok := strings.CutPrefix(text(d, "name"), "chomage-firewall-")
+	ingress := list(d, "ingress")
+	if !ok || !talos.ValidUUID(uid) || len(ingress) == 0 {
+		return false
+	}
+	for _, entry := range ingress {
+		src, _ := entry.(object)
+		prefix, err := netip.ParsePrefix(text(src, "subnet"))
+		if err != nil || !prefix.IsSingleIP() {
+			return false
+		}
+	}
+	return true
+}
+
 // Keep unrelated firewall rules, but do not claim a private port is
 // restricted when another rule could also admit connections to it.
 func overlapsClusterPorts(d object, kubernetes bool) bool {
@@ -92,7 +111,7 @@ func overlapsClusterPorts(d object, kubernetes bool) bool {
 	switch text(selector, "protocol") {
 	case "tcp":
 		ports = []int{50001, 2379, 2380, 6443}
-		if kubernetes {
+		if kubernetes && !kubeletGrant(d) {
 			ports = append(ports, 10250)
 		}
 	case "udp":

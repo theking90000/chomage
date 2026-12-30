@@ -62,9 +62,9 @@ func main() {}
 	commit()
 	git("worktree", "add", "--detach", base, "HEAD")
 
-	editor := image{"applications/editor", "editor", false}
-	operator := image{"distribution/chomage-operator", "operator", true}
-	all := plan{[]string{"./applications/editor", "./cmd/tool", "./distribution/chomage-operator"}, []image{editor, operator}}
+	editor := artifact{true, "applications/editor", "editor", false}
+	operator := artifact{true, "distribution/chomage-operator", "operator", true}
+	all := plan{[]string{"./applications/editor", "./cmd/tool", "./distribution/chomage-operator"}, []artifact{editor, operator}}
 	check := func(baseline string, want plan) {
 		t.Helper()
 		if got := discover(root, baseline); !reflect.DeepEqual(got, want) {
@@ -75,16 +75,26 @@ func main() {}
 	write("packages/shared/shared_test.go", "package shared\n")
 	write("applications/editor/README.md", "docs")
 	commit()
-	check(base, plan{[]string{}, []image{}})
+	check(base, plan{[]string{}, []artifact{}})
 	write("distribution/chomage-operator/chart/values.yaml", "image: example")
 	commit()
-	check(base, plan{[]string{}, []image{operator}})
+	check(base, plan{[]string{}, []artifact{operator}})
 	git("rm", "distribution/chomage-operator/data/delete")
 	commit()
-	check(base, plan{[]string{"./distribution/chomage-operator"}, []image{operator}})
+	check(base, plan{[]string{"./distribution/chomage-operator"}, []artifact{operator}})
 	write("packages/shared/source_arm64.go", "package shared\n")
 	commit()
-	check(base, plan{[]string{"./applications/editor", "./distribution/chomage-operator"}, []image{editor, operator}})
+	check(base, plan{[]string{"./applications/editor", "./distribution/chomage-operator"}, []artifact{editor, operator}})
+	write("applications/metrics-server/chart/Chart.yaml", "name: metrics-server\n")
+	commit()
+	standalone := artifact{false, "applications/metrics-server", "metrics-server", true}
+	all.Publish = []artifact{editor, standalone, operator}
+	check(base, plan{[]string{"./applications/editor", "./distribution/chomage-operator"}, all.Publish})
+	chartBase := filepath.Join(t.TempDir(), "before-chart-change")
+	git("worktree", "add", "--detach", chartBase, "HEAD")
+	write("applications/metrics-server/chart/values.yaml", "replicas: 2")
+	commit()
+	check(chartBase, plan{[]string{}, []artifact{standalone}})
 	write("go.sum", "")
 	commit()
 	check(base, all)

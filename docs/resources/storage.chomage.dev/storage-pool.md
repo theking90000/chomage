@@ -124,6 +124,12 @@ drive. Status alone cannot protect in-flight writes against physical removal.
 
 ## Remove a pool
 
+Before using the mount, each consumer must add its own
+`storage.chomage.dev/consumer-<UID>` finalizer to the pool. Once deletion
+starts, Kubernetes rejects new finalizers. The operator reports `PoolInUse`
+and keeps the mount until every consumer releases its finalizer. Let the
+consumer controllers finish cleanup before stopping them.
+
 Stop consumers, then remove the StoragePool declaration while the original
 machine is reachable. The controller removes its matching Talos document
 and waits for both the pool's `MountStatus` and `VolumeStatus` to disappear

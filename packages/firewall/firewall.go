@@ -1,4 +1,4 @@
-// Package firewall reconciles cluster-scoped FirewallRules on Talos nodes.
+// Package firewall expands FirewallPolicies into FirewallRules and maintains the rules on Talos nodes.
 package firewall
 
 import (
@@ -41,7 +41,7 @@ func Watches() []controller.Watch {
 	}
 }
 
-//go:embed crds/*.yaml
+//go:embed crds/firewallrules.yaml
 var definitions embed.FS
 
 var rules = schema.GroupVersionResource{Group: "networking.chomage.dev", Version: "v1", Resource: "firewallrules"}
@@ -50,7 +50,8 @@ var errIdentity = errors.New("Talos hardware UUID missing, invalid or different 
 
 const finalizer = "networking.chomage.dev/firewall"
 
-func New() base.Reconciler {
+// Rules maintains the FirewallRule definition and each rule’s Talos configuration.
+func Rules() base.Reconciler {
 	return compose.Sequential{resources.Definitions(definitions), kubernetes.Reconciler(reconcile)}
 }
 

@@ -1,6 +1,7 @@
 # FirewallRule
 
 A FirewallRule allows inbound traffic to host ports on one Talos machine.
+Use [FirewallPolicy](firewall-policy.md) to follow node or pod labels.
 For example, this rule exposes HTTP and HTTPS on **all IPv4 addresses** of
 `freak1` to any IPv4 source. Use narrower source networks for private services.
 
@@ -33,7 +34,8 @@ needs Talos API access and a machine with the default ingress action set
 to `block`. Restrict write access to trusted administrators.
 
 - `machine` must match the Kubernetes Node name and Talos hostname. Delete and recreate the rule to change machines.
-- `protocol` accepts `tcp` or `udp`. List individual ports from 1 to 65535. Enrollment reserves TCP 2379, 2380, 6443, 10250, 50000 and 50001 and UDP 4789.
+- `protocol` accepts `tcp` or `udp`. List individual ports from 1 to 65535. Enrollment reserves TCP 2379, 2380, 6443, 50000 and 50001 and UDP 4789.
+- TCP 10250 reaches the kubelet. Every source in a rule that includes this port must be a single IPv4 (/32) or IPv6 (/128) address. Anyone who can write rules can grant this access.
 - `sources` accepts IPv4 and IPv6 network prefixes. Each source can reach every listed port. Other rules can independently allow the same traffic.
 
 When

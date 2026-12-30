@@ -36,11 +36,11 @@ The [Package](resources/packages.chomage.dev/package.md) resource lets you choos
 
 A [GitSync](resources/git.chomage.dev/git-sync.md) tells Flux to follow a branch and apply the repository root.
 
-Only **chomage-operator** reconciles [FirewallRule](resources/networking.chomage.dev/firewall-rule.md) resources. It uses the Talos API to allow traffic on individual machines. **chomage-k8s** maintains the rules required for cluster access during enrollment. If the operator stops, Talos keeps the rules already applied.
+**chomage-operator** expands each [FirewallPolicy](resources/networking.chomage.dev/firewall-policy.md) into one rule per selected node. Only **chomage-operator** reconciles [FirewallRule](resources/networking.chomage.dev/firewall-rule.md) resources. It uses the Talos API to allow traffic on individual machines. **chomage-k8s** maintains the rules required for cluster access during enrollment. If the operator stops, Talos keeps the rules already applied.
 
 The operator also reconciles [StoragePool](resources/storage.chomage.dev/storage-pool.md) mounts. Firewall and storage changes share the `chomage-talos` Lease in `chomage-system` so only one operator updates Talos configuration at a time. The workstation distribution registers the StoragePool definition locally and leaves mounting to the operator.
 
-The leader watches FirewallRule and StoragePool changes, Machine creation and deletion, and changes to Node internal addresses. It also checks every 30 seconds to detect changes outside Kubernetes, such as a disconnected disk.
+The leader watches FirewallPolicy, FirewallRule and StoragePool changes, Machine creation and deletion, and changes to node and pod membership, labels and addresses. It also checks every 30 seconds to detect changes outside Kubernetes, such as a disconnected disk.
 
 When upgrading from a version that uses a different Lease name, stop all old operator replicas before starting the new version. Otherwise both versions can update Talos configuration concurrently.
 
