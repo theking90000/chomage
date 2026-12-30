@@ -167,7 +167,7 @@ func transientAPIError(err error) bool {
 }
 
 func (p *pass) resolveRules(a *attachment) error {
-	rules, err := p.rules(p, &a.route)
+	rules, err := p.rules(&a.route)
 	if err != nil {
 		if transientAPIError(err) {
 			return err
@@ -227,10 +227,14 @@ func (p *pass) resolveHost(host string, members []*attachment) (site, error) {
 	return s, nil
 }
 
+func (r *reconciler) newPass(ctx context.Context) *pass {
+	return &pass{reconciler: r, Context: ctx, wanted: map[schema.GroupVersionResource]map[string]bool{}}
+}
+
 func (r *reconciler) Reconcile(ctx context.Context) (base.Result, error) {
-	p := &pass{reconciler: r, Context: ctx, wanted: map[schema.GroupVersionResource]map[string]bool{}}
+	p := r.newPass(ctx)
 	// Withdraw revoked access before unrelated API calls can block publication.
-	revokeErr := r.revokeServices(ctx)
+	revokeErr := p.revokeServices()
 	result, err := p.run()
 	if err := errors.Join(revokeErr, err, p.retry); err != nil {
 		return base.Result{}, err
@@ -243,9 +247,9 @@ func (r *reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 
 // Keep placement unchanged. Recheck only previously allowed
 // references, without opening new listeners or resolving new endpoints.
-func (r *reconciler) revokeServices(ctx context.Context) error {
+func (p *pass) revokeServices() error {
 	refs := map[serviceRef][]*backend{}
-	for _, m := range r.previous {
+	for _, m := range p.previous {
 		for _, sites := range m {
 			for _, s := range sites {
 				for _, rule := range s.rules {
@@ -262,7 +266,7 @@ func (r *reconciler) revokeServices(ctx context.Context) error {
 	var retry error
 	changed := false
 	for ref, backends := range refs {
-		err := r.authorizeService(ctx, ref.source, ref.target, ref.name)
+		err := p.authorizeService(ref)
 		if err == nil {
 			continue
 		}
@@ -278,11 +282,11 @@ func (r *reconciler) revokeServices(ctx context.Context) error {
 	}
 	// An interrupted notification needs another attempt even after the
 	// revoked reference has been removed from the cached machine.
-	nodes := r.pending
+	nodes := p.pending
 	if changed {
-		nodes = r.previous
+		nodes = p.previous
 	}
-	return errors.Join(retry, r.publishMachines(ctx, nodes))
+	return errors.Join(retry, p.publishMachines(p, nodes))
 }
 
 func (p *pass) run() (base.Result, error) {

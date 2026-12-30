@@ -13,6 +13,7 @@ import (
 	coordination "k8s.io/client-go/kubernetes/typed/coordination/v1"
 	"k8s.io/client-go/rest"
 
+	"github.com/theking90000/chomage/base"
 	"github.com/theking90000/chomage/packages/chart"
 	"github.com/theking90000/chomage/packages/compose"
 	"github.com/theking90000/chomage/packages/controller"
@@ -31,6 +32,26 @@ import (
 	"github.com/theking90000/chomage/packages/talosenrollment"
 )
 
+func operator(path string) base.Reconciler {
+	consumers := gitsync.New()
+	if path != "" {
+		consumers = identity.Mounted(path, compose.Parallel{consumers, secrets.New()})
+	}
+	return compose.Parallel{
+		compose.Sequential{chart.Resources(), chart.New()},
+		credentials.New(),
+		identity.Resources(),
+		machine.New(),
+		kubernetes.New(),
+		etcd.New(),
+		talos.New(),
+		network.Resources(),
+		talosenrollment.Resources(),
+		flux.New(),
+		consumers,
+	}
+}
+
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -47,23 +68,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	consumers := gitsync.New()
-	if path := os.Getenv("CHOMAGE_IDENTITY_FILE"); path != "" {
-		consumers = identity.Mounted(path, compose.Group{consumers, secrets.New()})
-	}
-	root := incluster.New(compose.Group{
-		compose.Sequential{chart.Resources(), chart.New()},
-		credentials.New(),
-		identity.Resources(),
-		machine.New(),
-		kubernetes.New(),
-		etcd.New(),
-		talos.New(),
-		network.Resources(),
-		talosenrollment.Resources(),
-		flux.New(),
-		consumers,
-	})
+	root := incluster.New(operator(os.Getenv("CHOMAGE_IDENTITY_FILE")))
 	if err := firewall.StartWithWatches(ctx, leases, incluster.New(firewall.New()), watches); err != nil {
 		log.Fatal(err)
 	}

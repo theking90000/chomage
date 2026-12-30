@@ -66,35 +66,18 @@ var errRefNotPermitted = errors.New("HTTPRoute Service reference not permitted")
 
 // Only the target namespace can authorize the reference. Check before
 // looking up the Service or its endpoints, so denial reveals neither.
-func (r *reconciler) authorizeService(ctx context.Context, source, target string, name gw.ObjectName) error {
-	if source == target {
+func (p *pass) authorizeService(ref serviceRef) error {
+	if ref.source == ref.target {
 		return nil
 	}
-	list, err := r.client.Resource(grants).Namespace(target).List(ctx, meta.ListOptions{})
-	if err != nil {
-		return fmt.Errorf("list ReferenceGrants in %s: %w", target, err)
+	idx := p.referenceGrants()
+	if idx.err != nil {
+		return idx.err
 	}
-	for i := range list.Items {
-		obj := &list.Items[i]
-		if obj.GetDeletionTimestamp() != nil {
-			continue
-		}
-		var grant gw.ReferenceGrant
-		if err := convert.FromUnstructured(obj.Object, &grant); err != nil {
-			return err
-		}
-		for _, from := range grant.Spec.From {
-			if from.Group != group || from.Kind != "HTTPRoute" || string(from.Namespace) != source {
-				continue
-			}
-			for _, to := range grant.Spec.To {
-				if to.Group == "" && to.Kind == "Service" && (to.Name == nil || *to.Name == name) {
-					return nil
-				}
-			}
-		}
+	if idx.services[ref] || idx.services[serviceRef{source: ref.source, target: ref.target}] {
+		return nil
 	}
-	return fmt.Errorf("%w: %s/%s", errRefNotPermitted, target, name)
+	return fmt.Errorf("%w: %s/%s", errRefNotPermitted, ref.target, ref.name)
 }
 
 func (r *reconciler) backend(ctx context.Context, namespace string, ref gw.HTTPBackendRef) (backend, error) {
@@ -340,7 +323,7 @@ func supported(route *gw.HTTPRoute) bool {
 	return true
 }
 
-func (r *reconciler) rules(ctx context.Context, route *gw.HTTPRoute) ([]rule, error) {
+func (p *pass) rules(route *gw.HTTPRoute) ([]rule, error) {
 	var rules []rule
 	var issue error
 	for _, spec := range route.Spec.Rules {
@@ -352,12 +335,13 @@ func (r *reconciler) rules(ctx context.Context, route *gw.HTTPRoute) ([]rule, er
 		for _, ref := range spec.BackendRefs {
 			weight := ptr.Deref(ref.Weight, 1)
 			target := string(ptr.Deref(ref.Namespace, gw.Namespace(route.Namespace)))
-			err := r.authorizeService(ctx, route.Namespace, target, ref.Name)
+			key := serviceRef{route.Namespace, target, ref.Name}
+			err := p.authorizeService(key)
 			var b backend
 			if err == nil && weight > 0 {
-				b, err = r.backend(ctx, target, ref)
+				b, err = p.backend(p, target, ref)
 				if err == nil && target != route.Namespace {
-					b.grant = &serviceRef{route.Namespace, target, ref.Name}
+					b.grant = &key
 				}
 			}
 			if err != nil {

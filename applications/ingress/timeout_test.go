@@ -35,7 +35,7 @@ func TestRouteTimeouts(t *testing.T) {
 			continue
 		}
 		r := &reconciler{client: client()}
-		rules, _ := r.rules(t.Context(), &route)
+		rules, _ := r.newPass(t.Context()).rules(&route)
 		wantBackend, err := time.ParseDuration(tc.wantBackend)
 		check(t, err)
 		if rules[0].backendTimeout != wantBackend {
