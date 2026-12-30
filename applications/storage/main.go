@@ -46,10 +46,10 @@ type reconciler struct {
 
 func main() {
 	if len(os.Args) > 1 {
-		if len(os.Args) != 4 || os.Args[1] != "worker" {
-			log.Fatal("expected worker PATH FILESYSTEM_UUID")
+		if len(os.Args) != 3 || os.Args[1] != "worker" {
+			log.Fatal("expected worker PATH")
 		}
-		if err := prepare("/pool", os.Args[2], os.Args[3]); err != nil {
+		if err := prepare("/pool", os.Args[2]); err != nil {
 			log.Fatal(err)
 		}
 		return

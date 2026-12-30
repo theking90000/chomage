@@ -14,7 +14,7 @@ func ownedJob(j, o *object) bool {
 	return meta.IsControlledBy(j, o) && j.GetLabels()[owner] == string(o.GetUID())
 }
 
-func (c reconciler) job(o *object, a config.Allocation, root, machine, fs, rev string) *object {
+func (c reconciler) job(o *object, a config.Allocation, root, machine, rev string) *object {
 	labels := fields{owner: string(o.GetUID())}
 	return &object{Object: fields{
 		"apiVersion": "batch/v1", "kind": "Job",
@@ -25,7 +25,7 @@ func (c reconciler) job(o *object, a config.Allocation, root, machine, fs, rev s
 				"nodeName": machine, "automountServiceAccountToken": false, "restartPolicy": "Never",
 				"volumes": []any{fields{"name": "pool", "hostPath": fields{"path": root, "type": "Directory"}}},
 				"containers": []any{fields{
-					"name": "prepare", "image": c.image, "args": []any{"worker", strings.ReplaceAll(a.Path, "$", "$$"), fs},
+					"name": "prepare", "image": c.image, "args": []any{"worker", strings.ReplaceAll(a.Path, "$", "$$")},
 					"volumeMounts": []any{fields{"name": "pool", "mountPath": "/pool"}},
 					"securityContext": fields{"runAsUser": int64(0), "allowPrivilegeEscalation": false, "readOnlyRootFilesystem": true,
 						"capabilities": fields{"drop": []any{"ALL"}}, "seccompProfile": fields{"type": "RuntimeDefault"}},

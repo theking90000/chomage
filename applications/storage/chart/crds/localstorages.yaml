@@ -65,8 +65,6 @@ spec:
                 persistentVolume: {type: string}
                 capacity: {type: string}
                 poolUID: {type: string}
-                hardwareUUID: {type: string}
-                filesystemUUID: {type: string}
                 nodeUID: {type: string}
                 hostname: {type: string}
                 volumeUID: {type: string}

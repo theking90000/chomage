@@ -116,9 +116,8 @@ func (c reconciler) reconcile(ctx context.Context, o *object, items []object, st
 	}
 	root := field(pool, "status", "mountPath")
 	machine := field(pool, "spec", "machine")
-	fs := field(pool, "status", "filesystemUUID")
-	hardware := field(pool, "status", "hardwareUUID")
-	if pool.GetUID() == "" || machine == "" || root != "/var/mnt/"+a.Pool || fs == "" || hardware == "" {
+	// StoragePool owns mount verification. Only accept a usable hostPath.
+	if pool.GetUID() == "" || machine == "" || !path.IsAbs(root) || root == "/" || path.Clean(root) != root {
 		return report("PoolNotReady", "Pool identity or mount path is missing or invalid.")
 	}
 	node, err := c.get(ctx, nodes, machine)
@@ -143,11 +142,10 @@ func (c reconciler) reconcile(ctx context.Context, o *object, items []object, st
 		"machine": machine, "hostname": hostname,
 		"mountPath": path.Join(root, a.Path), "persistentVolume": a.Volume,
 		"poolUID": string(pool.GetUID()), "nodeUID": string(node.GetUID()),
-		"hardwareUUID": hardware, "filesystemUUID": fs,
 	}
 	for k, v := range identity {
 		if status["poolUID"] != nil && status[k] != v {
-			return report("IdentityMismatch", "Storage identity changed. Check the original pool, filesystem and node.")
+			return report("IdentityMismatch", "Storage identity changed. Check the original pool, mount path and node.")
 		}
 	}
 	size, err := quantity.ParseQuantity(field(pool, "status", "capacity"))
@@ -239,8 +237,7 @@ func (c reconciler) provision(ctx context.Context, o, pool *object, a config.All
 		}
 		root := field(pool, "status", "mountPath")
 		machine := field(pool, "spec", "machine")
-		fs := field(pool, "status", "filesystemUUID")
-		_, err = c.api(jobs).Create(ctx, c.job(o, a, root, machine, fs, rev), meta.CreateOptions{})
+		_, err = c.api(jobs).Create(ctx, c.job(o, a, root, machine, rev), meta.CreateOptions{})
 		if err != nil {
 			return base.Result{}, err
 		}

@@ -13,7 +13,7 @@ spec:
   pool: beacon-data
 ```
 
-This prepares `/var/mnt/beacon-data/photos` and publishes PV `photos`.
+This prepares `photos` under the mount path reported by `beacon-data` and publishes PV `photos`.
 To choose the directory, advertised size and PV name, use the following
 declaration instead.
 
@@ -90,12 +90,17 @@ provides no access control. Use the PV name as the source for
 Inspect `kubectl get localstorage photos -o yaml`. Check that the Ready
 condition's `observedGeneration` matches `metadata.generation`.
 `status.machine`, `mountPath`, `persistentVolume` and `capacity` describe the
-allocation. The controller also records pool, hardware, filesystem, Node
-and PV identities to detect replacement.
+allocation. The controller records the StoragePool, Node and PV UIDs to
+detect replacement.
 
-The worker checks the mounted filesystem UUID with Linux `FS_IOC_GETFSUUID`
-and creates directories using `openat2`. An unsupported kernel or inaccessible
-directory fails preparation. The controller keeps the Job as evidence,
+StoragePool verifies the physical mount. LocalStorage uses its current
+`Ready` condition and `status.mountPath`. The worker requires an existing
+pool directory and uses Linux `openat2` to avoid symlinks and nested mounts.
+If a drive disappears after the readiness check and the mount directory
+remains, writes can reach the underlying filesystem. Stop consumers and
+finish directory preparation before disconnecting a drive.
+
+The controller keeps the Job as evidence,
 rechecking the Kubernetes resources on changes and every 30 seconds. A new
 pool readiness transition or loss of the Job triggers a fresh check.
 Ready records the last verification. It cannot detect every out-of-band
@@ -108,7 +113,7 @@ file change or fence workloads after physical disk removal.
 | `InvalidSpec` or `InvalidCapacity` | Check the declaration and pool size. |
 | `PathConflict` or `VolumeConflict` | Check other allocations, the PV name, identity and claim history. Foreign PVs are never adopted. |
 | `DirectoryPending` or `DirectoryFailed` | Inspect the preparation Job and logs in `chomage-storage`. Correct the cause and delete the failed Job to retry. |
-| `IdentityMismatch` | Check the original machine, Node, pool and filesystem before recovery. |
+| `IdentityMismatch` | Check the original machine, Node, pool and mount path before recovery. |
 | `ObservationFailed` | Check the condition message for API and permission failures. |
 | `VolumeBound` or `Deleting` | Stop consumers, remove the PVC and wait for cleanup. |
 | `Released` | Inspect retained data and the previous claim before explicitly reclaiming the PV. |

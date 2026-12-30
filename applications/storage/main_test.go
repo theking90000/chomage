@@ -80,7 +80,7 @@ func setup(t *testing.T) *fixture {
 	o := local()
 	o.SetUID("unique")
 	o.SetGeneration(1)
-	pool := &object{Object: fields{"apiVersion": "storage.chomage.dev/v1", "kind": "StoragePool", "metadata": fields{"name": "data", "uid": "pool", "generation": int64(1)}, "spec": fields{"machine": "beacon"}, "status": fields{"mountPath": "/var/mnt/data", "filesystemUUID": "abc", "hardwareUUID": "xyz", "capacity": "40Gi", "conditions": []any{fields{"type": "Ready", "status": "True", "observedGeneration": int64(1), "lastTransitionTime": "2026-01-01T00:00:00Z"}}}}}
+	pool := &object{Object: fields{"apiVersion": "storage.chomage.dev/v1", "kind": "StoragePool", "metadata": fields{"name": "data", "uid": "pool", "generation": int64(1)}, "spec": fields{"machine": "beacon"}, "status": fields{"mountPath": "/srv/volumes/custom", "capacity": "40Gi", "conditions": []any{fields{"type": "Ready", "status": "True", "observedGeneration": int64(1), "lastTransitionTime": "2026-01-01T00:00:00Z"}}}}}
 	node := &object{Object: fields{"apiVersion": "v1", "kind": "Node", "metadata": fields{"name": "beacon", "uid": "node", "labels": fields{"kubernetes.io/hostname": "host-1"}}}}
 	k := fake.NewSimpleDynamicClient(runtime.NewScheme(), o, pool, node)
 	return &fixture{t, reconciler{k, "chomage-storage", "storage:test"}, k}
@@ -137,7 +137,7 @@ func TestLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	pod := job.Spec.Template.Spec
-	if pod.NodeName != "beacon" || *pod.AutomountServiceAccountToken || pod.Volumes[0].HostPath.Path != "/var/mnt/data" || *pod.Volumes[0].HostPath.Type != core.HostPathDirectory || !slices.Equal(pod.Containers[0].Args, []string{"worker", "photos", "abc"}) {
+	if pod.NodeName != "beacon" || *pod.AutomountServiceAccountToken || pod.Volumes[0].HostPath.Path != "/srv/volumes/custom" || *pod.Volumes[0].HostPath.Type != core.HostPathDirectory || !slices.Equal(pod.Containers[0].Args, []string{"worker", "photos"}) {
 		t.Fatal(pod)
 	}
 	f.finish("Complete")
@@ -148,7 +148,7 @@ func TestLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := v.Spec
-	if s.Local.Path != "/var/mnt/data/photos" || s.NodeAffinity.Required.NodeSelectorTerms[0].MatchExpressions[0].Values[0] != "host-1" || s.Capacity.Storage().String() != "40Gi" || s.StorageClassName != "" || *s.VolumeMode != "Filesystem" || s.PersistentVolumeReclaimPolicy != "Retain" || !slices.Equal(s.AccessModes, []core.PersistentVolumeAccessMode{core.ReadWriteOnce}) {
+	if s.Local.Path != "/srv/volumes/custom/photos" || s.NodeAffinity.Required.NodeSelectorTerms[0].MatchExpressions[0].Values[0] != "host-1" || s.Capacity.Storage().String() != "40Gi" || s.StorageClassName != "" || *s.VolumeMode != "Filesystem" || s.PersistentVolumeReclaimPolicy != "Retain" || !slices.Equal(s.AccessModes, []core.PersistentVolumeAccessMode{core.ReadWriteOnce}) {
 		t.Fatal(s)
 	}
 	pool := f.read(pools, "data")
@@ -241,7 +241,7 @@ func TestRetainAndRecovery(t *testing.T) {
 	f.finish("Complete")
 	f.settle("Provisioned")
 	pv := f.read(volumes, "custom")
-	if field(pv, "spec", "local", "path") != "/var/mnt/data/a/b" || field(pv, "spec", "capacity", "storage") != "10Gi" {
+	if field(pv, "spec", "local", "path") != "/srv/volumes/custom/a/b" || field(pv, "spec", "capacity", "storage") != "10Gi" {
 		t.Fatal(pv)
 	}
 	if err := f.api(volumes).Delete(t.Context(), "custom", meta.DeleteOptions{}); err != nil {
@@ -251,10 +251,10 @@ func TestRetainAndRecovery(t *testing.T) {
 	f.finish("Complete")
 	f.settle("Provisioned")
 	p := f.read(pools, "data")
-	p.Object["status"].(fields)["filesystemUUID"] = "another"
+	p.SetUID("replacement-pool")
 	f.save(pools, p)
 	f.settle("IdentityMismatch")
-	p.Object["status"].(fields)["filesystemUUID"] = "abc"
+	p.SetUID("pool")
 	f.save(pools, p)
 	pv = f.read(volumes, "custom")
 	pv.Object["status"] = fields{"phase": "Released"}

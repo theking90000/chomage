@@ -39,29 +39,17 @@ func TestDirectory(t *testing.T) {
 	if err := makeDirectory(fd, "a/b/keep"); err == nil {
 		t.Fatal("adopted file")
 	}
-	if err := prepare(root, "unverified", "incorrect"); err == nil {
-		t.Fatal("missed UUID mismatch")
-	}
-	if _, err := os.Stat(filepath.Join(root, "unverified")); !os.IsNotExist(err) {
-		t.Fatal("wrote to wrong filesystem")
-	}
 	if entries, err := os.ReadDir(outside); err != nil || len(entries) != 0 {
 		t.Fatal("escaped")
 	}
 }
 
-func TestPrepareOnVerifiedFilesystem(t *testing.T) {
+func TestPrepareRequiresExistingRoot(t *testing.T) {
 	root := t.TempDir()
-	d, err := os.Open(root)
-	if err != nil {
-		t.Fatal(err)
+	if err := prepare(filepath.Join(root, "missing"), "nested"); err == nil {
+		t.Fatal("created a missing pool root")
 	}
-	defer d.Close()
-	id, err := filesystemUUID(int(d.Fd()))
-	if err != nil {
-		t.Skipf("test filesystem does not support FS_IOC_GETFSUUID: %v", err)
-	}
-	if err := prepare(root, "verified/nested", id); err != nil {
+	if err := prepare(root, "verified/nested"); err != nil {
 		t.Fatal(err)
 	}
 	if st, err := os.Stat(filepath.Join(root, "verified/nested")); err != nil || !st.IsDir() {
