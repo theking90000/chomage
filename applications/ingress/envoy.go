@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -283,22 +284,31 @@ func (r *reconciler) publish(ctx context.Context, nodes map[string]machine) erro
 func (r *reconciler) publishMachines(ctx context.Context, nodes map[string]machine) error {
 	if r.previous == nil {
 		r.previous = map[string]machine{}
+		r.pending = map[string]machine{}
 	}
+	var failures error
 	for name, m := range nodes {
 		snapshot, err := m.snapshot(name)
 		if err != nil {
-			return err
+			failures = errors.Join(failures, fmt.Errorf("build snapshot for %s: %w", name, err))
+			continue
 		}
-		old, _ := r.cache.GetSnapshot(name)
-		if old == nil || old.GetVersion(xds.ListenerType) != snapshot.GetVersion(xds.ListenerType) {
-			if err = r.cache.SetSnapshot(ctx, name, snapshot); err != nil {
-				return err
-			}
-		}
-		// Keep the source namespace even when two routes produce identical xDS.
+		// SetSnapshot stores the new version before it notifies watches. Track
+		// the corresponding grants even if notification returns an error.
 		r.previous[name] = m
+		_, retry := r.pending[name]
+		old, _ := r.cache.GetSnapshot(name)
+		if !retry && old != nil && old.GetVersion(xds.ListenerType) == snapshot.GetVersion(xds.ListenerType) {
+			continue
+		}
+		if err := r.cache.SetSnapshot(ctx, name, snapshot); err != nil {
+			r.pending[name] = m
+			failures = errors.Join(failures, fmt.Errorf("publish snapshot for %s: %w", name, err))
+			continue
+		}
+		delete(r.pending, name)
 	}
-	return nil
+	return failures
 }
 
 // Track ACKs only for the lifetime of the authenticated stream. A reconnect
