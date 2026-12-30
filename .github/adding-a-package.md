@@ -17,7 +17,13 @@ executable entry point small.
 - Test invalid declarations, missing permissions, drift and recovery after
   an interrupted write. Define what happens when a declaration is removed.
 
-## 2. Package it with Docker and Helm
+## 2. Package it with Helm
+
+For a standalone chart using an upstream image, pin the image digest in
+`chart/values.yaml`. CI discovers the chart without a Dockerfile or Go
+executable and publishes it directly. See [Metrics Server](../applications/metrics-server/README.md).
+
+### Applications with a local image
 
 Keep the Dockerfile and Helm chart beside the application. The earlier Git
 editor is a packaging reference. This checkout keeps the Go editor library

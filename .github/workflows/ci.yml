@@ -24,6 +24,7 @@ jobs:
     outputs:
       build: ${{ steps.plan.outputs.build }}
       images: ${{ steps.plan.outputs.images }}
+      publish: ${{ steps.plan.outputs.publish }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -50,7 +51,7 @@ jobs:
           fi
           plan=$(go run ./.github/ci "$previous")
           echo "$plan"
-          jq -r 'to_entries[] | "\(.key)=\(.value | tojson)"' <<< "$plan" >> "$GITHUB_OUTPUT"
+          jq -r '.images = [.publish[] | select(.image)] | to_entries[] | "\(.key)=\(.value | tojson)"' <<< "$plan" >> "$GITHUB_OUTPUT"
 
   check:
     needs: discover
@@ -160,10 +161,13 @@ jobs:
 
   publish:
     needs: [discover, check, image]
-    if: github.event_name == 'push' && needs.discover.outputs.images != '[]'
+    if: >-
+      github.event_name == 'push' && !cancelled() && needs.check.result == 'success' &&
+      (needs.image.result == 'success' || needs.image.result == 'skipped') &&
+      needs.discover.outputs.publish != '[]'
     strategy:
       matrix:
-        target: ${{ fromJSON(needs.discover.outputs.images) }}
+        target: ${{ fromJSON(needs.discover.outputs.publish) }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -173,21 +177,25 @@ jobs:
       TARGET: ${{ matrix.target.path }}
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v5
+      - if: matrix.target.image
+        uses: actions/download-artifact@v5
         with:
           name: ${{ matrix.target.name }}-amd64
           path: out/amd64
-      - uses: actions/download-artifact@v5
+      - if: matrix.target.image
+        uses: actions/download-artifact@v5
         with:
           name: ${{ matrix.target.name }}-arm64
           path: out/arm64
-      - uses: docker/setup-buildx-action@v4
+      - if: matrix.target.image
+        uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@v7
+      - if: matrix.target.image
+        uses: docker/build-push-action@v7
         id: image
         with:
           context: out
@@ -197,21 +205,24 @@ jobs:
           push: true
           labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
           tags: ghcr.io/${{ github.repository }}/images/${{ matrix.target.name }}:sha-${{ github.sha }}
-      - run: echo "ghcr.io/$GITHUB_REPOSITORY/images/$NAME@${{ steps.image.outputs.digest }}" >> "$GITHUB_STEP_SUMMARY"
+      - if: matrix.target.image
+        run: echo "ghcr.io/$GITHUB_REPOSITORY/images/$NAME@${{ steps.image.outputs.digest }}" >> "$GITHUB_STEP_SUMMARY"
       - if: matrix.target.chart
         uses: azure/setup-helm@v4
         with:
           version: v3.19.0
       - if: matrix.target.chart
         uses: oras-project/setup-oras@22ce207df3b08e061f537244349aac6ae1d214f6 # v1
-      - name: Publish chart pinned to this image
+      - name: Publish OCI chart
         if: matrix.target.chart
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           IMAGE: ghcr.io/${{ github.repository }}/images/${{ matrix.target.name }}@${{ steps.image.outputs.digest }}
         run: |
           version="0.0.0-sha.$GITHUB_SHA"
-          yq -i '.image = strenv(IMAGE)' "$TARGET/chart/values.yaml"
+          if [[ -n "${{ steps.image.outputs.digest }}" ]]; then
+            yq -i '.image = strenv(IMAGE)' "$TARGET/chart/values.yaml"
+          fi
           helm package "$TARGET/chart" --version "$version"
           archive="$NAME-$version.tgz"
           chart="ghcr.io/$GITHUB_REPOSITORY/charts/$NAME"

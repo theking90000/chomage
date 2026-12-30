@@ -28,6 +28,8 @@ and restores a selected snapshot into an empty PVC.
 
 [GitWatch](git-watch.md) routes authenticated Git push events to Flux.
 
+[Metrics Server](metrics-server.md) supplies CPU and memory usage for `kubectl top` and autoscaling.
+
 ## Install an application
 
 1. Choose a [Repository](../resources/packages.chomage.dev/package.md) for
