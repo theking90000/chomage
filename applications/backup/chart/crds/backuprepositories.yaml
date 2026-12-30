@@ -1,0 +1,81 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: backuprepositories.backup.chomage.dev
+spec:
+  group: backup.chomage.dev
+  scope: Cluster
+  names:
+    kind: BackupRepository
+    plural: backuprepositories
+    singular: backuprepository
+  versions:
+    - name: v1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Ready
+          type: string
+          jsonPath: '.status.conditions[?(@.type=="Ready")].status'
+        - name: Reason
+          type: string
+          jsonPath: '.status.conditions[?(@.type=="Ready")].reason'
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          properties:
+            spec:
+              type: object
+              required: [url, credentialRef]
+              x-kubernetes-validations:
+                - rule: "!self.initialize || !has(self.repositoryID)"
+                  message: A pinned repository cannot be initialized.
+                - rule: "self == oldSelf || (!has(oldSelf.repositoryID) && has(self.repositoryID) && self.url == oldSelf.url && self.credentialRef == oldSelf.credentialRef && !self.initialize)"
+                  message: Only pinning an ID and disabling initialization are allowed.
+              properties:
+                url:
+                  type: string
+                  maxLength: 2048
+                  pattern: '^s3:https://[^/@?# ]+/[^?# ]+$'
+                initialize:
+                  type: boolean
+                  default: false
+                  description: Allow initialization only before the first verified repository ID.
+                repositoryID:
+                  type: string
+                  pattern: '^[0-9a-f]{64}$'
+                  description: Optional expected Restic repository ID.
+                credentialRef:
+                  type: object
+                  required: [name]
+                  properties:
+                    name:
+                      type: string
+                      minLength: 1
+                      maxLength: 253
+                      pattern: '^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$'
+            status:
+              type: object
+              properties:
+                repositoryID:
+                  type: string
+                  pattern: '^[0-9a-f]{64}$'
+                  description: First verified Restic repository ID, retained across failures.
+                conditions:
+                  type: array
+                  maxItems: 1
+                  x-kubernetes-list-type: map
+                  x-kubernetes-list-map-keys: [type]
+                  items:
+                    type: object
+                    required: [type, status, reason, message, observedGeneration, lastTransitionTime]
+                    properties:
+                      type: {type: string, enum: [Ready]}
+                      status: {type: string, enum: ["True", "False", "Unknown"]}
+                      reason: {type: string}
+                      message: {type: string}
+                      observedGeneration: {type: integer, format: int64, minimum: 0}
+                      lastTransitionTime: {type: string, format: date-time}

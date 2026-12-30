@@ -23,6 +23,9 @@ See the [Edge resource](edge/edge.md) for member selectors and status.
 [Ingress](ingress/README.md) routes HTTP and HTTPS traffic from Edge addresses
 to Kubernetes Services through Envoy.
 
+[Backup](backup/README.md) saves a filesystem PV to a Restic repository
+and restores a selected snapshot into an empty PVC.
+
 [GitWatch](git-watch.md) routes authenticated Git push events to Flux.
 
 ## Install an application

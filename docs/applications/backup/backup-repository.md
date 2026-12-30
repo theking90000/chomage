@@ -1,0 +1,127 @@
+# BackupRepository CRD
+
+A BackupRepository connects [Backup](backup.md) and [Restore](restore.md)
+requests across all namespaces to a Restic repository.
+[Install Backup](README.md#install) once per cluster. Keep the repository
+password and access keys available outside the cluster.
+
+Run `chomage add backup` to [connect a repository](README.md#connect-a-repository).
+On the first run, accept the repository setup prompt after chart selection.
+Subsequent runs add a repository directly. You can paste a new credential
+or reference an existing operator-shared Credential. Answer **yes** to
+**Initialize the Restic repository if missing?** to generate this example.
+
+```yaml
+apiVersion: backup.chomage.dev/v1
+kind: BackupRepository
+metadata:
+  name: primary
+spec:
+  url: s3:https://s3.example.org/bucket/photos
+  initialize: true
+  credentialRef:
+    name: backup-primary
+```
+
+## Spec
+
+The URL and credential reference are required and immutable. You can add
+a repository ID once and disable initialization in the same edit.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `url` | string | Restic S3 URL with an HTTPS endpoint, bucket and optional prefix. Maximum 2,048 characters. Omit user information, query parameters and fragments. |
+| `credentialRef.name` | string | Name of a Chomage [Credential](../../resources/credentials.chomage.dev/credential.md), up to 253 characters. |
+| `initialize` | boolean | Optional. Defaults to `false`. Allow initialization until the first successful verification. |
+| `repositoryID` | string | Optional. Pin the expected 64-character lowercase hexadecimal Restic repository ID. Cannot be combined with `initialize: true`. |
+
+The [credential payload](README.md#credential-formats) must contain
+`RESTIC_PASSWORD`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`.
+The controller requests an owned Secret in `chomage-system` for the access
+check and in each namespace that uses this repository. Requests use the
+annotation `credentials.chomage.dev/repository`. Read the
+[trust and permissions](README.md#trust-and-permissions) before sharing
+a repository.
+The Secret reconciler supplies `data.repository`.
+
+## Initialization
+
+The verification Job first runs `restic cat config`. An accessible repository
+passes immediately. Only Restic exit code 10 (repository missing) permits
+initialization, and only when `initialize: true`. The Job runs `restic init`
+once and then checks access again before reporting `Ready=True`.
+A password error, lock, network failure or permission error does not
+authorize initialization. Backup and Restore Jobs never initialize repositories.
+
+After the first successful check, the controller keeps the Restic ID in
+`status.repositoryID` across failures, restarts and credential rotation.
+Once an ID is known, a missing repository fails verification even if
+`initialize: true`. Backup and Restore workers also check the ID before
+transferring data. A failure appears on the operation that detects it.
+The repository condition reflects the last verification Job.
+
+### Preserve the identity across cluster loss
+
+Deleting and recreating the declaration or rebuilding the cluster can
+discard status. To prevent initialization in a fresh cluster, copy the
+verified ID into `spec.repositoryID` in Git and remove `initialize: true`
+in the same commit. Read the ID with this command.
+
+```sh
+kubectl get backuprepositories.backup.chomage.dev primary -o jsonpath='{.status.repositoryID}'
+```
+
+Snapshot IDs identify individual backups. A pinned ID cannot be changed
+or removed from the same declaration.
+
+## Verify access
+
+Wait for the `Ready` condition before submitting work. If the wait times
+out, inspect the condition's `reason` and `message`.
+
+```sh
+kubectl wait --for=condition=Ready backuprepositories.backup.chomage.dev/primary --timeout=2m
+kubectl get backuprepositories.backup.chomage.dev primary -o yaml
+```
+
+The controller runs an internal Job to check access with `restic cat config`.
+A successful check records the repository ID alongside the `Ready` condition.
+
+```yaml
+status:
+  repositoryID: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+  conditions:
+    - type: Ready
+      status: "True"
+      reason: RepositoryAccessible
+      message: Restic opened the repository successfully.
+      observedGeneration: 1
+      lastTransitionTime: "2026-03-10T12:00:00Z"
+```
+
+| Ready | Reason | Meaning or next step |
+| --- | --- | --- |
+| `Unknown` | `WaitingForCredential` | Check the Credential name and Secret reconciler if delivery stalls. |
+| `Unknown` | `VerifyingAccess` | The controller is waiting for the access check to finish. |
+| `True` | `RepositoryAccessible` | Restic opened the repository. |
+| `False` | `CredentialConflict` | Check the requested Secret's owner and credential annotation. |
+| `False` | `InvalidCredential` or `InvalidPassword` | Check the credential payload or the Restic password. |
+| `False` | `InvalidRepository` or `RepositoryNotFound` | Verify the URL and confirm that the repository is initialized. |
+| `False` | `RepositoryLost` | The expected repository is missing. Check the storage location and recover the original data. |
+| `False` | `RepositoryMismatch` | The discovered or pinned ID differs from the expected ID. Verify the URL and ID before proceeding. |
+| `False` | `InitializationFailed` | Check write permissions and inspect the prefix for existing repository data. |
+| `False` | `RepositoryLocked` or `VerificationFailed` | Check repository locks, connectivity and access permissions. |
+
+New Backup and Restore Jobs wait for `Ready=True` with `observedGeneration`
+matching `metadata.generation`. A change to the requested Secret in
+`chomage-system` or pinning the repository ID triggers another check.
+The controller uses one Job name per repository. It saves any newly
+verified ID before removing the old Job and waits for its Pods to disappear
+before starting the replacement. During this transition, new operations
+wait for verification. `lastTransitionTime` changes only
+when the condition switches between `True`, `False` and `Unknown`.
+
+After fixing a failed check, rotate the credential to trigger verification. Deleting the resource removes its owned Secrets and check Jobs.
+The external repository and its snapshots remain available.
+
+[API definition](../../../applications/backup/chart/crds/backuprepositories.yaml)
