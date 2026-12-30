@@ -1,4 +1,5 @@
-package kubernetes
+// Package kubernetessigner approves kubelet serving requests for the native Kubernetes signer.
+package kubernetessigner
 
 import (
 	"bytes"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	certificates "k8s.io/api/certificates/v1"
+	core "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/validation"
@@ -22,22 +24,24 @@ import (
 	"github.com/theking90000/chomage/base"
 	"github.com/theking90000/chomage/packages/compose"
 	"github.com/theking90000/chomage/packages/controller"
+	"github.com/theking90000/chomage/packages/kubernetes"
 	"github.com/theking90000/chomage/packages/talosenrollment"
 )
 
+var nodes = core.SchemeGroupVersion.WithResource("nodes")
 var csrs = certificates.SchemeGroupVersion.WithResource("certificatesigningrequests")
 
 const servingFilter = "spec.signerName=" + certificates.KubeletServingSignerName
 
-func KubeletServingWatch() controller.Watch {
-	return controller.Watch{Resource: csrs, FieldSelector: servingFilter}
+func Watches() []controller.Watch {
+	return []controller.Watch{{Resource: csrs, FieldSelector: servingFilter}}
 }
 
-// KubeletServingCertificates approves only the serving identity declared
+// New approves only the serving identity declared
 // for a registered node. The native signer owns issuance and the private
 // key stays on the kubelet.
-func KubeletServingCertificates() base.Reconciler {
-	return Reconciler(reconcileServing)
+func New() base.Reconciler {
+	return kubernetes.Reconciler(reconcileServing)
 }
 
 func reconcileServing(ctx context.Context, k dynamic.Interface) (base.Result, error) {
@@ -89,8 +93,12 @@ func verifyServingNode(ctx context.Context, k dynamic.Interface, name string, ip
 	if err != nil {
 		return err
 	}
-	current, err := nodeInternalIP(node)
-	if err != nil || node.GetDeletionTimestamp() != nil || current != ip.String() {
+	var current core.Node
+	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(node.Object, &current); err != nil {
+		return err
+	}
+	expected := core.NodeAddress{Type: core.NodeInternalIP, Address: ip.String()}
+	if current.DeletionTimestamp != nil || !slices.Contains(current.Status.Addresses, expected) {
 		return fmt.Errorf("requested address differs from Node/%s", name)
 	}
 	declared, err := talosenrollment.KubeletAddress(ctx, name)

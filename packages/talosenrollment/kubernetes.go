@@ -156,6 +156,11 @@ func KubeletAddress(ctx context.Context, name string) (netip.Addr, error) {
 	}
 	var cluster, configuration, member string
 	for _, r := range all {
+		// All machine and member claims already count toward r.conflict.
+		// A missing unrelated configuration cannot authorize this node.
+		if r.Machine != name && r.missingConfiguration {
+			continue
+		}
 		if r.unresolved != "" {
 			return netip.Addr{}, errors.New(r.unresolved)
 		}

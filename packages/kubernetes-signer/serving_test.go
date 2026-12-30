@@ -1,4 +1,4 @@
-package kubernetes
+package kubernetessigner
 
 import (
 	"context"
@@ -22,6 +22,7 @@ import (
 
 	"github.com/theking90000/chomage/base"
 	"github.com/theking90000/chomage/packages/compose"
+	"github.com/theking90000/chomage/packages/kubernetes"
 	"github.com/theking90000/chomage/packages/machine"
 	"github.com/theking90000/chomage/packages/network"
 	"github.com/theking90000/chomage/packages/resources"
@@ -96,7 +97,7 @@ func TestServingApproval(t *testing.T) {
 	var host server.Reconciler
 	defer host.Destroy()
 	var inv servingInventory
-	root := server.WithChild(t.Context(), compose.Group{machine.New(), network.Resources(), talosenrollment.Resources(), talos.New(), New(), &inv})
+	root := server.WithChild(t.Context(), compose.Group{machine.New(), network.Resources(), talosenrollment.Resources(), talos.New(), kubernetes.New(), &inv})
 	if _, err := host.Reconcile(root); err != nil {
 		t.Fatal(err)
 	}
@@ -181,6 +182,8 @@ func TestServingApproval(t *testing.T) {
 		t.Fatal(err)
 	}
 	step(base.Converged, 0)
+	// An unrelated enrollment can arrive before its configuration.
+	create("talos.chomage.dev", "TalosEnrollment", "other", obj{"machine": "quay", "configuration": "unavailable", "network": obj{"member": "quay-private"}})
 	submit("renew", servingRequest(t, ip, "beacon"))
 	step(base.Pending, 1)
 	step(base.Converged, 0)
