@@ -39,6 +39,18 @@ func run() int {
 		slog.SetLogLoggerLevel(slog.LevelDebug)
 	}
 
+	target := &watchedTarget{
+		changes: make(chan struct{}, 1),
+		child: compose.Group{
+			network.New(),
+			talosenrollment.New(),
+			flux.New(),
+			chart.Publish(),
+			gitsync.Publish(),
+			chart.New(),
+			secrets.New(),
+		},
+	}
 	children := compose.Group{
 		chart.Resources(),
 		gitsync.Resources(),
@@ -48,23 +60,16 @@ func run() int {
 		kubernetes.New(),
 		talos.New(),
 		// A failed or partial publication cannot establish the voter set.
-		compose.Sequential{source, identity.New(compose.Group{
-			network.New(),
-			talosenrollment.New(),
-			flux.New(),
-			chart.Publish(),
-			gitsync.Publish(),
-			chart.New(),
-			secrets.New(),
-		})},
+		compose.Sequential{source, identity.New(target)},
 	}
-	var root server.Reconciler
+	root := bootstrap{target: target}
 	defer root.Destroy()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
 	ctx, closeClients := network.WithClients(ctx)
 	defer closeClients()
-	result, err := runner.RunUntilSettled(server.WithChild(ctx, children), &root, 5*time.Second)
+	defer target.stop()
+	result, err := runner.RunUntilSettledWithWakeup(server.WithChild(ctx, children), &root, 5*time.Second, target.changes)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err, result.Message)
 		return 1
