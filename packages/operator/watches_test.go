@@ -2,6 +2,7 @@ package operator
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -23,6 +24,31 @@ type pass func(context.Context)
 func (p pass) Reconcile(ctx context.Context) (base.Result, error) {
 	p(ctx)
 	return base.Result{State: base.Converged}, ctx.Err()
+}
+
+func TestFirewallTimeoutStillRunsStorage(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		firewallDone, storageRan := false, false
+		writers, config := talosWriters(pass(func(ctx context.Context) {
+			<-ctx.Done()
+			firewallDone = true
+		}), pass(func(ctx context.Context) {
+			if !firewallDone {
+				t.Fatal("storage overlapped firewall")
+			}
+			deadline, ok := ctx.Deadline()
+			if !ok || time.Until(deadline) != writerTimeout {
+				t.Fatalf("storage budget after firewall timeout: %v", time.Until(deadline))
+			}
+			storageRan = true
+		}))
+		ctx, cancel := context.WithTimeout(t.Context(), config.Timeout)
+		defer cancel()
+		_, err := writers.Reconcile(ctx)
+		if !errors.Is(err, context.DeadlineExceeded) || !storageRan || ctx.Err() != nil {
+			t.Fatalf("storage ran=%t, pass error=%v, parent error=%v", storageRan, err, ctx.Err())
+		}
+	})
 }
 
 func TestTalosLeaderWatches(t *testing.T) {

@@ -2,6 +2,7 @@
 package operator
 
 import (
+	"context"
 	"slices"
 	"time"
 
@@ -47,10 +48,26 @@ func New(path string) base.Reconciler {
 
 // TalosWriters runs both full-configuration writers serially on the leader.
 func TalosWriters() (base.Reconciler, controller.Config) {
-	return compose.Group{firewall.New(), storagepool.New()}, controller.Config{
+	return talosWriters(firewall.New(), storagepool.New())
+}
+
+const writerTimeout = time.Minute
+
+type timedWriter struct{ base.Reconciler }
+
+func (w timedWriter) Reconcile(ctx context.Context) (base.Result, error) {
+	ctx, cancel := context.WithTimeout(ctx, writerTimeout)
+	defer cancel()
+	return w.Reconciler.Reconcile(ctx)
+}
+
+func talosWriters(rules, pools base.Reconciler) (base.Reconciler, controller.Config) {
+	// Start each timeout only when the previous writer has returned.
+	writers := compose.Group{timedWriter{rules}, timedWriter{pools}}
+	return writers, controller.Config{
 		WakeOnReconnect: true,
 		Interval:        30 * time.Second,
-		Timeout:         time.Minute,
+		Timeout:         time.Duration(len(writers)) * writerTimeout,
 		Watches:         slices.Concat(firewall.Watches(), storagepool.Watches(), []controller.Watch{kubernetes.NodeAddressWatch()}),
 	}
 }
