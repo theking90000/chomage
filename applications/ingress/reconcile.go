@@ -24,6 +24,8 @@ type attachment struct {
 	item                                       *u.Unstructured
 	route                                      gw.HTTPRoute
 	parent                                     object
+	rules                                      []rule
+	contributes                                bool
 	edge                                       string
 	rejected, backendIssue, dnsIssue, tlsIssue string
 }
@@ -61,17 +63,15 @@ func (a *attachment) report(p *pass) error {
 	return p.status(routes, a.item, object{"parents": keep})
 }
 
-func (p *pass) attachments(edges map[string][]address) ([]*attachment, error) {
+func (p *pass) attachments() ([]*attachment, error) {
 	list, err := p.api(routes).List(p, meta.ListOptions{})
 	if err != nil {
 		return nil, err
 	}
-	// A deterministic first claim prevents a new route taking over an existing host.
+	// This is also the tie-break order for equally specific matches.
 	slices.SortFunc(list.Items, func(a, b u.Unstructured) int {
 		return cmp.Or(a.GetCreationTimestamp().Time.Compare(b.GetCreationTimestamp().Time), cmp.Compare(a.GetNamespace()+"/"+a.GetName(), b.GetNamespace()+"/"+b.GetName()))
 	})
-	owners := map[string]bool{}
-	counts := map[string]int{}
 	var result []*attachment
 	for i := range list.Items {
 		a := &attachment{item: &list.Items[i]}
@@ -89,9 +89,6 @@ func (p *pass) attachments(edges map[string][]address) ([]*attachment, error) {
 			if err != nil {
 				return nil, err
 			}
-			if _, exists := edges[a.edge]; !exists {
-				a.rejected = "NoMatchingParent"
-			}
 			if len(refs) != 1 || ref.SectionName != nil || ref.Port != nil || len(a.route.Spec.Hostnames) == 0 || !supported(&a.route) {
 				a.rejected = "UnsupportedValue"
 			}
@@ -105,33 +102,58 @@ func (p *pass) attachments(edges map[string][]address) ([]*attachment, error) {
 				a.rejected = "UnsupportedValue"
 			}
 		}
-		seen := map[gw.Hostname]bool{}
-		for _, host := range a.route.Spec.Hostnames {
-			if owners[string(host)] || seen[host] {
-				a.rejected = "HostnameConflict"
-			}
-			seen[host] = true
-			if a.https() && len(host) > 239 {
-				a.rejected = "UnsupportedValue"
-			}
-		}
-		if a.https() && counts[a.edge]+len(a.route.Spec.Hostnames) > 63 {
-			a.rejected = "TooManyListeners"
-		}
-		if a.rejected != "" {
-			continue
-		}
-		if a.https() {
-			counts[a.edge] += len(a.route.Spec.Hostnames)
-		}
-		for _, host := range a.route.Spec.Hostnames {
-			owners[string(host)] = true
-		}
 	}
 	return result, nil
 }
 
 func (a *attachment) https() bool { return a.route.Annotations["ingress.chomage.dev/https"] != "false" }
+func (a *attachment) dns() bool   { return a.route.Annotations["ingress.chomage.dev/dns"] != "false" }
+
+// The first accepted route sets the Edge and publication policy for a hostname.
+// Admit all names of a route together so a rejected route reserves nothing.
+func groupHosts(attachments []*attachment) map[string][]*attachment {
+	groups := map[string][]*attachment{}
+	counts := map[string]int{}
+	for _, a := range attachments {
+		if a.parent == nil || a.rejected != "" {
+			continue
+		}
+		seen := map[gw.Hostname]bool{}
+		added := 0
+		for _, host := range a.route.Spec.Hostnames {
+			if seen[host] {
+				a.rejected = "HostnameConflict"
+				break
+			}
+			seen[host] = true
+			if a.https() && len(host) > 239 {
+				a.rejected = "UnsupportedValue"
+				break
+			}
+			if members := groups[string(host)]; len(members) > 0 {
+				first := members[0]
+				if first.edge != a.edge || first.dns() != a.dns() || first.https() != a.https() {
+					a.rejected = "HostnameConflict"
+					break
+				}
+			} else if a.https() {
+				added++
+			}
+		}
+		if a.rejected != "" {
+			continue
+		}
+		if counts[a.edge]+added > 63 {
+			a.rejected = "TooManyListeners"
+			continue
+		}
+		counts[a.edge] += added
+		for _, host := range a.route.Spec.Hostnames {
+			groups[string(host)] = append(groups[string(host)], a)
+		}
+	}
+	return groups
+}
 
 // Retry incomplete observations before publishing or pruning. Missing
 // objects and denied access still follow the normal withdrawal path.
@@ -142,11 +164,11 @@ func transientAPIError(err error) bool {
 		apierrors.IsTimeout(err) || apierrors.IsServerTimeout(err) || errors.As(err, &network)
 }
 
-func (p *pass) resolve(a *attachment, hosts map[string][]string) ([]site, error) {
+func (p *pass) resolveRules(a *attachment) error {
 	rules, err := p.rules(&a.route)
 	if err != nil {
 		if transientAPIError(err) {
-			return nil, err
+			return err
 		}
 		log.Printf("HTTPRoute %s/%s: %v", a.route.Namespace, a.route.Name, err)
 		a.backendIssue = "BackendUnavailable"
@@ -154,40 +176,68 @@ func (p *pass) resolve(a *attachment, hosts map[string][]string) ([]site, error)
 			a.backendIssue = "RefNotPermitted"
 		}
 	}
-	var result []site
-	for _, h := range a.route.Spec.Hostnames {
-		host := string(h)
-		s := site{host: host, rules: rules, tls: a.https()}
-		if a.route.Annotations["ingress.chomage.dev/dns"] != "false" {
-			binding, err := p.ensure(bindings, "DNSBinding", hostnameID(host), object{"name": host, "edge": a.edge})
-			if err != nil {
-				if transientAPIError(err) {
-					p.retry = errors.Join(p.retry, err)
+	a.rules = rules
+	return nil
+}
+
+// Resolve DNS and TLS once per hostname. Service access and backend errors
+// stay with the HTTPRoute that declared each rule.
+func (p *pass) resolveHost(host string, members []*attachment) (site, error) {
+	first := members[0]
+	s := site{host: host, tls: first.https()}
+	if len(members) == 1 {
+		s.rules = first.rules
+		first.contributes = true
+	} else {
+		// Members are in declaration priority order. Compare request matches
+		// before sorting by specificity and independently of backend health.
+		seen := map[string]bool{}
+		for _, a := range members {
+			for _, r := range a.rules {
+				key, err := r.matchKey()
+				if err != nil {
+					return site{}, err
 				}
-				log.Printf("DNSBinding for %s: %v", host, err)
-				a.dnsIssue = "DNSUnavailable"
-			} else if !current(binding, "Published") {
-				a.dnsIssue = "PublicationPending"
+				if seen[key] {
+					continue
+				}
+				seen[key] = true
+				a.contributes = true
+				s.rules = append(s.rules, r)
 			}
 		}
-		if s.tls {
-			hosts[a.edge] = append(hosts[a.edge], host)
-			if err := p.certificate(&s); err != nil {
-				if transientAPIError(err) {
-					return nil, err
-				}
-				log.Print(err)
-				a.tlsIssue = "CertificateUnavailable"
-				if errors.Is(err, errAmbiguous) {
-					a.tlsIssue = "AmbiguousCertificate"
-				}
+		sortRules(s.rules)
+	}
+	var dnsIssue, tlsIssue string
+	if first.dns() {
+		binding, err := p.ensure(bindings, "DNSBinding", hostnameID(host), object{"name": host, "edge": first.edge})
+		if err != nil {
+			if transientAPIError(err) {
+				p.retry = errors.Join(p.retry, err)
 			}
-		}
-		if len(rules) > 0 {
-			result = append(result, s)
+			log.Printf("DNSBinding for %s: %v", host, err)
+			dnsIssue = "DNSUnavailable"
+		} else if !current(binding, "Published") {
+			dnsIssue = "PublicationPending"
 		}
 	}
-	return result, nil
+	if s.tls {
+		if err := p.certificate(&s); err != nil {
+			if transientAPIError(err) {
+				return site{}, err
+			}
+			log.Print(err)
+			tlsIssue = "CertificateUnavailable"
+			if errors.Is(err, errAmbiguous) {
+				tlsIssue = "AmbiguousCertificate"
+			}
+		}
+	}
+	for _, a := range members {
+		a.dnsIssue = cmp.Or(a.dnsIssue, dnsIssue)
+		a.tlsIssue = cmp.Or(a.tlsIssue, tlsIssue)
+	}
+	return s, nil
 }
 
 func (r *reconciler) newPass(ctx context.Context) *pass {
@@ -286,7 +336,7 @@ func (p *pass) run() (base.Result, error) {
 			topology[edge.GetName()] = addresses(edge, time.Now())
 		}
 	}
-	attachments, err := p.attachments(topology)
+	attachments, err := p.attachments()
 	if err != nil {
 		return blocked, err
 	}
@@ -301,18 +351,51 @@ func (p *pass) run() (base.Result, error) {
 		}
 	}
 	p.tlsIndex = p.discoverCertificates(existing)
+	// Decide claims from declarations before checking runtime availability.
+	// An outage must never promote an incompatible route on another Edge.
+	groups := groupHosts(attachments)
+	for _, a := range attachments {
+		if a.parent == nil || a.rejected != "" {
+			continue
+		}
+		if _, ok := topology[a.edge]; !ok {
+			a.rejected = "NoMatchingParent"
+		} else if unavailable[a.edge] {
+			a.rejected = "GatewayUnavailable"
+		} else if err := p.resolveRules(a); err != nil {
+			return blocked, err
+		}
+	}
+	p.retainBindings = map[string]object{}
 	hosts := map[string][]string{}
 	sites := map[string][]site{}
-	for _, a := range attachments {
-		if unavailable[a.edge] {
-			a.rejected = "GatewayUnavailable"
-		}
-		if a.parent != nil && a.rejected == "" {
-			resolved, err := p.resolve(a, hosts)
-			if err != nil {
-				return blocked, err
+	for _, host := range slices.Sorted(maps.Keys(groups)) {
+		members := groups[host]
+		first := members[0]
+		edge := first.edge
+		if first.rejected != "" {
+			// Keep the existing DNS request during Gateway replacement. Do not
+			// create new records pointing at an unavailable Gateway.
+			if first.rejected == "GatewayUnavailable" && first.dns() {
+				p.retainBindings[hostnameID(host)] = object{"name": host, "edge": edge}
 			}
-			sites[a.edge] = append(sites[a.edge], resolved...)
+			continue
+		}
+		s, err := p.resolveHost(host, members)
+		if err != nil {
+			return blocked, err
+		}
+		if s.tls {
+			hosts[edge] = append(hosts[edge], host)
+		}
+		if len(s.rules) > 0 {
+			sites[edge] = append(sites[edge], s)
+		}
+	}
+	// A route can lose a match on one hostname and still serve another.
+	for _, a := range attachments {
+		if a.rejected == "" && len(a.rules) > 0 && !a.contributes {
+			a.rejected = "MatchConflict"
 		}
 	}
 	nodes := map[string]machine{}
@@ -321,7 +404,6 @@ func (p *pass) run() (base.Result, error) {
 	p.wanted[firewallRules] = map[string]bool{}
 	managed := map[string]*u.Unstructured{}
 	for _, edge := range slices.Sorted(maps.Keys(topology)) {
-		slices.Sort(hosts[edge])
 		gateway, err := p.ensure(gateways, "Gateway", edge, gatewaySpec(hosts[edge], p.tlsIndex.selected))
 		if err != nil {
 			if transientAPIError(err) {
@@ -336,7 +418,7 @@ func (p *pass) run() (base.Result, error) {
 			}
 			waiting = true
 			for _, a := range attachments {
-				if a.edge == edge {
+				if a.edge == edge && a.rejected == "" {
 					a.rejected = "GatewayUnavailable"
 				}
 			}

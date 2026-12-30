@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -273,6 +274,21 @@ func (c rule) requestMatch(m gw.HTTPRouteMatch) (rule, bool) {
 	return c, true
 }
 
+// requestMatch has already normalized paths, header names and defaults,
+// including the method as a :method header. JSON orders map keys so the
+// order of equivalent header and query constraints does not affect identity.
+func (r rule) matchKey() (string, error) {
+	byName := func(conditions []object) object {
+		result := object{}
+		for _, c := range conditions {
+			result[c["name"].(string)] = c["string_match"]
+		}
+		return result
+	}
+	key, err := json.Marshal([]any{r.path, r.exact, r.regex, byName(r.headers), byName(r.query)})
+	return string(key), err
+}
+
 var gatewayDuration = regexp.MustCompile(`^([0-9]{1,5}(h|m|s|ms)){1,4}$`)
 
 func routeTimeouts(t *gw.HTTPRouteTimeouts) (time.Duration, time.Duration, bool) {
@@ -370,6 +386,12 @@ func (p *pass) rules(route *gw.HTTPRoute) ([]rule, error) {
 			rules = append(rules, matched)
 		}
 	}
+	sortRules(rules)
+	return rules, issue
+}
+
+// Preserve route creation order, namespace/name and declaration order on ties.
+func sortRules(rules []rule) {
 	slices.SortStableFunc(rules, func(a, b rule) int {
 		if a.exact != b.exact {
 			if a.exact {
@@ -389,7 +411,6 @@ func (p *pass) rules(route *gw.HTTPRoute) ([]rule, error) {
 		return cmp.Or(
 			len(b.headers)-len(a.headers), len(b.query)-len(a.query))
 	})
-	return rules, issue
 }
 
 // After exact matches, prefer longer non-root prefixes, then regular
