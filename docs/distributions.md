@@ -40,6 +40,8 @@ Only **chomage-operator** reconciles [FirewallRule](resources/networking.chomage
 
 The operator also reconciles [StoragePool](resources/storage.chomage.dev/storage-pool.md) mounts. Firewall and storage changes share the `chomage-talos` Lease in `chomage-system` so only one operator updates Talos configuration at a time. The workstation distribution registers the StoragePool definition locally and leaves mounting to the operator.
 
+The leader watches FirewallRule and StoragePool changes, Machine creation and deletion, and changes to Node internal addresses. It also checks every 30 seconds to detect changes outside Kubernetes, such as a disconnected disk.
+
 When upgrading from a version that uses a different Lease name, stop all old operator replicas before starting the new version. Otherwise both versions can update Talos configuration concurrently.
 
 ## Using both

@@ -374,7 +374,7 @@ func TestRetryInterruptedWithdrawal(t *testing.T) {
 	responses <- nil
 	ctx, stop := context.WithCancel(t.Context())
 	stop()
-	if err := r.revokeServices(ctx); !errors.Is(err, context.Canceled) {
+	if err := r.newPass(ctx).revokeServices(); !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected interrupted notification, got %v", err)
 	}
 	<-responses
@@ -386,7 +386,7 @@ func TestRetryInterruptedWithdrawal(t *testing.T) {
 
 	// Even without another configuration change or full reconciliation,
 	// the waiting client must receive the withdrawal.
-	check(t, r.revokeServices(t.Context()))
+	check(t, r.newPass(t.Context()).revokeServices())
 	select {
 	case response := <-responses:
 		if response.GetResponseVersion() != updated.GetVersion(xds.ListenerType) {

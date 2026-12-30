@@ -16,6 +16,7 @@ import (
 
 	"github.com/theking90000/chomage/base"
 	"github.com/theking90000/chomage/packages/compose"
+	"github.com/theking90000/chomage/packages/controller"
 	"github.com/theking90000/chomage/packages/kubernetes"
 )
 
@@ -232,4 +233,15 @@ func ensure(ctx context.Context, client dynamic.Interface, pkg *unstructured.Uns
 		return nil, base.Result{}, fmt.Errorf("write %s: %s", target, apierrors.ReasonForError(err))
 	}
 	return nil, base.Result{State: base.Pending, Message: "published " + target}, nil
+}
+
+// Watches observes declarations and the Flux status used to verify a package.
+// Package status is our own output.
+func Watches() []controller.Watch {
+	return []controller.Watch{
+		{Resource: packages, GenerationOnly: true},
+		{Resource: repositories, GenerationOnly: true},
+		{Resource: sources, Namespace: namespace},
+		{Resource: releases, Namespace: namespace},
+	}
 }

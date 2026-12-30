@@ -27,10 +27,16 @@ All fields are required and immutable. None have defaults.
 | `snapshot` | string | Full ID from a successful Backup or `restic snapshots --json`. Supply exactly 64 lowercase hexadecimal characters. |
 | `destination` | string | Name of an existing empty filesystem PersistentVolumeClaim, up to 253 characters. |
 
-The Job name includes the destination PVC UID. Only one Restore at a time
-can reserve that claim. Other requests wait with `DestinationInUse` until
-the Job is removed. After saving the result and removing the worker,
+The Job reserves the destination name within its namespace, even if the
+PVC is deleted and recreated. Other Restores wait with `DestinationInUse`
+until the worker is gone. After saving the result and removing the worker,
 the controller reports `status.cleanup: Complete`.
+
+Keep the original PVC until cleanup finishes. The controller records its UID
+on the Job and fails the Restore with `DestinationChanged` if it observes
+deletion or replacement. Kubernetes mounts PVCs by name, so a worker might
+access a replacement before the controller detects it. Inspect the replacement
+before using it.
 
 Keep workloads off the destination until verification succeeds. The controller
 checks for active Pods before starting the Job. This check cannot prevent

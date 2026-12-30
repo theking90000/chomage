@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"regexp"
@@ -16,9 +17,14 @@ import (
 const official = "oci://ghcr.io/theking90000/chomage/charts"
 
 func gh(args ...string) (string, error) {
+	return ghInput(nil, args...)
+}
+
+func ghInput(input io.Reader, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "gh", args...)
+	cmd.Stdin = input
 	cmd.Env = append(os.Environ(), "GH_HOST=github.com", "GH_PROMPT_DISABLED=1")
 	out, err := cmd.Output()
 	return strings.TrimSpace(string(out)), err

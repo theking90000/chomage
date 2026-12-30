@@ -119,6 +119,15 @@ func (w *wizard) repository(name string) (string, bool, error) {
 }
 
 func (w *wizard) finish(head string) error {
+	if w.watchName != "" {
+		watch, err := w.Get(id("git", "GitWatch", w.watchName))
+		if err != nil {
+			return err
+		}
+		if err := w.offerWebhook(w.watchName, watch.Spec()); err != nil {
+			return err
+		}
+	}
 	p := w.syncPlan
 	if p != nil && p.writer {
 		fmt.Fprintf(w.out, "Git Editor writer for %s · %s\n", p.url, p.branch)

@@ -188,10 +188,21 @@ func testRevocationDuringOutage(t *testing.T, gatewayFailure bool) {
 	}
 	c.ClearActions()
 	run()
+	// Revocation, certificate discovery and route resolution share one read.
+	grantLists := 0
 	for _, action := range c.Actions() {
+		if action.Matches("list", "referencegrants") {
+			grantLists++
+			if action.GetNamespace() != "" {
+				t.Errorf("scoped grant list in %q", action.GetNamespace())
+			}
+		}
 		if action.GetVerb() != "get" && action.GetVerb() != "list" {
 			t.Fatalf("wrote at convergence: %v", action)
 		}
+	}
+	if grantLists != 1 {
+		t.Fatalf("got %d ReferenceGrant lists, want 1", grantLists)
 	}
 	// Source restrictions must reach both machines even without Edge
 	// discovery. Keep the last known ports and Envoy configuration.
@@ -400,7 +411,7 @@ func TestLocalServiceAndPathOrder(t *testing.T) {
 	if !supported(&route) {
 		t.Fatal("expected supported route")
 	}
-	rules, err := r.rules(ctx, &route)
+	rules, err := r.newPass(ctx).rules(&route)
 	check(t, err)
 	if len(rules) != 3 || !rules[0].exact || rules[1].path != "/api" || rules[2].path != "/" {
 		t.Fatal(rules)
@@ -418,7 +429,7 @@ func TestLocalServiceAndPathOrder(t *testing.T) {
 	missing.Weight = &bad
 	mixed.BackendRefs = append(mixed.BackendRefs, missing)
 	route.Spec.Rules = []gw.HTTPRouteRule{*mixed, route.Spec.Rules[0]}
-	rules, err = r.rules(ctx, &route)
+	rules, err = r.newPass(ctx).rules(&route)
 	if err == nil || len(rules) != 4 || rules[0].backends[0].name != b.name {
 		t.Fatal("lost healthy paths", rules, err)
 	}

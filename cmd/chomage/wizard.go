@@ -23,17 +23,18 @@ type spec = map[string]any
 
 type wizard struct {
 	*editor.Session
-	stem     string
-	beside   *editor.ID
-	in       *bufio.Reader
-	out      io.Writer
-	tty      *os.File
-	err      error // Stop prompting after an interrupted read.
-	personal *age.HybridIdentity
-	op       *age.HybridIdentity
-	syncPlan *syncPlan
-	changed  []editor.ID
-	updates  map[editor.ID]string
+	stem      string
+	beside    *editor.ID
+	in        *bufio.Reader
+	out       io.Writer
+	tty       *os.File
+	err       error // Stop prompting after an interrupted read.
+	personal  *age.HybridIdentity
+	op        *age.HybridIdentity
+	syncPlan  *syncPlan
+	watchName string
+	changed   []editor.ID
+	updates   map[editor.ID]string
 
 	newRecipient func(string) (*age.ScryptRecipient, error)
 }

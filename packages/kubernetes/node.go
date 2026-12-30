@@ -9,6 +9,8 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
+
+	"github.com/theking90000/chomage/packages/controller"
 )
 
 var nodes = schema.GroupVersionResource{Version: "v1", Resource: "nodes"}
@@ -19,6 +21,18 @@ func InternalIP(ctx context.Context, k dynamic.Interface, machine string) (strin
 	if err != nil {
 		return "", err
 	}
+	return nodeInternalIP(node)
+}
+
+// NodeAddressWatch ignores Node heartbeats that leave the Talos endpoint unchanged.
+func NodeAddressWatch() controller.Watch {
+	return controller.Watch{Resource: nodes, Revision: func(node *unstructured.Unstructured) string {
+		ip, _ := nodeInternalIP(node)
+		return ip
+	}}
+}
+
+func nodeInternalIP(node *unstructured.Unstructured) (string, error) {
 	addresses, _, err := unstructured.NestedSlice(node.Object, "status", "addresses")
 	if err != nil {
 		return "", err

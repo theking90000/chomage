@@ -31,3 +31,26 @@ inherited decryption access.
 the exact plaintext, including any trailing newline. The caller interprets
 the bytes and clears them after use. [Cryptography](cryptography.md) limits
 plaintext to 128 KiB and ciphertext to 256 KiB.
+
+## Delivery to annotated Secret keys
+
+A Kubernetes Secret requests a value with an annotation such as
+`credentials.chomage.dev/token: api-token`. [Secrets](../packages/secrets/secrets.go)
+compares `data.token` with the resolved Credential on each pass. Removing
+the annotation stops that comparison and leaves the key in place.
+
+When a lookup fails because the Credential is missing, invalid or unreadable,
+Secrets reports `Blocked` and preserves the key. If data exists, the result names the
+Secret and key and warns that the data may be stale. Another agent may
+have delivered those bytes, so their presence alone cannot establish
+freshness or ownership. A successful comparison clears the warning.
+Deleting a Credential does not revoke a delivered value.
+
+Bootstrap and the operator can have different age identities. With no
+identities loaded, `credentials.Resolve` skips the inventory lookup. Even a
+missing Credential then counts as an identity mismatch.
+
+Without a matching identity, Secrets reports `Unknown` for an unfilled key,
+including the `{}` placeholder in a Docker pull Secret. A filled key still
+permits `Converged` with a warning in the result message, so another agent
+with the matching identity can verify the value.

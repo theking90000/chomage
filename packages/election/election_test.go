@@ -32,7 +32,7 @@ func TestLeaderRollout(t *testing.T) {
 		cleanup := make(chan struct{})
 		launch := func(ctx context.Context, work pass) {
 			t.Helper()
-			if err := start(ctx, leases, "system", "writers", work); err != nil {
+			if err := Start(ctx, leases, "system", "writers", work); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -80,7 +80,7 @@ func TestLeaderWorkCannotStarveOtherReconcilers(t *testing.T) {
 				expired++
 			}
 		})
-		if err := start(t.Context(), leases, "system", "writers", stalled); err != nil {
+		if err := Start(t.Context(), leases, "system", "writers", func(term context.Context) { _ = runner.RunContinuously(term, stalled, 30*time.Second, time.Minute) }); err != nil {
 			t.Fatal(err)
 		}
 		go func() {

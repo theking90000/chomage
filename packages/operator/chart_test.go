@@ -1,4 +1,4 @@
-package distribution_test
+package operator_test
 
 import (
 	"encoding/json"
@@ -23,7 +23,7 @@ func TestIdentityUpgrade(t *testing.T) {
 	}
 	render := func(credential string) map[string]*unstructured.Unstructured {
 		t.Helper()
-		data, err := exec.Command("helm", "template", "example", "chomage-operator/chart", "--namespace", "chomage-system", "--set-string", "image=example.org/images/operator:test,identity.credential="+credential).CombinedOutput()
+		data, err := exec.Command("helm", "template", "example", "../../distribution/chomage-operator/chart", "--namespace", "chomage-system", "--set-string", "image=example.org/images/operator:test,identity.credential="+credential).CombinedOutput()
 		if err != nil {
 			t.Fatalf("helm template: %s", data)
 		}

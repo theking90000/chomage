@@ -184,6 +184,7 @@ func (c reconciler) observe(ctx context.Context, r resource, o *object, old fiel
 	if !config.ValidEndpoint(field(repo, "spec", "url")) {
 		return status("Failed", "InvalidRepository"), nil
 	}
+	var inputs map[string]string
 	name := tempName(o)
 	claimName := field(o, "spec", "destination")
 	if r == backups {
@@ -194,18 +195,17 @@ func (c reconciler) observe(ctx context.Context, r resource, o *object, old fiel
 			return state, err
 		}
 	} else if r == restores {
-		var reason string
-		var err error
-		name, reason, err = c.restoreJobName(ctx, claimName)
+		uid, reason, err := c.checkDestination(ctx, claimName)
 		if err != nil || reason != "" {
 			return status("Pending", reason), err
 		}
+		name = restoreJobName(claimName)
+		inputs = map[string]string{destinationUID: uid}
 	}
 	secret, reason, err := c.credential(ctx, repo)
 	if err != nil {
 		return nil, err
 	}
-	var inputs map[string]string
 	if r == repos {
 		name = "check-" + string(repo.GetUID())
 		if secret != nil {

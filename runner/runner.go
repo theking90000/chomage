@@ -73,6 +73,12 @@ func RunWithWakeup(ctx context.Context, root base.Reconciler, interval, timeout 
 // caller supplies the overall deadline. A Blocked result returns to the caller
 // as soon as the immediate rounds have settled.
 func RunUntilSettled(ctx context.Context, root base.Reconciler, delay time.Duration) (base.Result, error) {
+	return RunUntilSettledWithWakeup(ctx, root, delay, nil)
+}
+
+// RunUntilSettledWithWakeup lets a change interrupt only the Unknown retry
+// delay. The caller keeps wakeup open until the run returns.
+func RunUntilSettledWithWakeup(ctx context.Context, root base.Reconciler, delay time.Duration, wakeup <-chan struct{}) (base.Result, error) {
 	if delay <= 0 {
 		return base.Result{}, errors.New("retry delay must be positive")
 	}
@@ -85,6 +91,7 @@ func RunUntilSettled(ctx context.Context, root base.Reconciler, delay time.Durat
 		select {
 		case <-ctx.Done():
 			return r, ctx.Err()
+		case <-wakeup:
 		case <-time.After(delay):
 		}
 	}

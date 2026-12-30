@@ -26,10 +26,20 @@ import (
 
 	"github.com/theking90000/chomage/base"
 	"github.com/theking90000/chomage/packages/compose"
+	"github.com/theking90000/chomage/packages/controller"
 	"github.com/theking90000/chomage/packages/kubernetes"
 	"github.com/theking90000/chomage/packages/resources"
 	"github.com/theking90000/chomage/packages/talos"
 )
+
+// Watches tracks intent and withdrawal, ignoring status-only updates.
+func Watches() []controller.Watch {
+	return []controller.Watch{
+		{Resource: rules, Revision: func(obj *unstructured.Unstructured) string {
+			return fmt.Sprintf("%d/%t/%t", obj.GetGeneration(), obj.GetDeletionTimestamp() != nil, slices.Contains(obj.GetFinalizers(), finalizer))
+		}},
+	}
+}
 
 //go:embed crds/*.yaml
 var definitions embed.FS

@@ -51,14 +51,9 @@ func reconcile(ctx context.Context, client dynamic.Interface) (base.Result, erro
 				continue
 			}
 			for annotation, name := range obj.GetAnnotations() {
-				key, ok := strings.CutPrefix(annotation, prefix)
+				key, ok := requestedKey(obj, annotation)
 				if !ok {
 					continue
-				}
-				// Annotation names cannot start with a dot. Docker pull Secrets
-				// require the leading dot in the data key.
-				if key == "dockerconfigjson" && obj.Object["type"] == "kubernetes.io/dockerconfigjson" {
-					key = ".dockerconfigjson"
 				}
 				result, err := fill(ctx, api.Namespace(obj.GetNamespace()), obj, key, name)
 				if err != nil {
@@ -78,24 +73,48 @@ func reconcile(ctx context.Context, client dynamic.Interface) (base.Result, erro
 	}
 }
 
+func requestedKey(obj *unstructured.Unstructured, annotation string) (string, bool) {
+	key, ok := strings.CutPrefix(annotation, prefix)
+	// Annotation names cannot start with a dot. Docker pull Secrets
+	// require the leading dot in the data key.
+	if key == "dockerconfigjson" && obj.Object["type"] == "kubernetes.io/dockerconfigjson" {
+		key = ".dockerconfigjson"
+	}
+	return key, ok
+}
+
 func fill(ctx context.Context, api dynamic.ResourceInterface, obj *unstructured.Unstructured, key, name string) (base.Result, error) {
 	target := "Secret " + obj.GetNamespace() + "/" + obj.GetName() + " key " + key
-	if len(validation.IsConfigMapKey(key)) != 0 || len(validation.IsDNS1123Subdomain(name)) != 0 {
+	if len(validation.IsConfigMapKey(key)) != 0 {
 		return base.Result{State: base.Blocked, Message: target + " has an invalid credential reference"}, nil
 	}
 	live, found, err := unstructured.NestedString(obj.Object, "data", key)
 	if err != nil {
 		return base.Result{}, errors.New(target + " has invalid data")
 	}
+	// Only the request and current bytes are observable. Another agent may
+	// have delivered them using a different inventory or identity.
+	filled := found && !(key == ".dockerconfigjson" && live == "e30=")
+	unavailable := func(state base.State, reason string) base.Result {
+		if filled {
+			reason += " (existing data may be stale)"
+		}
+		return base.Result{State: state, Message: target + ": " + reason}
+	}
+	if len(validation.IsDNS1123Subdomain(name)) != 0 {
+		return unavailable(base.Blocked, "invalid credential reference"), nil
+	}
 	value, err := credentials.Resolve(ctx, credentials.Ref{Name: name})
 	if errors.Is(err, credentials.ErrNoMatchingIdentity) {
-		if !found || key == ".dockerconfigjson" && live == "e30=" {
-			return base.Result{State: base.Unknown, Message: target + " needs another identity"}, nil
+		// Leave an already filled key to the agent with the matching identity.
+		state := base.Unknown
+		if filled {
+			state = base.Converged
 		}
-		return base.Result{State: base.Converged}, nil
+		return unavailable(state, "needs another identity for Credential/"+name), nil
 	}
 	if err != nil {
-		return base.Result{State: base.Blocked, Message: target + ": " + err.Error()}, nil
+		return unavailable(base.Blocked, err.Error()), nil
 	}
 	defer clear(value)
 	encoded := base64.StdEncoding.EncodeToString(value)

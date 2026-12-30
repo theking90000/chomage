@@ -111,7 +111,7 @@ func TestLifecycle(t *testing.T) {
 	create(volumes, destination)
 	create(restores, request("Restore", "recover", fields{"repository": "primary", "snapshot": snap, "destination": "recovered"}))
 	pass()
-	restore := get(jobs, "restore-claim-uid")
+	restore := get(jobs, restoreJobName("recovered"))
 	// The first Job has no Pod yet. A competing request must still wait.
 	other := request("Restore", "other", fields{"repository": "primary", "snapshot": strings.Repeat("b", 64), "destination": "recovered"})
 	waiting, err := c.observe(ctx, restores, other, nil)
@@ -141,7 +141,7 @@ func TestLifecycle(t *testing.T) {
 	if _, err := c.api(jobs).Get(ctx, restore.GetName(), meta.GetOptions{}); !apierrors.IsNotFound(err) {
 		t.Fatal("restore worker still present", err)
 	}
-	if _, reason, err := c.restoreJobName(ctx, "recovered"); err != nil || reason != "DestinationInUse" {
+	if _, reason, err := c.checkDestination(ctx, "recovered"); err != nil || reason != "DestinationInUse" {
 		t.Fatal("previous worker Pod still exists", reason, err)
 	}
 	if err := c.api(pods).Delete(ctx, restore.GetName(), meta.DeleteOptions{}); err != nil {
@@ -170,9 +170,56 @@ func TestOccupiedRestore(t *testing.T) {
 	pvc.SetAPIVersion("v1")
 	pod := request("Pod", "writer", fields{"volumes": []any{fields{"persistentVolumeClaim": fields{"claimName": "photos"}}}})
 	pod.SetAPIVersion("v1")
-	client := fake.NewSimpleDynamicClient(runtime.NewScheme(), pvc, pod)
+	client := fake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[resource]string{jobs: "JobList", pods: "PodList"}, pvc, pod)
 	c := reconciler{client, "test", "image"}
-	if _, reason, err := c.restoreJobName(t.Context(), "photos"); reason != "DestinationInUse" || err != nil {
+	if _, reason, err := c.checkDestination(t.Context(), "photos"); reason != "DestinationInUse" || err != nil {
 		t.Fatal(reason, err)
+	}
+}
+
+func TestRestoreDestinationRecreated(t *testing.T) {
+	ctx := t.Context()
+	for _, legacy := range []bool{false, true} {
+		client := fake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[resource]string{jobs: "JobList", pods: "PodList"})
+		c := reconciler{client, "test", "image"}
+		dest := strings.Repeat("a", 60) + ".data"
+		first := request("Restore", "first", fields{"destination": dest})
+		name := restoreJobName(dest)
+		if legacy {
+			name = "restore-original"
+		}
+		job, err := c.newJob(name, first, first, "secret", dest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !legacy {
+			job.SetAnnotations(map[string]string{destinationUID: "original"})
+		}
+		job.SetUID("worker")
+		// The first Job has no Pod yet and the PVC has been recreated by name.
+		pvc := request("PersistentVolumeClaim", dest, fields{})
+		pvc.SetAPIVersion("v1")
+		pvc.SetUID("replacement")
+		for r, obj := range map[resource]*object{jobs: job, volumes: pvc, restores: first} {
+			if _, err := c.api(r).Create(ctx, obj, meta.CreateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, reason, err := c.checkDestination(ctx, dest); err != nil || reason != "DestinationInUse" {
+			t.Fatal(reason, err)
+		}
+		if _, err := c.sync(ctx, restores, first); err != nil {
+			t.Fatal(err)
+		}
+		saved, err := c.api(restores).Get(ctx, "first", meta.GetOptions{})
+		if err != nil || field(saved, "status", "reason") != "DestinationChanged" || field(saved, "status", "phase") != "Failed" {
+			t.Fatal(saved, err)
+		}
+		if _, err := c.sync(ctx, restores, saved); err != nil {
+			t.Fatal(err)
+		}
+		if uid, reason, err := c.checkDestination(ctx, dest); err != nil || reason != "" || uid != "replacement" {
+			t.Fatal(uid, reason, err)
+		}
 	}
 }

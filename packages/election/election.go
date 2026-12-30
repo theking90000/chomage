@@ -9,30 +9,13 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/uuid"
 	coordination "k8s.io/client-go/kubernetes/typed/coordination/v1"
-	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/leaderelection"
 	"k8s.io/client-go/tools/leaderelection/resourcelock"
-
-	"github.com/theking90000/chomage/base"
-	"github.com/theking90000/chomage/runner"
 )
 
-// Start uses the Pod's ServiceAccount to compete for the named Lease.
-// It returns after starting the election and stops on context cancellation.
-// Leave the lease to expire on shutdown so outstanding calls can drain.
-func Start(ctx context.Context, namespace, name string, root base.Reconciler) error {
-	cfg, err := rest.InClusterConfig()
-	if err != nil {
-		return err
-	}
-	leases, err := coordination.NewForConfig(cfg)
-	if err != nil {
-		return err
-	}
-	return start(ctx, leases, namespace, name, root)
-}
-
-func start(ctx context.Context, leases coordination.LeasesGetter, namespace, name string, root base.Reconciler) error {
+// Start runs lead for each term held on the named Lease. The callback must
+// stop on cancellation. Leave the Lease to expire so pending writes can drain.
+func Start(ctx context.Context, leases coordination.LeasesGetter, namespace, name string, lead func(context.Context)) error {
 	// Client-go cancels the previous callback asynchronously on lease loss.
 	// Drain it before reusing the reconciler after a rapid reacquisition.
 	var writer sync.Mutex
@@ -49,7 +32,7 @@ func start(ctx context.Context, leases coordination.LeasesGetter, namespace, nam
 			OnStartedLeading: func(leader context.Context) {
 				writer.Lock()
 				defer writer.Unlock()
-				_ = runner.RunContinuously(leader, root, 30*time.Second, time.Minute)
+				lead(leader)
 			},
 			OnStoppedLeading: func() {},
 		},
