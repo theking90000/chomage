@@ -5,6 +5,11 @@ requests across all namespaces to an existing Restic repository.
 [Install Backup](README.md#install) once per cluster. Initialize the repository separately
 and keep its password and access keys available outside the cluster.
 
+Run `chomage add backup` to [connect a repository](README.md#connect-a-repository).
+On the first run, accept the repository setup prompt after chart selection.
+Subsequent runs add a repository directly. You can paste a new credential
+or reference an existing operator-shared Credential.
+
 ```yaml
 apiVersion: backup.chomage.dev/v1
 kind: BackupRepository
@@ -13,7 +18,7 @@ metadata:
 spec:
   url: s3:https://s3.example.org/bucket/photos
   credentialRef:
-    name: photos-repository
+    name: backup-primary
 ```
 
 ## Spec
@@ -25,7 +30,7 @@ Both fields are required and immutable. Neither has a default.
 | `url` | string | Restic S3 URL with an HTTPS endpoint, bucket and optional prefix. Maximum 2,048 characters. Omit user information, query parameters and fragments. |
 | `credentialRef.name` | string | Name of a Chomage [Credential](../../resources/credentials.chomage.dev/credential.md), up to 253 characters. |
 
-The [credential payload](README.md#connect-a-repository) must contain
+The [credential payload](README.md#credential-formats) must contain
 `RESTIC_PASSWORD`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`.
 The controller requests an owned Secret in `chomage-system` for the access
 check and in each namespace that uses this repository. Requests use the

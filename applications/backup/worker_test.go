@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/theking90000/chomage/applications/backup/config"
 )
 
 func TestResticRoundTrip(t *testing.T) {
@@ -64,11 +66,11 @@ exit 3
 
 func TestRepositoryURL(t *testing.T) {
 	for _, s := range []string{"s3:https://example.org", "s3:http://example.org/b", "s3:https://x:y@example.org/b", "rest:foo", "local:/data"} {
-		if validEndpoint(s) {
+		if config.ValidEndpoint(s) {
 			t.Fatal(s)
 		}
 	}
-	if !validEndpoint("s3:https://example.org/bucket/photos") {
+	if !config.ValidEndpoint("s3:https://example.org/bucket/photos") {
 		t.Fatal("valid URL rejected")
 	}
 }

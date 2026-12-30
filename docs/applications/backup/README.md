@@ -8,11 +8,15 @@ repositories on S3-compatible storage over HTTPS and filesystem volumes.
 
 ## Install
 
-Run `chomage add backup` once in your infrastructure checkout. Select the
-chart repository and tag, review the proposed commit and confirm it. Run
-`chomage doctor`, review `git show` and push the commit. The CLI writes a
-[Package](../../resources/packages.chomage.dev/package.md) with the resolved
-chart digest. The published chart pins the worker and controller image.
+Run `chomage add backup` in your infrastructure checkout. On the first run,
+select the chart repository and tag. The CLI resolves the chart digest
+and prepares a [Package](../../resources/packages.chomage.dev/package.md).
+The published chart pins the worker and controller image.
+
+Choose whether to [connect a repository](#connect-a-repository) in the same
+commit. Answer **no** to install only the Package. Either way, review the
+proposed declarations and confirm the local commit. Run `chomage doctor`,
+review `git show` and push the commit.
 
 ```yaml
 apiVersion: packages.chomage.dev/v1
@@ -27,7 +31,7 @@ spec:
 ```
 
 The digest above is an example. Keep the one resolved by the CLI.
-Wait for the controller before creating a repository.
+After pushing, wait for the controller to start.
 
 ```sh
 kubectl -n chomage-system rollout status deployment/backup
@@ -57,11 +61,44 @@ apply.
 
 ## Connect a repository
 
-Initialize the repository with Restic outside the cluster. Preserve the URL,
-password and access credentials independently of Kubernetes. Create a
-[Credential](../../resources/credentials.chomage.dev/credential.md) named
-`photos-repository` whose decrypted value is a JSON object like this one.
-Keep the plaintext out of Git.
+Initialize the repository with Restic separately. Keep the URL, password
+and access keys available outside the cluster for disaster recovery.
+
+Run `chomage add backup` again whenever you want to connect another
+repository. Once `Package/backup` exists, the wizard skips chart selection
+and goes straight to repository setup.
+
+1. Choose a unique BackupRepository name (`primary` if available). Enter the
+   existing Restic URL, for example `s3:https://s3.example.org/bucket/photos`.
+   Keep passwords, access keys and query parameters out of this URL.
+2. At **Create a new Credential?**, choose **no** to enter an existing
+   operator-shared [Credential](../../resources/credentials.chomage.dev/credential.md)
+   name. The CLI checks that it exists without unlocking or decrypting it.
+   The controller verifies access after deployment. Skip to step 5 if you
+   reuse a Credential.
+3. For a new Credential, accept the default name `backup-<repository name>`
+   or choose another. Confirm sharing with the cluster operator and unlock
+   your personal identity. This requires a Cluster and its operator key.
+4. Paste the new credential in either format below. Input is hidden in
+   an interactive terminal. Finish with a blank line. The CLI validates the
+   fields, normalizes them to JSON and encrypts the payload for your
+   identity and the cluster operator. No plaintext file is needed.
+5. Review the declarations, confirm the local commit and push it. Cancelling
+   at the review step discards all the proposed changes.
+
+### Credential formats
+
+Paste one `KEY=VALUE` pair per line. Everything after the first `=` is
+literal, including spaces, quotes and additional equals signs. Omit shell
+quoting and `export`.
+
+```dotenv
+RESTIC_PASSWORD=<repository password>
+AWS_ACCESS_KEY_ID=<access key>
+AWS_SECRET_ACCESS_KEY=<secret key>
+```
+
+Alternatively, paste a JSON object with string values on one or more lines.
 
 ```json
 {
@@ -71,8 +108,13 @@ Keep the plaintext out of Git.
 }
 ```
 
-Optional fields are `AWS_SESSION_TOKEN` and `AWS_DEFAULT_REGION`.
-With the Chomage Secret reconciler running, declare the repository.
+Both formats require the three fields shown above. Optional fields are
+`AWS_SESSION_TOKEN` and `AWS_DEFAULT_REGION`. Omit unused fields. Duplicate
+keys, unknown keys and empty values are rejected.
+
+### Generated repository
+
+With the default names, the wizard creates this declaration.
 
 ```yaml
 apiVersion: backup.chomage.dev/v1
@@ -82,7 +124,7 @@ metadata:
 spec:
   url: s3:https://s3.example.org/bucket/photos
   credentialRef:
-    name: photos-repository
+    name: backup-primary
 ```
 
 The controller requests the `repository` key of an owned Secret using

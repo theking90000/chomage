@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/theking90000/chomage/applications/backup/config"
 	"github.com/theking90000/chomage/base"
 	"github.com/theking90000/chomage/packages/compose"
 	"github.com/theking90000/chomage/packages/controller"
@@ -171,7 +172,7 @@ func (c reconciler) observe(ctx context.Context, r resource, o *object, old fiel
 			return status("Pending", "RepositoryUnavailable"), nil
 		}
 	}
-	if !validEndpoint(field(repo, "spec", "url")) {
+	if !config.ValidEndpoint(field(repo, "spec", "url")) {
 		return status("Failed", "InvalidRepository"), nil
 	}
 	claimName := field(o, "spec", "destination")

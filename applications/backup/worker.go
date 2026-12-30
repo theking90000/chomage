@@ -6,13 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"net/url"
 	"os"
 	"os/exec"
 	"regexp"
-	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/theking90000/chomage/applications/backup/config"
 )
 
 // Only allow known fields into the Pod termination message. Restic diagnostics
@@ -29,11 +29,6 @@ type report struct {
 
 var snapshotID = regexp.MustCompile("^[0-9a-f]{64}$")
 
-func validEndpoint(s string) bool {
-	u, err := url.Parse(strings.TrimPrefix(s, "s3:"))
-	return strings.HasPrefix(s, "s3:https://") && err == nil && u.Hostname() != "" && u.User == nil && u.RawQuery == "" && u.Fragment == "" && strings.Trim(u.Path, "/") != ""
-}
-
 func worker() int {
 	r := runWorker()
 	data, _ := json.Marshal(r)
@@ -45,7 +40,7 @@ func worker() int {
 
 func runWorker() report {
 	repo := os.Getenv("REPOSITORY")
-	if !validEndpoint(repo) {
+	if !config.ValidEndpoint(repo) {
 		return report{Reason: "InvalidRepository"}
 	}
 	raw, err := os.ReadFile("/credentials/repository")
@@ -54,10 +49,10 @@ func runWorker() report {
 		return report{Reason: "InvalidCredential"}
 	}
 	env := []string{"RESTIC_REPOSITORY=" + repo, "AWS_EC2_METADATA_DISABLED=true"}
-	for _, key := range []string{"RESTIC_PASSWORD", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_DEFAULT_REGION"} {
+	for _, key := range config.CredentialKeys() {
 		if creds[key] != "" {
 			env = append(env, key+"="+creds[key])
-		} else if key != "AWS_SESSION_TOKEN" && key != "AWS_DEFAULT_REGION" {
+		} else if !config.Optional(key) {
 			return report{Reason: "InvalidCredential"}
 		}
 	}

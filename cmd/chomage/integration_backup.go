@@ -4,32 +4,88 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/theking90000/chomage/applications/backup/config"
 	"github.com/theking90000/chomage/packages/git/editor"
+	"k8s.io/apimachinery/pkg/util/validation"
 )
 
 func addBackup(w *wizard) error {
+	w.stem = "backup"
 	key := id("packages", "Package", "backup")
-	if _, err := w.Get(key); err == nil {
-		return errors.New("Package/backup already exists. Declare Backup and Restore requests in the namespace of the claim")
+	pkg, err := w.Get(key)
+	switch {
+	case errors.Is(err, editor.ErrNotFound):
+		fields, err := w.chart("backup")
+		if err != nil {
+			return err
+		}
+		if err = w.add(key, fields); err != nil {
+			return err
+		}
+		if !w.yes("Configure a BackupRepository now?", true) {
+			return w.err
+		}
+	case err != nil:
+		return err
+	case pkg.Spec()["chart"] != "backup":
+		return errors.New("unexpected Package/backup chart")
+	}
+	w.beside = &key
+	defaultName := "primary"
+	if _, err := w.Get(id("backup", "BackupRepository", defaultName)); err == nil {
+		defaultName = ""
 	} else if !errors.Is(err, editor.ErrNotFound) {
 		return err
 	}
-	w.stem = "backup"
-	fields, err := w.chart("backup")
+	name := w.ask("BackupRepository name", defaultName)
+	if len(validation.IsDNS1123Subdomain(name)) != 0 {
+		return errors.New("invalid BackupRepository name")
+	}
+	repo := id("backup", "BackupRepository", name)
+	if _, err := w.Get(repo); err == nil {
+		return fmt.Errorf("BackupRepository/%s already exists", name)
+	} else if !errors.Is(err, editor.ErrNotFound) {
+		return err
+	}
+	endpoint := w.ask("Existing Restic repository URL (s3:https://host/bucket/path)", "")
+	if !config.ValidEndpoint(endpoint) {
+		return errors.New("expected an HTTPS S3 repository URL without credentials, query or fragment")
+	}
+	credential, err := backupCredential(w, name)
 	if err != nil {
 		return err
 	}
-	fmt.Fprintln(w.out, "Backup runs cluster-wide. Declare a BackupRepository once and submit Backup or Restore requests in the namespace of each PVC.")
-	return w.add(key, fields)
+	return w.add(repo, spec{"url": endpoint, "credentialRef": spec{"name": credential}})
 }
 
 func doctorBackup(w *wizard) error {
 	pkg, err := w.Get(id("packages", "Package", "backup"))
-	if errors.Is(err, editor.ErrNotFound) {
-		return nil
+	if err != nil && !errors.Is(err, editor.ErrNotFound) {
+		return err
 	}
-	if err == nil && pkg.Spec()["chart"] != "backup" {
+	if pkg != nil && pkg.Spec()["chart"] != "backup" {
 		return errors.New("unexpected Package/backup chart")
 	}
-	return err
+	all, err := w.List()
+	if err != nil {
+		return err
+	}
+	for _, r := range all {
+		if r.ID() != id("backup", "BackupRepository", r.ID().Name) {
+			continue
+		}
+		if pkg == nil {
+			return errors.New("install Package/backup with chomage add backup")
+		}
+		endpoint, _ := r.Spec()["url"].(string)
+		if !config.ValidEndpoint(endpoint) {
+			return fmt.Errorf("BackupRepository/%s: invalid repository URL", r.ID().Name)
+		}
+		ref, _ := r.Spec()["credentialRef"].(spec)
+		name, _ := ref["name"].(string)
+		if _, err := w.Get(id("credentials", "Credential", name)); err != nil {
+			return fmt.Errorf("BackupRepository/%s: check Credential/%s: %w", r.ID().Name, name, err)
+		}
+	}
+	return nil
 }
