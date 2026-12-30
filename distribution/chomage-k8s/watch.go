@@ -55,7 +55,11 @@ func (t *watchedTarget) listen(ctx context.Context) {
 		return
 	}
 	defer client.Close()
-	stop := controller.Listen(ctx, client, slices.Concat(chart.Watches(), flux.Watches()), t.changes)
+	config := controller.Config{
+		WakeOnReconnect: true,
+		Watches:         slices.Concat(chart.Watches(), flux.Watches()),
+	}
+	stop := config.Listen(ctx, client, t.changes)
 	defer stop()
 	<-ctx.Done()
 }

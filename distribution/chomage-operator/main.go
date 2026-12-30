@@ -68,9 +68,10 @@ func main() {
 		log.Fatal(err)
 	}
 	config := controller.Config{
-		Interval: 30 * time.Second,
-		Timeout:  5 * time.Minute,
-		Watches:  slices.Concat(chart.Watches(), flux.Watches(), gitsync.Watches(), credentials.Watches()),
+		WakeOnReconnect: true,
+		Interval:        30 * time.Second,
+		Timeout:         5 * time.Minute,
+		Watches:         slices.Concat(chart.Watches(), flux.Watches(), gitsync.Watches(), credentials.Watches()),
 	}
 	if err := config.Run(ctx, root, watches); err != nil && ctx.Err() == nil {
 		log.Fatal(err)

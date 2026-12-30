@@ -41,6 +41,8 @@ type Config struct {
 	Interval time.Duration
 	Timeout  time.Duration
 	Watches  []Watch
+	// WakeOnReconnect requests a fresh observation after a gap in a stream.
+	WakeOnReconnect bool
 }
 
 type Watch struct {
@@ -60,18 +62,18 @@ type Watch struct {
 // during a run coalesce into one follow-up, even across different watches.
 func (c Config) Run(ctx context.Context, root base.Reconciler, watches dynamic.Interface) error {
 	changes := make(chan struct{}, 1)
-	stop := Listen(ctx, watches, c.Watches, changes)
+	stop := c.Listen(ctx, watches, changes)
 	defer stop()
 	return runner.RunWithWakeup(ctx, root, c.Interval, c.Timeout, changes)
 }
 
 // Listen coalesces resource changes into a caller-owned buffered channel.
 // Stop cancels and joins all streams before their client can be released.
-func Listen(ctx context.Context, client dynamic.Interface, watches []Watch, changes chan<- struct{}) (stop func()) {
+func (c Config) Listen(ctx context.Context, client dynamic.Interface, changes chan<- struct{}) (stop func()) {
 	ctx, cancel := context.WithCancel(ctx)
 	var group sync.WaitGroup
-	for _, w := range watches {
-		group.Go(func() { w.listen(ctx, client, changes) })
+	for _, w := range c.Watches {
+		group.Go(func() { w.listen(ctx, client, changes, c.WakeOnReconnect) })
 	}
 	return func() {
 		cancel()
@@ -79,7 +81,7 @@ func Listen(ctx context.Context, client dynamic.Interface, watches []Watch, chan
 	}
 }
 
-func (w Watch) listen(ctx context.Context, client dynamic.Interface, changes chan<- struct{}) {
+func (w Watch) listen(ctx context.Context, client dynamic.Interface, changes chan<- struct{}, wakeOnReconnect bool) {
 	api := client.Resource(w.Resource).Namespace(w.Namespace)
 	retry := wait.Backoff{Duration: time.Second, Factor: 2, Steps: 6, Cap: time.Minute, Jitter: 0.2}
 	delay := retry
@@ -87,7 +89,7 @@ func (w Watch) listen(ctx context.Context, client dynamic.Interface, changes cha
 	for ctx.Err() == nil {
 		start := time.Now()
 		err := w.watchOnce(ctx, api, changes, reconnecting)
-		reconnecting = true
+		reconnecting = wakeOnReconnect
 		if ctx.Err() != nil {
 			return
 		}

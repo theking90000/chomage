@@ -30,6 +30,7 @@ func Start(ctx context.Context, leases coordination.LeasesGetter, firewallRoot b
 func StartWithWatches(ctx context.Context, leases coordination.LeasesGetter, firewallRoot base.Reconciler, client dynamic.Interface) error {
 	config := controller.Config{Interval: 30 * time.Second, Timeout: time.Minute}
 	if client != nil {
+		config.WakeOnReconnect = true
 		config.Watches = []controller.Watch{
 			{Resource: rules, Revision: ruleRevision},
 			{Resource: nodes, Revision: nodeRevision},

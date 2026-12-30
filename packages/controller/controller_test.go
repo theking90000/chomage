@@ -78,7 +78,11 @@ func TestWakeAfterWatchGap(t *testing.T) {
 			return true, second, nil
 		})
 		changes := make(chan struct{}, 1)
-		stop := Listen(t.Context(), client, []Watch{{Resource: schema.GroupVersionResource{Version: "v1", Resource: "pods"}}}, changes)
+		config := Config{
+			WakeOnReconnect: true,
+			Watches:         []Watch{{Resource: schema.GroupVersionResource{Version: "v1", Resource: "pods"}}},
+		}
+		stop := config.Listen(t.Context(), client, changes)
 		defer stop()
 		synctest.Wait()
 		first.Stop()
