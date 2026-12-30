@@ -1,0 +1,67 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: backups.backup.chomage.dev
+spec:
+  group: backup.chomage.dev
+  scope: Namespaced
+  names:
+    kind: Backup
+    plural: backups
+    singular: backup
+  versions:
+    - name: v1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Phase
+          type: string
+          jsonPath: .status.phase
+        - name: Reason
+          type: string
+          jsonPath: .status.reason
+        - name: Seconds
+          type: integer
+          jsonPath: .status.durationSeconds
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          properties:
+            spec:
+              type: object
+              required: [repository, source]
+              x-kubernetes-validations:
+                - rule: self == oldSelf
+                  message: Create a new request to change the specification.
+              properties:
+                repository:
+                  type: string
+                  maxLength: 253
+                  pattern: '^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$'
+                source:
+                  type: string
+                  maxLength: 253
+                  pattern: '^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$'
+            status:
+              type: object
+              properties:
+                phase: {type: string}
+                reason: {type: string}
+                jobName: {type: string}
+                jobUID: {type: string}
+                podName: {type: string}
+                startedAt: {type: string, format: date-time}
+                completedAt: {type: string, format: date-time}
+                durationSeconds: {type: integer, format: int64}
+                exitCode: {type: integer}
+                resticExitCode: {type: integer}
+                warnings:
+                  type: array
+                  items: {type: string}
+                snapshot: {type: string}
+                bytesProcessed: {type: integer, format: int64}
+                filesProcessed: {type: integer, format: int64}
+                bytesAdded: {type: integer, format: int64}

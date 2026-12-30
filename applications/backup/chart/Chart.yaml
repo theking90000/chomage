@@ -1,0 +1,4 @@
+apiVersion: v2
+name: backup
+description: One-shot Restic backups and restores for Kubernetes filesystem claims
+version: 0.1.0

@@ -1,0 +1,138 @@
+# Back up and restore a volume
+
+Use one `Backup` per recovery point and one `Restore` per recovery attempt.
+Each operation runs a Kubernetes Job. This version supports existing Restic
+repositories on S3-compatible storage over HTTPS and filesystem PVCs.
+
+## Install
+
+Install the chart once per trusted workload namespace. Replace the image
+with the Backup image available to your cluster.
+
+```sh
+helm install backup applications/backup/chart --namespace photos \
+  --set image=registry.example.org/chomage/backup:1
+```
+
+Helm installs the three cluster-wide CRDs from the chart's `crds/` directory.
+Review and apply CRD changes separately on upgrades. The controller's Role
+is limited to its release namespace. It reads PVCs and Pods, requests Secrets,
+creates and observes Jobs, and updates status. Jobs run without a service
+account token. Filesystem workers run as root with DAC_OVERRIDE to read
+private files. Restore also uses CHOWN and FOWNER to restore metadata.
+
+Restrict writes to these resources to trusted operators who can already
+access the namespace's data and referenced credentials. A repository author
+can select a destination for data and request a Chomage Credential. A restore
+author can read any snapshot in that repository. Use separate repositories
+and credentials across trust boundaries.
+
+## Connect a repository
+
+Initialize the repository with Restic outside the cluster. Preserve the URL,
+password and access credentials independently of Kubernetes. Create a
+[Credential](../../resources/credentials.chomage.dev/credential.md) named
+`photos-repository` whose decrypted value is a JSON object like this one.
+Keep the plaintext out of Git.
+
+```json
+{
+  "RESTIC_PASSWORD": "<repository password>",
+  "AWS_ACCESS_KEY_ID": "<access key>",
+  "AWS_SECRET_ACCESS_KEY": "<secret key>"
+}
+```
+
+Optional fields are `AWS_SESSION_TOKEN` and `AWS_DEFAULT_REGION`.
+With the Chomage Secret reconciler running, declare the repository.
+
+```yaml
+apiVersion: backup.chomage.dev/v1
+kind: BackupRepository
+metadata:
+  name: primary
+  namespace: photos
+spec:
+  url: s3:https://s3.example.org/bucket/photos
+  credentialRef:
+    name: photos-repository
+```
+
+The controller requests the `repository` key of an owned Secret using
+`credentials.chomage.dev/repository`. It waits for delivery and checks
+access with `restic cat config`. A changed Secret version triggers a new
+check. `Ready` records the last successful check. If a check fails, correct
+the problem and rotate the credential or recreate the repository declaration
+to retry. Deleting the declaration leaves the external repository intact.
+
+## Take a backup
+
+```yaml
+apiVersion: backup.chomage.dev/v1
+kind: Backup
+metadata:
+  name: library-001
+  namespace: photos
+spec:
+  repository: primary
+  source: library
+```
+
+The source is an existing PVC in the same namespace. The Job reads the
+mounted volume without writing to it. This is a live file copy. Pause writers
+or use an application-consistent export when files must agree with one
+another. Kubernetes applies the PV's node affinity. An existing writer or
+a restrictive access mode may prevent mounting.
+
+```sh
+kubectl -n photos get backups.backup.chomage.dev library-001 -o yaml
+```
+
+Wait for `status.phase: Succeeded` and save the full `status.snapshot`.
+Restic tags the snapshot with `backup-<Backup UID>`. If cluster state is
+lost, use `restic snapshots --json` with the independently preserved
+repository credentials to recover the full ID.
+
+## Restore into an empty claim
+
+Create an unused, empty filesystem PVC in the same namespace. Keep other
+workloads away until restore finishes. Replace the example ID with the
+64-character ID of a successful backup.
+
+```yaml
+apiVersion: backup.chomage.dev/v1
+kind: Restore
+metadata:
+  name: recover-library
+  namespace: photos
+spec:
+  repository: primary
+  snapshot: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+  destination: recovered-library
+```
+
+The controller waits while another active Pod references the destination.
+The worker rejects any directory entry, including `lost+found`, before
+running Restic with verification and overwrite disabled. These checks do
+not lock the PVC against a concurrent writer. A failed restore can leave
+partial files. Inspect them and retry with a fresh empty claim.
+
+## Read the result
+
+Check `status.phase`, `reason`, `warnings`, `jobName` and `podName`.
+For pending operations, check PVC binding, Pod events and repository
+readiness. For finished Jobs, `startedAt`, `completedAt` and
+`durationSeconds` include Job startup time when timestamps are available.
+`exitCode` describes the worker and `resticExitCode` describes Restic.
+Diagnostic messages omit raw paths and credentials.
+
+`bytesProcessed` and `filesProcessed` come from Restic's summary. Backup
+also reports `bytesAdded`, the packed data added after deduplication.
+A failed operation without a summary may report zero counts. Treat
+`IncompleteSnapshot` (Restic exit 3) as a failure even if a snapshot
+ID is present.
+
+Specs are immutable. Use a new request name to retry. Keep completed
+requests for their status. Deleting a request removes its owned Job and
+can interrupt work. It leaves snapshots and PVC data in place. Removing
+a declaration and reapplying it creates a new operation.

@@ -1,0 +1,197 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/url"
+	"os"
+	"os/exec"
+	"regexp"
+	"strings"
+)
+
+// Only allow known fields into the Pod termination message. Restic diagnostics
+// can contain file names, repository URLs and sensitive provider responses.
+type report struct {
+	Reason         string   `json:"reason"`
+	Snapshot       string   `json:"snapshot,omitempty"`
+	BytesProcessed int64    `json:"bytesProcessed"`
+	BytesAdded     int64    `json:"bytesAdded,omitempty"`
+	FilesProcessed int64    `json:"filesProcessed"`
+	Warnings       []string `json:"warnings,omitempty"`
+	ExitCode       int      `json:"exitCode"`
+}
+
+var snapshotID = regexp.MustCompile("^[0-9a-f]{64}$")
+
+func validEndpoint(s string) bool {
+	u, err := url.Parse(strings.TrimPrefix(s, "s3:"))
+	return strings.HasPrefix(s, "s3:https://") && err == nil && u.Hostname() != "" && u.User == nil && u.RawQuery == "" && u.Fragment == "" && strings.Trim(u.Path, "/") != ""
+}
+
+func worker() int {
+	r := runWorker()
+	data, _ := json.Marshal(r)
+	if os.WriteFile("/dev/termination-log", data, 0600) != nil || r.Reason != "Completed" {
+		return 1
+	}
+	return 0
+}
+
+func runWorker() report {
+	repo := os.Getenv("REPOSITORY")
+	if !validEndpoint(repo) {
+		return report{Reason: "InvalidRepository"}
+	}
+	raw, err := os.ReadFile("/credentials/repository")
+	var creds map[string]string
+	if err != nil || json.Unmarshal(raw, &creds) != nil {
+		return report{Reason: "InvalidCredential"}
+	}
+	env := []string{"RESTIC_REPOSITORY=" + repo, "AWS_EC2_METADATA_DISABLED=true"}
+	for _, key := range []string{"RESTIC_PASSWORD", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_DEFAULT_REGION"} {
+		if creds[key] != "" {
+			env = append(env, key+"="+creds[key])
+		} else if key != "AWS_SESSION_TOKEN" && key != "AWS_DEFAULT_REGION" {
+			return report{Reason: "InvalidCredential"}
+		}
+	}
+	return execute(os.Getenv("OPERATION"), os.Getenv("SNAPSHOT"), os.Getenv("REQUEST_UID"), "/data", env)
+}
+
+func execute(op, snapshot, uid, dir string, env []string) report {
+	args := []string{"--json", "--no-cache"}
+	switch op {
+	case "BackupRepository":
+		args = append(args, "cat", "config")
+	case "Backup":
+		args = append(args, "backup", "--force", "--host", "chomage", "--tag", "backup-"+uid, ".")
+	case "Restore":
+		if !snapshotID.MatchString(snapshot) {
+			return report{Reason: "InvalidSnapshot"}
+		}
+		f, err := os.Open(dir)
+		if err != nil {
+			return report{Reason: "DestinationUnavailable"}
+		}
+		_, err = f.Readdirnames(1)
+		f.Close()
+		if err == nil {
+			return report{Reason: "DestinationNotEmpty"}
+		}
+		if err != io.EOF {
+			return report{Reason: "DestinationUnavailable"}
+		}
+		args = append(args, "restore", snapshot, "--target", dir, "--overwrite", "never", "--verify")
+	default:
+		return report{Reason: "InvalidOperation"}
+	}
+	cmd := exec.Command("restic", args...)
+	cmd.Env = env
+	if op == "Backup" {
+		cmd.Dir = dir
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return report{Reason: "WorkerError"}
+	}
+	var diagnostics diagnostics
+	cmd.Stderr = &diagnostics
+	if cmd.Start() != nil {
+		return report{Reason: "WorkerError"}
+	}
+	r := summary(stdout, op)
+	err = cmd.Wait()
+	r.Warnings = diagnostics.warnings()
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		r.ExitCode = exit.ExitCode()
+		r.Reason = map[int]string{3: "IncompleteSnapshot", 10: "RepositoryNotFound", 11: "RepositoryLocked", 12: "InvalidPassword", 130: "Interrupted"}[r.ExitCode]
+		if r.Reason == "" {
+			r.Reason = "ResticFailed"
+		}
+	} else if err != nil {
+		r.Reason = "WorkerError"
+	}
+	if op == "Restore" {
+		r.Snapshot = snapshot
+	}
+	return r
+}
+
+// Keep only enough stderr to classify common errors. Never echo a raw line.
+type diagnostics []byte
+
+func (d *diagnostics) Write(p []byte) (int, error) {
+	*d = append(*d, p[:min(len(p), 8192-len(*d))]...)
+	return len(p), nil
+}
+
+func (d diagnostics) warnings() []string {
+	if len(d) == 0 {
+		return nil
+	}
+	lower := bytes.ToLower(d)
+	var warnings []string
+	for _, item := range []struct{ pattern, text string }{
+		{"permission denied", "Permission denied while accessing data."},
+		{"access denied", "Repository access denied. Check bucket permissions."},
+		{"no space left", "Insufficient space on disk."},
+		{"no such file", "A file was missing during the operation."},
+		{"no matching id", "Snapshot not found in this repository."},
+		{"no matching snapshot", "Snapshot not found in this repository."},
+		{"certificate", "Check the repository TLS certificate."},
+		{"timeout", "Repository request timed out."},
+		{"no such host", "Repository hostname could not be resolved."},
+		{"connection refused", "Repository refused the connection."},
+	} {
+		if bytes.Contains(lower, []byte(item.pattern)) {
+			warnings = append(warnings, item.text)
+		}
+	}
+	if len(warnings) == 0 {
+		return []string{"Restic emitted diagnostics. Sensitive details withheld."}
+	}
+	return warnings
+}
+
+func summary(reader io.Reader, op string) report {
+	if op == "BackupRepository" {
+		io.Copy(io.Discard, reader)
+		return report{Reason: "Completed"}
+	}
+	r := report{Reason: "MissingSummary"}
+	scan := bufio.NewScanner(reader)
+	scan.Buffer(nil, 1<<20)
+	for scan.Scan() {
+		var m struct {
+			Type     string `json:"message_type"`
+			Snapshot string `json:"snapshot_id"`
+			Bytes    int64  `json:"total_bytes_processed"`
+			Files    int64  `json:"total_files_processed"`
+			Added    int64  `json:"data_added_packed"`
+			Restored int64  `json:"bytes_restored"`
+			Count    int64  `json:"files_restored"`
+			Skipped  int64  `json:"files_skipped"`
+		}
+		if json.Unmarshal(scan.Bytes(), &m) != nil || m.Type != "summary" {
+			continue
+		}
+		if op == "Backup" && snapshotID.MatchString(m.Snapshot) {
+			r = report{Reason: "Completed", Snapshot: m.Snapshot, BytesProcessed: m.Bytes, FilesProcessed: m.Files, BytesAdded: m.Added}
+		} else if op == "Restore" {
+			r = report{Reason: "Completed", BytesProcessed: m.Restored, FilesProcessed: m.Count}
+			if m.Skipped > 0 {
+				r.Reason = "FilesSkipped"
+			}
+		}
+	}
+	if scan.Err() != nil {
+		io.Copy(io.Discard, reader)
+		r.Reason = "InvalidSummary"
+	}
+	return r
+}
