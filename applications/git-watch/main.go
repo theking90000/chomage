@@ -27,11 +27,12 @@ const namespace = "flux-system"
 const token = "credentials.chomage.dev/token"
 
 var (
-	watches   = schema.GroupVersionResource{Group: "git.chomage.dev", Version: "v1", Resource: "gitwatches"}
-	syncs     = schema.GroupVersionResource{Group: "git.chomage.dev", Version: "v1", Resource: "gitsyncs"}
-	secrets   = schema.GroupVersionResource{Version: "v1", Resource: "secrets"}
-	receivers = schema.GroupVersionResource{Group: "notification.toolkit.fluxcd.io", Version: "v1", Resource: "receivers"}
-	routes    = schema.GroupVersionResource{Group: "gateway.networking.k8s.io", Version: "v1", Resource: "httproutes"}
+	watches      = schema.GroupVersionResource{Group: "git.chomage.dev", Version: "v1", Resource: "gitwatches"}
+	syncs        = schema.GroupVersionResource{Group: "git.chomage.dev", Version: "v1", Resource: "gitsyncs"}
+	repositories = schema.GroupVersionResource{Group: "source.toolkit.fluxcd.io", Version: "v1", Resource: "gitrepositories"}
+	secrets      = schema.GroupVersionResource{Version: "v1", Resource: "secrets"}
+	receivers    = schema.GroupVersionResource{Group: "notification.toolkit.fluxcd.io", Version: "v1", Resource: "receivers"}
+	routes       = schema.GroupVersionResource{Group: "gateway.networking.k8s.io", Version: "v1", Resource: "httproutes"}
 )
 
 func main() {
@@ -73,18 +74,19 @@ func (w watch) Reconcile(ctx context.Context) (base.Result, error) {
 	if w.parent.GetUID() == "" || w.parent.GetResourceVersion() == "" {
 		return base.Result{State: base.Unknown, Message: "incomplete GitWatch identity"}, nil
 	}
-	url, reason, changed := w.apply(ctx)
-	if changed {
-		return base.Result{State: base.Pending}, nil
-	}
+	url, reason, pending := w.apply(ctx)
 	ready := reason == "Ready"
 	status := object{"ready": ready, "reason": reason, "url": url, "observedGeneration": w.parent.GetGeneration()}
-	if !reflect.DeepEqual(w.parent.Object["status"], status) {
+	// Withdrawal clears readiness immediately, even while cleanup is pending.
+	if reason != "" && !reflect.DeepEqual(w.parent.Object["status"], status) {
 		w.parent.Object["status"] = status
 		_, err := w.client.Resource(watches).UpdateStatus(ctx, w.parent, meta.UpdateOptions{})
 		if err != nil {
 			return base.Result{}, err
 		}
+		return base.Result{State: base.Pending}, nil
+	}
+	if pending {
 		return base.Result{State: base.Pending}, nil
 	}
 	if !ready {
@@ -97,14 +99,33 @@ func (w watch) apply(ctx context.Context) (string, string, bool) {
 	spec := w.parent.Object["spec"].(object)
 	ingress := spec["ingress"].(object)
 	target := spec["gitSync"].(string)
+	name := "git-watch-" + string(w.parent.GetUID())
 	sync, err := w.client.Resource(syncs).Get(ctx, target, meta.GetOptions{})
+	if missing(err) {
+		return w.withdraw(ctx, name, "Missing GitSync/"+target)
+	}
 	if err != nil {
 		return "", "get GitSync/" + target + ": " + string(apierrors.ReasonForError(err)), false
 	}
-	if sync.GetDeletionTimestamp() != nil || spec["credentials"] == field(sync, "spec", "credentials") {
-		return "", "Requires active GitSync and separate webhook Credential", false
+	if sync.GetUID() == "" {
+		return "", "Incomplete GitSync identity", false
 	}
-	name := "git-watch-" + string(w.parent.GetUID())
+	if sync.GetDeletionTimestamp() != nil {
+		return w.withdraw(ctx, name, "Terminating GitSync/"+target)
+	}
+	if spec["credentials"] == field(sync, "spec", "credentials") {
+		return w.withdraw(ctx, name, "Requires separate webhook Credential")
+	}
+	repo, err := w.client.Resource(repositories).Namespace(namespace).Get(ctx, target, meta.GetOptions{})
+	if missing(err) {
+		return w.withdraw(ctx, name, "Missing GitRepository/"+target)
+	}
+	if err != nil {
+		return "", "get GitRepository/" + target + ": " + string(apierrors.ReasonForError(err)), false
+	}
+	if repo.GetDeletionTimestamp() != nil || !meta.IsControlledBy(repo, sync) {
+		return w.withdraw(ctx, name, "Requires active GitRepository/"+target+" controlled by GitSync/"+target)
+	}
 	secret, reason, changed := w.ensure(ctx, secrets, "Secret", name, nil)
 	if reason != "" || changed {
 		return "", reason, changed
@@ -188,7 +209,7 @@ func (w watch) ensure(ctx context.Context, gvr schema.GroupVersionResource, kind
 	api := w.client.Resource(gvr).Namespace(namespace)
 	child, err := api.Get(ctx, name, meta.GetOptions{})
 	target := kind + "/" + name
-	create := apierrors.IsNotFound(err) && !apierrors.IsUnexpectedServerError(err)
+	create := missing(err)
 	if create {
 		child = &u.Unstructured{Object: object{"apiVersion": gvr.GroupVersion().String(), "kind": kind}}
 		child.SetName(name)
@@ -226,8 +247,7 @@ func (w watch) ensure(ctx context.Context, gvr schema.GroupVersionResource, kind
 		}
 		child.Object["spec"] = spec
 	}
-	latest, err := w.client.Resource(watches).Get(ctx, w.parent.GetName(), meta.GetOptions{})
-	if err != nil || latest.GetUID() != w.parent.GetUID() || latest.GetResourceVersion() != w.parent.GetResourceVersion() || latest.GetDeletionTimestamp() != nil {
+	if !w.unchanged(ctx) {
 		return nil, "GitWatch changed or unavailable", false
 	}
 	if create {
@@ -239,4 +259,47 @@ func (w watch) ensure(ctx context.Context, gvr schema.GroupVersionResource, kind
 		return nil, "write " + target + ": " + string(apierrors.ReasonForError(err)), false
 	}
 	return nil, "", true
+}
+
+func missing(err error) bool {
+	return apierrors.IsNotFound(err) && !apierrors.IsUnexpectedServerError(err)
+}
+
+func (w watch) unchanged(ctx context.Context) bool {
+	latest, err := w.client.Resource(watches).Get(ctx, w.parent.GetName(), meta.GetOptions{})
+	return err == nil && latest.GetUID() == w.parent.GetUID() && latest.GetResourceVersion() == w.parent.GetResourceVersion() && latest.GetDeletionTimestamp() == nil
+}
+
+// Remove public access first. Reobserve the target after each deletion.
+func (w watch) withdraw(ctx context.Context, name, reason string) (string, string, bool) {
+	for _, gvr := range []schema.GroupVersionResource{routes, receivers, secrets} {
+		api := w.client.Resource(gvr).Namespace(namespace)
+		child, err := api.Get(ctx, name, meta.GetOptions{})
+		if missing(err) {
+			continue
+		}
+		target := gvr.Resource + "/" + namespace + "/" + name
+		if err != nil {
+			return "", "get " + target + ": " + string(apierrors.ReasonForError(err)), false
+		}
+		if !meta.IsControlledBy(child, w.parent) {
+			continue
+		}
+		if child.GetDeletionTimestamp() != nil {
+			return "", reason, true
+		}
+		uid, rv := child.GetUID(), child.GetResourceVersion()
+		if uid == "" || rv == "" {
+			return "", "Incomplete identity on " + target, false
+		}
+		if !w.unchanged(ctx) {
+			return "", "GitWatch changed or unavailable", false
+		}
+		err = api.Delete(ctx, name, meta.DeleteOptions{Preconditions: &meta.Preconditions{UID: &uid, ResourceVersion: &rv}})
+		if err != nil && !missing(err) {
+			return "", "delete " + target + ": " + string(apierrors.ReasonForError(err)), false
+		}
+		return "", reason, true
+	}
+	return "", reason, false
 }

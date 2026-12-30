@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strings"
 
 	"github.com/theking90000/chomage/packages/git/editor"
 	"k8s.io/apimachinery/pkg/util/validation"
@@ -33,15 +34,19 @@ func addGitWatch(w *wizard) error {
 	credential := w.ask("Operator-shared webhook Credential", name+"-webhook")
 	edge := w.ask("Edge name", "internet")
 	domain := w.ask("Dedicated webhook domain", "")
-	path := w.ask("Public path", "/git/"+name)
+	path := strings.TrimSpace(w.read("Public path (leave empty for the generated Flux path)", false))
 	if w.err != nil {
 		return w.err
 	}
-	fields := spec{"gitSync": sync, "provider": provider, "credentials": credential, "ingress": spec{"edge": edge, "domain": domain, "path": path}}
+	ingress := spec{"edge": edge, "domain": domain}
+	if path != "" {
+		ingress["path"] = path
+	}
+	fields := spec{"gitSync": sync, "provider": provider, "credentials": credential, "ingress": ingress}
 	if err := checkGitWatch(w, name, fields); err != nil {
 		return err
 	}
-	fmt.Fprintf(w.out, "When GitWatch is ready, register https://%s%s for push events using the secret in Credential/%s.\n", domain, path, credential)
+	fmt.Fprintf(w.out, "When GitWatch is ready, register GitWatch/%s status.url for push events using the secret in Credential/%s.\n", name, credential)
 	return w.add(id("git", "GitWatch", name), fields)
 }
 

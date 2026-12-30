@@ -17,11 +17,20 @@ access to Git.
    without a trailing newline. Share it with the cluster operator. Keep
    the plaintext outside Git and remove the temporary file after use.
 4. Run `chomage add git-watch` again to declare a watch using that
-   Credential. Review and push the commit.
+   Credential. Leave the public path blank to use Flux's generated path
+   without a rewrite. Review and push the commit.
 
 Restrict GitWatch writes to trusted administrators. They can request
-credentials and publish routes. The application service account can read,
-create and update Secrets, Receivers and HTTPRoutes in `flux-system`.
+credentials and publish routes. In `flux-system`, the application service
+account can read GitRepositories and read, create, update and delete
+Secrets, Receivers and HTTPRoutes.
+
+GitWatch checks that the current GitSync controls the GitRepository of
+the same name. If either disappears or is terminating, ownership changes,
+or the GitSync and webhook use the same Credential, GitWatch removes its
+HTTPRoute, Receiver and Secret in that order. It recreates them when the
+requirements are met again. Failed API reads leave existing resources in
+place. Check `status.reason` for the affected operation.
 
 ## Example
 
@@ -37,7 +46,6 @@ spec:
   ingress:
     edge: internet
     domain: hooks.example.com
-    path: /git/production
 ```
 
 Use a dedicated hostname per watch. Ingress assigns one route per host.
