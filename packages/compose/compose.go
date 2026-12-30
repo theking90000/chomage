@@ -5,11 +5,12 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 
 	"github.com/theking90000/chomage/base"
 )
 
-// Group gives each child one pass in the same environment.
+// Group runs children one at a time in the same environment.
 type Group []base.Reconciler
 
 func (g Group) Reconcile(ctx context.Context) (base.Result, error) {
@@ -30,6 +31,40 @@ func (g Group) Reconcile(ctx context.Context) (base.Result, error) {
 		return base.Result{}, err
 	}
 	return Merge(results...), errors.Join(errs...)
+}
+
+// Parallel runs independent children concurrently and joins them before
+// returning. Use it for bounded groups whose children and shared environment
+// support concurrent use. Results and errors follow declaration order.
+type Parallel []base.Reconciler
+
+func (p Parallel) Reconcile(ctx context.Context) (base.Result, error) {
+	results := make([]base.Result, len(p))
+	errs := make([]error, len(p))
+	var workers sync.WaitGroup
+	for i, child := range p {
+		if ctx.Err() != nil {
+			break
+		}
+		workers.Go(func() {
+			if ctx.Err() != nil {
+				return
+			}
+			results[i], errs[i] = child.Reconcile(ctx)
+		})
+	}
+	workers.Wait()
+	if err := ctx.Err(); err != nil {
+		return base.Result{}, err
+	}
+	// As in Group, a failed pass contributes only its error.
+	successful := results[:0]
+	for i, result := range results {
+		if errs[i] == nil {
+			successful = append(successful, result)
+		}
+	}
+	return Merge(successful...), errors.Join(errs...)
 }
 
 // Sequential rechecks prerequisites from the start on every pass.
