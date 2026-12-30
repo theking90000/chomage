@@ -99,7 +99,16 @@ func TestEnvoy(t *testing.T) {
 	if !ok {
 		t.Fatal("invalid regex")
 	}
+	// Include a negated class and repeated ranges near the admission limit
+	// in the same listener as the ordinary routes.
+	edgeMatch := regexConditions()
+	*edgeMatch.Path.Value = `/files/[^/]+/[0-9]{18}`
+	edgeRule, ok := (rule{backends: []backend{{name: invalidBackend}}, weights: []int32{1}}).requestMatch(edgeMatch)
+	if !ok {
+		t.Fatal("valid bounded regex rejected")
+	}
 	first.rules = append([]rule{
+		edgeRule,
 		pattern,
 		{path: "/upload", backendTimeout: 100 * time.Millisecond, backends: []backend{b}, weights: []int32{1}},
 		{path: "/slow", timeout: 50 * time.Millisecond, backends: []backend{b}, weights: []int32{1}},
@@ -246,7 +255,8 @@ func TestEnvoy(t *testing.T) {
 				}
 				req.URL.Path, req.URL.RawQuery = "/", ""
 				for path, want := range map[string]int{"/?mode=v1": 200, "/?mode=v2": 500, "/?Mode=v2": 200,
-					"/items/42?mode=prod": 500, "/items/42/sub?mode=prod": 200, "/items/42?mode=production": 200, "/": 200} {
+					"/files/name/123456789012345678?mode=prod": 500,
+					"/items/42?mode=prod":                      500, "/items/42/sub?mode=prod": 200, "/items/42?mode=production": 200, "/": 200} {
 					req, err := http.NewRequest("GET", "https://127.0.0.1"+path, nil)
 					check(t, err)
 					req.Host = host

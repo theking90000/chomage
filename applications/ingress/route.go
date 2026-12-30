@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/theking90000/chomage/applications/edge/topology"
 	"golang.org/x/net/http/httpguts"
@@ -106,18 +108,69 @@ func (r *reconciler) backend(ctx context.Context, namespace string, ref gw.HTTPB
 	return b, nil
 }
 
-// Preflight RE2 syntax and large repetitions before sending a shared
-// listener. Envoy applies its own compiled program size limit as well.
-func validRegex(pattern string) bool {
+// RE2 compiles UTF-8 bytes, while Go counts a whole rune class as one
+// instruction. Emit the normalized expression we budget, so parser-specific
+// escapes, Unicode tables and redundant alternatives cannot change its size.
+func envoyRegex(pattern string) (string, bool) {
 	if pattern == "" {
-		return false
+		return "", false
 	}
 	re, err := syntax.Parse(pattern, syntax.Perl)
 	if err != nil {
+		return "", false
+	}
+	// Reserve space for RE2's unanchored search and match instructions.
+	budget := 100 - 8
+	re = re.Simplify()
+	if !regexFits(re, &budget) {
+		return "", false
+	}
+	return re.String(), true
+}
+
+// Charge each UTF-8 byte or ASCII range plus branching overhead. A full
+// non-ASCII tail (as in [^/]) uses RE2's shared UTF-8 suffixes. Reject
+// arbitrary Unicode ranges whose expansion depends on the RE2 compiler.
+func regexFits(re *syntax.Regexp, budget *int) bool {
+	switch re.Op {
+	case syntax.OpLiteral:
+		for _, r := range re.Rune {
+			if re.Flags&syntax.FoldCase != 0 {
+				// Include every case variant, including multi-byte folds.
+				for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+					*budget -= 2 * utf8.RuneLen(f)
+				}
+			}
+			*budget -= 2 * utf8.RuneLen(r)
+		}
+	case syntax.OpCharClass:
+		for i := 0; i < len(re.Rune); i += 2 {
+			lo, hi := re.Rune[i], re.Rune[i+1]
+			if hi >= utf8.RuneSelf {
+				if lo > utf8.RuneSelf || hi != unicode.MaxRune {
+					return false
+				}
+				*budget -= 32
+			}
+			*budget -= 2
+		}
+	case syntax.OpAnyChar, syntax.OpAnyCharNotNL:
+		*budget -= 32
+	case syntax.OpConcat:
+	case syntax.OpAlternate:
+		*budget -= 2 * (len(re.Sub) - 1)
+	default:
+		*budget -= 4
+	}
+	if *budget < 0 {
 		return false
 	}
-	prog, err := syntax.Compile(re.Simplify())
-	return err == nil && len(prog.Inst) <= 100
+	for _, sub := range re.Sub {
+		if !regexFits(sub, budget) {
+			return false
+		}
+	}
+	return true
 }
 
 func stringMatch(kind, value string) object {
@@ -125,7 +178,7 @@ func stringMatch(kind, value string) object {
 	case "Exact":
 		return object{"exact": value}
 	case "RegularExpression":
-		if validRegex(value) {
+		if value, ok := envoyRegex(value); ok {
 			return object{"safe_regex": object{"regex": value}}
 		}
 	}
@@ -142,10 +195,11 @@ func (c rule) requestMatch(m gw.HTTPRouteMatch) (rule, bool) {
 		case gw.PathMatchExact:
 			c.exact = true
 		case gw.PathMatchRegularExpression:
-			if !validRegex(c.path) {
+			pattern, ok := envoyRegex(c.path)
+			if !ok {
 				return c, false
 			}
-			c.regex = true
+			c.path, c.regex = pattern, true
 		case gw.PathMatchPathPrefix:
 			if c.path != "/" {
 				c.path = strings.TrimSuffix(c.path, "/")
