@@ -64,6 +64,29 @@ func TestAdmission(t *testing.T) {
 	if _, err := k.Resource(policies).Create(ctx, policy, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
+	// Reject malformed edits before they can replace a working selection.
+	valid, err := k.Resource(policies).Get(ctx, policy.GetName(), metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"destination", "pod", "node"} {
+		for _, labels := range []object{{"bad label": "yes"}, {"role": "bad value"}} {
+			edit := valid.DeepCopy()
+			selector := object{"matchLabels": labels}
+			spec := edit.Object["spec"].(object)
+			switch field {
+			case "destination":
+				spec["nodeSelector"] = selector
+			case "pod":
+				spec["sources"] = []any{object{"namespace": "system", "podSelector": selector}}
+			case "node":
+				spec["sources"] = []any{object{"nodeSelector": selector}}
+			}
+			if _, err := k.Resource(policies).Update(ctx, edit, metav1.UpdateOptions{}); !apierrors.IsInvalid(err) {
+				t.Fatalf("%s accepted %v: %v", field, labels, err)
+			}
+		}
+	}
 	policy.SetName("invalid")
 	policy.Object["spec"].(object)["nodeSelector"] = object{"matchExpressions": []any{}}
 	if _, err := k.Resource(policies).Create(ctx, policy, metav1.CreateOptions{}); !apierrors.IsInvalid(err) {
@@ -71,7 +94,7 @@ func TestAdmission(t *testing.T) {
 	}
 	policy = examplePolicy()
 	policy.SetName("node-source")
-	src := object{"nodeSelector": object{"matchLabels": object{"role": "scraper"}}}
+	src := object{"nodeSelector": object{"matchLabels": object{"example.org/role": "scraper", "enabled": ""}}}
 	policy.Object["spec"].(object)["sources"] = []any{src}
 	if _, err := k.Resource(policies).Create(ctx, policy, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)

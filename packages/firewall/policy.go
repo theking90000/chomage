@@ -180,7 +180,12 @@ func syncPolicy(ctx context.Context, k dynamic.Interface, p *unstructured.Unstru
 		for i := range nodes.Items {
 			n := &nodes.Items[i]
 			if n.GetDeletionTimestamp() == nil {
-				name := fmt.Sprintf("policy-%x", sha256.Sum256([]byte(string(p.GetUID())+"/"+n.GetName())))
+				// A recreated Node needs its own rule. The previous rule's
+				// finalizer still guards cleanup on its original Talos hardware.
+				if n.GetUID() == "" {
+					return base.Result{}, fmt.Errorf("Node/%s has no UID", n.GetName())
+				}
+				name := fmt.Sprintf("policy-%x", sha256.Sum256([]byte(string(p.GetUID())+"/"+string(n.GetUID()))))
 				desired[name] = n.GetName()
 			}
 		}

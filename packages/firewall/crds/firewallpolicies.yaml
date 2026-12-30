@@ -28,7 +28,11 @@ spec:
                   maxProperties: 1
                   additionalProperties:
                     type: object
-                    additionalProperties: {type: string}
+                    maxProperties: 32
+                    additionalProperties: {type: string, maxLength: 63}
+                    x-kubernetes-validations: &labelValidation
+                      - rule: "self.all(k, !format.qualifiedName().validate(k).hasValue() && !format.labelValue().validate(self[k]).hasValue())"
+                        message: Use valid Kubernetes label keys and values.
                   x-kubernetes-validations:
                     - rule: "self.all(k, k == 'matchLabels')"
                 protocol: {type: string, enum: [tcp, udp]}
@@ -60,7 +64,9 @@ spec:
                         additionalProperties:
                           type: object
                           minProperties: 1
-                          additionalProperties: {type: string}
+                          maxProperties: 32
+                          additionalProperties: {type: string, maxLength: 63}
+                          x-kubernetes-validations: *labelValidation
                         x-kubernetes-validations:
                           - rule: "self.all(k, k == 'matchLabels')"
                       nodeSelector: *sourceSelector
