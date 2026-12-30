@@ -53,12 +53,16 @@ func main() {
 
 	// Serialize Talos configuration writes under one lease.
 	// Start each timeout only when the previous writer has returned.
-	writers := compose.Group{timedWriter{firewall.New()}, timedWriter{storagepool.New()}}
+	writers := compose.Group{
+		timedWriter{firewall.Policies()},
+		timedWriter{firewall.Rules()},
+		timedWriter{storagepool.New()},
+	}
 	leader := controller.Config{
 		WakeOnReconnect: true,
 		Interval:        30 * time.Second,
 		Timeout:         time.Duration(len(writers)) * writerTimeout,
-		Watches:         slices.Concat(firewall.Watches(), storagepool.Watches(), []controller.Watch{kubernetes.NodeAddressWatch()}),
+		Watches:         slices.Concat(firewall.Watches(), storagepool.Watches(), firewall.PolicyWatches()),
 	}
 	if err := election.Start(ctx, leases, "chomage-system", "chomage-talos", func(term context.Context) {
 		_ = leader.Run(term, incluster.New(writers), watches)

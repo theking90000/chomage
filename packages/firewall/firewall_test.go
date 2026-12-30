@@ -48,7 +48,7 @@ func TestAdmission(t *testing.T) {
 	var host server.Reconciler
 	defer host.Destroy()
 	var inv inventory
-	ctx := server.WithChild(t.Context(), compose.Group{resources.Definitions(definitions), &inv})
+	ctx := server.WithChild(t.Context(), compose.Group{resources.Definitions(definitions), resources.Definitions(policyDefinitions), &inv})
 	if result, err := host.Reconcile(ctx); err != nil || result.State != base.Pending {
 		t.Fatalf("%+v %v", result, err)
 	}
@@ -60,6 +60,60 @@ func TestAdmission(t *testing.T) {
 		t.Fatal(err)
 	}
 	api := k.Resource(rules)
+	policy := examplePolicy()
+	if _, err := k.Resource(policies).Create(ctx, policy, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	// Reject malformed edits before they can replace a working selection.
+	valid, err := k.Resource(policies).Get(ctx, policy.GetName(), metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"destination", "pod", "node"} {
+		for _, labels := range []object{{"bad label": "yes"}, {"role": "bad value"}} {
+			edit := valid.DeepCopy()
+			selector := object{"matchLabels": labels}
+			spec := edit.Object["spec"].(object)
+			switch field {
+			case "destination":
+				spec["nodeSelector"] = selector
+			case "pod":
+				spec["sources"] = []any{object{"namespace": "system", "podSelector": selector}}
+			case "node":
+				spec["sources"] = []any{object{"nodeSelector": selector}}
+			}
+			if _, err := k.Resource(policies).Update(ctx, edit, metav1.UpdateOptions{}); !apierrors.IsInvalid(err) {
+				t.Fatalf("%s accepted %v: %v", field, labels, err)
+			}
+		}
+	}
+	policy.SetName("invalid")
+	policy.Object["spec"].(object)["nodeSelector"] = object{"matchExpressions": []any{}}
+	if _, err := k.Resource(policies).Create(ctx, policy, metav1.CreateOptions{}); !apierrors.IsInvalid(err) {
+		t.Fatalf("unsupported selector: %v", err)
+	}
+	policy = examplePolicy()
+	policy.SetName("node-source")
+	src := object{"nodeSelector": object{"matchLabels": object{"example.org/role": "scraper", "enabled": ""}}}
+	policy.Object["spec"].(object)["sources"] = []any{src}
+	if _, err := k.Resource(policies).Create(ctx, policy, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	policy.SetName("ambiguous")
+	src["namespace"] = "default"
+	if _, err := k.Resource(policies).Create(ctx, policy, metav1.CreateOptions{}); !apierrors.IsInvalid(err) {
+		t.Fatalf("ambiguous source: %v", err)
+	}
+	grant := example()
+	grant.SetName("kubelet")
+	grant.Object["spec"].(object)["ports"] = []any{int64(10250)}
+	if _, err := api.Create(ctx, grant, metav1.CreateOptions{}); !apierrors.IsInvalid(err) {
+		t.Fatalf("broad kubelet access: %v", err)
+	}
+	grant.Object["spec"].(object)["sources"] = []any{"10.0.0.1/32", "fd00::1/128"}
+	if _, err := api.Create(ctx, grant, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
 	for field, value := range (object{"protocol": "icmp", "sources": []any{"10.0.0.5/24"}, "ports": []any{int64(80), int64(50000)}}) {
 		obj := example()
 		obj.Object["spec"].(object)[field] = value
