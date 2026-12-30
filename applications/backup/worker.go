@@ -11,6 +11,8 @@ import (
 	"os/exec"
 	"regexp"
 	"strings"
+	"sync/atomic"
+	"time"
 )
 
 // Only allow known fields into the Pod termination message. Restic diagnostics
@@ -103,7 +105,7 @@ func execute(op, snapshot, uid, dir string, env []string) report {
 	if cmd.Start() != nil {
 		return report{Reason: "WorkerError"}
 	}
-	r := summary(stdout, op)
+	r := summary(stdout, op, os.Stdout)
 	err = cmd.Wait()
 	r.Warnings = diagnostics.warnings()
 	var exit *exec.ExitError
@@ -158,26 +160,90 @@ func (d diagnostics) warnings() []string {
 	return warnings
 }
 
-func summary(reader io.Reader, op string) report {
+// progress contains only numeric observations. Restic status lines may also
+// include the names of files currently being processed.
+type progress struct {
+	Percentage       float64 `json:"percentage"`
+	BytesProcessed   int64   `json:"bytesProcessed"`
+	BytesTotal       int64   `json:"bytesTotal,omitempty"`
+	FilesProcessed   int64   `json:"filesProcessed"`
+	FilesTotal       int64   `json:"filesTotal,omitempty"`
+	RemainingSeconds int64   `json:"remainingSeconds,omitempty"`
+	Errors           int64   `json:"errorCount,omitempty"`
+}
+
+// Sample independently of the Restic stream, including during quiet periods.
+func logProgress(out io.Writer, op string, latest *atomic.Pointer[progress], stop <-chan struct{}) {
+	start := time.Now()
+	ticker := time.NewTicker(10 * time.Second)
+	defer ticker.Stop()
+	enc := json.NewEncoder(out)
+	for {
+		select {
+		case <-stop:
+			return
+		case now := <-ticker.C:
+			event := struct {
+				Event     string `json:"event"`
+				Operation string `json:"operation"`
+				Elapsed   int64  `json:"elapsedSeconds"`
+				*progress
+			}{"progress", op, int64(now.Sub(start) / time.Second), latest.Load()}
+			if enc.Encode(event) != nil {
+				return
+			}
+		}
+	}
+}
+
+func summary(reader io.Reader, op string, out io.Writer) report {
 	if op == "BackupRepository" {
 		io.Copy(io.Discard, reader)
 		return report{Reason: "Completed"}
 	}
+	var latest atomic.Pointer[progress]
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		logProgress(out, op, &latest, stop)
+	}()
+	defer func() { close(stop); <-done }()
 	r := report{Reason: "MissingSummary"}
 	scan := bufio.NewScanner(reader)
 	scan.Buffer(nil, 1<<20)
 	for scan.Scan() {
 		var m struct {
-			Type     string `json:"message_type"`
-			Snapshot string `json:"snapshot_id"`
-			Bytes    int64  `json:"total_bytes_processed"`
-			Files    int64  `json:"total_files_processed"`
-			Added    int64  `json:"data_added_packed"`
-			Restored int64  `json:"bytes_restored"`
-			Count    int64  `json:"files_restored"`
-			Skipped  int64  `json:"files_skipped"`
+			Type       string  `json:"message_type"`
+			Snapshot   string  `json:"snapshot_id"`
+			Bytes      int64   `json:"total_bytes_processed"`
+			Files      int64   `json:"total_files_processed"`
+			Added      int64   `json:"data_added_packed"`
+			Restored   int64   `json:"bytes_restored"`
+			Count      int64   `json:"files_restored"`
+			Skipped    int64   `json:"files_skipped"`
+			Percent    float64 `json:"percent_done"`
+			BytesDone  int64   `json:"bytes_done"`
+			FilesDone  int64   `json:"files_done"`
+			TotalBytes int64   `json:"total_bytes"`
+			TotalFiles int64   `json:"total_files"`
+			Remaining  int64   `json:"seconds_remaining"`
+			Errors     int64   `json:"error_count"`
 		}
-		if json.Unmarshal(scan.Bytes(), &m) != nil || m.Type != "summary" {
+		if json.Unmarshal(scan.Bytes(), &m) != nil {
+			continue
+		}
+		if m.Type == "status" {
+			if op == "Restore" {
+				m.BytesDone, m.FilesDone = m.Restored, m.Count
+			}
+			latest.Store(&progress{
+				Percentage: m.Percent * 100, BytesProcessed: m.BytesDone, BytesTotal: m.TotalBytes,
+				FilesProcessed: m.FilesDone, FilesTotal: m.TotalFiles, RemainingSeconds: m.Remaining, Errors: m.Errors,
+			})
+			continue
+		}
+		if m.Type != "summary" {
 			continue
 		}
 		if op == "Backup" && snapshotID.MatchString(m.Snapshot) {

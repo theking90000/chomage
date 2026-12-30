@@ -117,6 +117,29 @@ running Restic with verification and overwrite disabled. These checks do
 not lock the PVC against a concurrent writer. A failed restore can leave
 partial files. Inspect them and retry with a fresh empty claim.
 
+## Follow progress
+
+Once the Job starts, follow the worker's JSON logs. For a restore, substitute
+`restores.backup.chomage.dev` and the Restore name in the first command.
+
+```sh
+job=$(kubectl -n photos get backups.backup.chomage.dev library-001 -o jsonpath='{.status.jobName}')
+kubectl -n photos logs -f "job/$job" -c restic
+```
+
+The worker emits one line every 10 seconds until Restic finishes. Short
+operations may finish before the first line. During quiet periods the worker
+repeats the last known counters. Before the first sample, only the operation,
+event and elapsed time are available.
+
+```json
+{"event":"progress","operation":"Backup","elapsedSeconds":10,"percentage":42,"bytesProcessed":42000,"bytesTotal":100000,"filesProcessed":12,"filesTotal":30,"remainingSeconds":14}
+```
+
+Totals and estimates can change as Restic discovers files. A progress value
+of 100% can precede verification. Check the resource status for the final
+outcome.
+
 ## Read the result
 
 Check `status.phase`, `reason`, `warnings`, `jobName` and `podName`.
