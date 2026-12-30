@@ -57,6 +57,14 @@ kubectl -n flux-system describe gitrepository prod-sync
 kubectl -n flux-system describe kustomization prod-sync
 ```
 
-If a manifest needs a CRD that is missing, the application can fail. Flux retries at the configured interval while Chomage continues reconciling other resources. Ensure the missing CRD can be installed independently. Flux does not wait for workload health, force replacements or prune resources removed from Git.
+If a manifest needs a CRD that is missing, the application can fail. Flux retries at the configured interval while Chomage continues reconciling other resources. Ensure the missing CRD can be installed independently. Flux does not wait for workload health or force replacements.
+
+## Removing resources
+
+Flux prunes resources in its inventory when they disappear from the manifests it applies. For example, moving a Certificate to another namespace creates a new Certificate and removes the old one. Removing a Package uninstalls its release, including the operator if you remove its Package.
+
+Deleting GitSync removes its Flux Kustomization. The Kustomization uses `deletionPolicy: Orphan` so stopping synchronization leaves the remaining resources in place. A commit that removes other manifests alongside GitSync can still prune those resources.
+
+When upgrading from a version with pruning disabled, check for resources already missing from the Flux inventory. Enabling pruning alone cannot clean up those older resources.
 
 [API definition](../../../packages/git-sync/crds/gitsyncs.yaml)

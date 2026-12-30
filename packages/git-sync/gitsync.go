@@ -116,7 +116,9 @@ func (d declaration) Reconcile(ctx context.Context) (base.Result, error) {
 	return d.ensure(ctx, kustomizations, "Kustomization", name, map[string]any{
 		"sourceRef": map[string]any{"kind": "GitRepository", "name": name},
 		"path":      "./", "interval": spec["interval"], "retryInterval": spec["interval"],
-		"prune": false, "force": false, "wait": false,
+		// Removing a manifest withdraws it. Stopping sync leaves the installation intact.
+		"prune": true, "deletionPolicy": "Orphan",
+		"force": false, "wait": false,
 	})
 }
 

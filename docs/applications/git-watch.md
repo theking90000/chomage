@@ -83,8 +83,8 @@ Flux checks the token every minute.
 
 ## Remove
 
-Disable the provider webhook and remove the declaration from Git. GitSync
-does not prune, so also delete the live GitWatch. Kubernetes garbage
+Disable the provider webhook and remove the declaration from Git. Flux
+prunes the GitWatch on the next successful sync. Kubernetes garbage
 collects its Secret, Receiver and HTTPRoute. GitSync and the encrypted
 Credential remain independent. Uninstalling the application alone leaves
 existing routes in place.

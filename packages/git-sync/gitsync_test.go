@@ -80,6 +80,7 @@ func TestFluxRetry(t *testing.T) {
 	spec = app.Object["spec"].(map[string]any)
 	ref := spec["sourceRef"].(map[string]any)
 	if !metav1.IsControlledBy(app, obj) || ref["kind"] != "GitRepository" || ref["name"] != "site" ||
+		spec["prune"] != true || spec["deletionPolicy"] != "Orphan" ||
 		spec["retryInterval"] != "5m" || spec["wait"] != false || spec["path"] != "./" {
 		t.Fatalf("unexpected Kustomization: %v", app)
 	}
@@ -90,6 +91,23 @@ func TestFluxRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	pass(base.Converged)
+
+	// Upgrade the previously generated Kustomization in place.
+	spec["prune"] = false
+	delete(spec, "deletionPolicy")
+	if _, err := apps.Update(ctx, app, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	pass(base.Pending)
+	pass(base.Converged)
+	app, err = apps.Get(ctx, "site", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec = app.Object["spec"].(map[string]any)
+	if spec["prune"] != true || spec["deletionPolicy"] != "Orphan" {
+		t.Fatalf("unexpected policy after upgrade: %v", spec)
+	}
 
 	spec["suspend"] = true
 	if _, err := apps.Update(ctx, app, metav1.UpdateOptions{}); err != nil {

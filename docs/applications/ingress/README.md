@@ -91,8 +91,8 @@ outside the cluster and check any router or provider firewall on the path.
 
 ## Remove
 
-Delete the live HTTPRoute to withdraw its automatic requests. Removing
-YAML from Git alone can leave resources running. [DNS retains published
+Remove the HTTPRoute from Git. When Flux prunes the route, Ingress
+withdraws automatic requests that no other route needs. [DNS retains published
 records](../dns/dns-binding.md#ownership) when bindings disappear. Check
 those records before reusing an address.
 

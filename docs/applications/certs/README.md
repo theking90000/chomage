@@ -78,5 +78,4 @@ Delete Chomage Certificates and wait for pending Challenges and temporary
 DNSBindings to finish cleanup. Removing `Package/certs` also uninstalls
 the bundled cert-manager workloads. Check for other consumers first. Follow the
 [Package removal guide](../../resources/packages.chomage.dev/package.md#flux).
-Removing YAML from Git alone does not delete live resources. Helm retains
-the CRDs and the cert-manager namespace. Check retained TLS and account Secrets before deleting them.
+Helm retains the CRDs and the cert-manager namespace. Check retained TLS and account Secrets before deleting them.
