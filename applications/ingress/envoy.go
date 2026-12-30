@@ -29,6 +29,7 @@ import (
 const invalidBackend = "invalid-backend"
 
 type backend struct {
+	filters []gw.HTTPRouteFilter
 	name    string
 	targets []object
 	local   map[string][]object
@@ -88,7 +89,18 @@ func (r rule) route(s site) object {
 	}
 	var weighted []object
 	for i, b := range r.backends {
-		weighted = append(weighted, object{"name": b.name, "weight": r.weights[i]})
+		cluster := object{"name": b.name, "weight": r.weights[i]}
+		for _, f := range b.filters {
+			switch f.Type {
+			case gw.HTTPRouteFilterRequestHeaderModifier:
+				headers(cluster, "request", f.RequestHeaderModifier)
+			case gw.HTTPRouteFilterResponseHeaderModifier:
+				headers(cluster, "response", f.ResponseHeaderModifier)
+			case gw.HTTPRouteFilterURLRewrite:
+				cluster["host_rewrite_literal"] = *f.URLRewrite.Hostname
+			}
+		}
+		weighted = append(weighted, cluster)
 	}
 	action["cluster_not_found_response_code"] = "INTERNAL_SERVER_ERROR"
 	action["weighted_clusters"] = object{"clusters": weighted}

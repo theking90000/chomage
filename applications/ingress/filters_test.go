@@ -127,3 +127,50 @@ func TestForwardingFilters(t *testing.T) {
 		t.Fatal(action)
 	}
 }
+
+func backendTestFilters() []gw.HTTPRouteFilter {
+	return []gw.HTTPRouteFilter{
+		{Type: gw.HTTPRouteFilterRequestHeaderModifier, RequestHeaderModifier: &gw.HTTPHeaderFilter{Set: []gw.HTTPHeader{{Name: "X-Backend", Value: "canary"}}}},
+		{Type: gw.HTTPRouteFilterResponseHeaderModifier, ResponseHeaderModifier: &gw.HTTPHeaderFilter{Add: []gw.HTTPHeader{{Name: "X-Selected", Value: "yes"}}}},
+		{Type: gw.HTTPRouteFilterURLRewrite, URLRewrite: &gw.HTTPURLRewriteFilter{Hostname: ptr.To(gw.PreciseHostname("canary.example.com"))}},
+	}
+}
+
+func TestBackendFilters(t *testing.T) {
+	var route gw.HTTPRoute
+	check(t, convert.FromUnstructured(object{"spec": object{"rules": []any{object{
+		"backendRefs": []any{object{"name": "web", "port": int64(80)}, object{"name": "canary", "port": int64(80)}},
+	}}}}, &route))
+	ref := &route.Spec.Rules[0].BackendRefs[1]
+	ref.Filters = backendTestFilters()
+	if !supported(&route) {
+		t.Fatal("valid backend filters rejected")
+	}
+	r := &reconciler{client: client()}
+	// Even unresolved references retain their own weights and filters.
+	rules, err := r.rules(t.Context(), &route)
+	if err == nil {
+		t.Fatal("expected unresolved services")
+	}
+	action := rules[0].route(site{})["route"].(object)
+	clusters := action["weighted_clusters"].(object)["clusters"].([]object)
+	for _, key := range []string{"request_headers_to_add", "response_headers_to_add", "host_rewrite_literal"} {
+		if clusters[0][key] != nil || clusters[1][key] == nil || action[key] != nil {
+			t.Fatalf("misplaced %s: %v", key, action)
+		}
+	}
+	host := ptr.To(gw.PreciseHostname("canary.example.com"))
+	path := &gw.HTTPPathModifier{Type: gw.FullPathHTTPPathModifier, ReplaceFullPath: ptr.To("/new")}
+	for _, bad := range []gw.HTTPRouteFilter{
+		{Type: gw.HTTPRouteFilterURLRewrite, URLRewrite: &gw.HTTPURLRewriteFilter{Hostname: host, Path: path}},
+		{Type: gw.HTTPRouteFilterURLRewrite, URLRewrite: &gw.HTTPURLRewriteFilter{}},
+		{Type: gw.HTTPRouteFilterRequestRedirect, RequestRedirect: &gw.HTTPRequestRedirectFilter{}},
+		{Type: gw.HTTPRouteFilterRequestMirror},
+		{Type: gw.HTTPRouteFilterResponseHeaderModifier},
+	} {
+		ref.Filters = []gw.HTTPRouteFilter{bad}
+		if supported(&route) {
+			t.Fatalf("accepted unsupported backend filter %+v", bad)
+		}
+	}
+}

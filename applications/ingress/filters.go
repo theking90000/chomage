@@ -15,9 +15,19 @@ var redirectCodes = map[int]string{
 }
 
 func supportedFilters(spec gw.HTTPRouteRule) bool {
+	for _, ref := range spec.BackendRefs {
+		if !validFilters(ref.Filters, nil) {
+			return false
+		}
+	}
+	return validFilters(spec.Filters, &spec)
+}
+
+// A nil rule restricts filters to Envoy's weighted cluster fields.
+func validFilters(filters []gw.HTTPRouteFilter, rule *gw.HTTPRouteRule) bool {
 	seen := map[gw.HTTPRouteFilterType]bool{}
 	var path *gw.HTTPPathModifier
-	for _, f := range spec.Filters {
+	for _, f := range filters {
 		if seen[f.Type] {
 			return false
 		}
@@ -33,12 +43,12 @@ func supportedFilters(spec gw.HTTPRouteRule) bool {
 			}
 		case gw.HTTPRouteFilterRequestRedirect:
 			d := f.RequestRedirect
-			if d == nil || redirectCodes[ptr.Deref(d.StatusCode, 302)] == "" || (d.Scheme != nil && *d.Scheme != "https" && *d.Scheme != "http") {
+			if rule == nil || d == nil || redirectCodes[ptr.Deref(d.StatusCode, 302)] == "" || (d.Scheme != nil && *d.Scheme != "https" && *d.Scheme != "http") {
 				return false
 			}
 			path = d.Path
 		case gw.HTTPRouteFilterURLRewrite:
-			if f.URLRewrite == nil {
+			if f.URLRewrite == nil || (rule == nil && (f.URLRewrite.Hostname == nil || f.URLRewrite.Path != nil)) {
 				return false
 			}
 			path = f.URLRewrite.Path
@@ -46,11 +56,14 @@ func supportedFilters(spec gw.HTTPRouteRule) bool {
 			return false
 		}
 	}
+	if rule == nil {
+		return true
+	}
 	if seen[gw.HTTPRouteFilterRequestRedirect] {
-		if len(spec.BackendRefs) != 0 || seen[gw.HTTPRouteFilterURLRewrite] {
+		if len(rule.BackendRefs) != 0 || seen[gw.HTTPRouteFilterURLRewrite] {
 			return false
 		}
-	} else if len(spec.BackendRefs) == 0 {
+	} else if len(rule.BackendRefs) == 0 {
 		return false
 	}
 	if path == nil {
@@ -62,8 +75,8 @@ func supportedFilters(spec gw.HTTPRouteRule) bool {
 	case gw.PrefixMatchHTTPPathModifier:
 		return path.ReplaceFullPath == nil && path.ReplacePrefixMatch != nil &&
 			(*path.ReplacePrefixMatch == "" || validPath(path.ReplacePrefixMatch)) &&
-			len(spec.Matches) == 1 && spec.Matches[0].Path != nil &&
-			ptr.Deref(spec.Matches[0].Path.Type, gw.PathMatchPathPrefix) == gw.PathMatchPathPrefix
+			len(rule.Matches) == 1 && rule.Matches[0].Path != nil &&
+			ptr.Deref(rule.Matches[0].Path.Type, gw.PathMatchPathPrefix) == gw.PathMatchPathPrefix
 	}
 	return false
 }
