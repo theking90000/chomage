@@ -114,7 +114,11 @@ status:
 
 New Backup and Restore Jobs wait for `Ready=True` with `observedGeneration`
 matching `metadata.generation`. A change to the requested Secret in
-`chomage-system` triggers another check. `lastTransitionTime` changes only
+`chomage-system` or pinning the repository ID triggers another check.
+The controller uses one Job name per repository. It saves any newly
+verified ID before removing the old Job and waits for its Pods to disappear
+before starting the replacement. During this transition, new operations
+wait for verification. `lastTransitionTime` changes only
 when the condition switches between `True`, `False` and `Unknown`.
 
 After fixing a failed check, rotate the credential to trigger verification. Deleting the resource removes its owned Secrets and check Jobs.

@@ -1,10 +1,61 @@
 package main
 
 import (
+	"context"
 	"time"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	u "k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
+
+const (
+	credentialVersion = "backup.chomage.dev/credential-version"
+	requestedID       = "backup.chomage.dev/requested-id"
+)
+
+// A nil result permits creation. Keep one name across rotations so even a
+// delayed initialization Pod must disappear before another check starts.
+func (c reconciler) observeProbe(ctx context.Context, repo *object, name string, inputs map[string]string) (fields, error) {
+	pin := field(repo, "spec", "repositoryID")
+	mismatch := pin != "" && pin != expectedID(repo)
+	job, err := c.api(jobs).Get(ctx, name, meta.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		if mismatch {
+			return status("Failed", "RepositoryMismatch"), nil
+		}
+		gone, err := c.workerPodsGone(ctx, name, "")
+		if err != nil || !gone {
+			return status("Pending", "WaitingForWorkerDeletion"), err
+		}
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !meta.IsControlledBy(job, repo) {
+		return status("Failed", "JobConflict"), nil
+	}
+	annotations := job.GetAnnotations()
+	current := inputs != nil && annotations[credentialVersion] == inputs[credentialVersion] && annotations[requestedID] == pin
+	if current && !mismatch && job.GetDeletionTimestamp() == nil {
+		return c.jobStatus(ctx, repo, job, nil)
+	}
+
+	// A restart or rotation can race the first successful status write.
+	// Save that identity before deletion, without approving the new inputs.
+	if field(repo, "status", "repositoryID") == "" {
+		result, err := c.jobStatus(ctx, repo, job, nil)
+		if err != nil {
+			return nil, err
+		}
+		id, _ := result["repositoryID"].(string)
+		if result["phase"] == "Succeeded" && resticID.MatchString(id) {
+			return fields{"phase": "Pending", "reason": "ReplacingProbe", "repositoryID": id}, nil
+		}
+	}
+	return status("Pending", "WaitingForWorkerDeletion"), c.deleteWorker(ctx, job)
+}
 
 func readyCondition(repo *object) fields {
 	conditions, _, _ := u.NestedSlice(repo.Object, "status", "conditions")
@@ -49,6 +100,10 @@ func repositoryStatus(repo *object, check fields) fields {
 		state, reason, message = "False", "VerificationFailed", "Could not verify access to the Restic repository."
 	}
 	switch check["reason"] {
+	case "ReplacingProbe":
+		if id, ok := check["repositoryID"].(string); ok && known == "" && resticID.MatchString(id) {
+			known = id
+		}
 	case "WaitingForCredential":
 		reason, message = "WaitingForCredential", "Waiting for Chomage to deliver the repository credential."
 	case "CredentialConflict":

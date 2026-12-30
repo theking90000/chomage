@@ -3,7 +3,6 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log"
@@ -203,26 +202,28 @@ func (c reconciler) observe(ctx context.Context, r resource, o *object, old fiel
 		}
 	}
 	secret, reason, err := c.credential(ctx, repo)
-	if err != nil || reason != "" {
-		return status("Pending", reason), err
+	if err != nil {
+		return nil, err
 	}
+	var inputs map[string]string
 	if r == repos {
-		if pin := field(repo, "spec", "repositoryID"); pin != "" && pin != expectedID(repo) {
-			return status("Failed", "RepositoryMismatch"), nil
+		name = "check-" + string(repo.GetUID())
+		if secret != nil {
+			inputs = map[string]string{credentialVersion: secret.GetResourceVersion(), requestedID: field(repo, "spec", "repositoryID")}
 		}
-		version := fmt.Sprintf("%x", sha256.Sum256([]byte("id/"+secret.GetResourceVersion()+"/"+field(repo, "spec", "repositoryID"))))[:12]
-		name = "check-" + string(o.GetUID()) + "-" + version
-		job, err := c.api(jobs).Get(ctx, name, meta.GetOptions{})
-		if err == nil {
-			return c.jobStatus(ctx, o, job, nil)
+		if state, err := c.observeProbe(ctx, repo, name, inputs); err != nil || state != nil {
+			return state, err
 		}
-		if !apierrors.IsNotFound(err) {
-			return nil, err
-		}
+	}
+	if reason != "" {
+		return status("Pending", reason), nil
 	}
 	job, err := c.newJob(name, o, repo, secret.GetName(), claimName)
 	if err != nil {
 		return nil, err
+	}
+	if inputs != nil {
+		job.SetAnnotations(inputs)
 	}
 	live, err := c.api(jobs).Create(ctx, job, meta.CreateOptions{})
 	if err != nil {
@@ -251,7 +252,7 @@ func owner(o *object) meta.OwnerReference {
 
 const annotation = "credentials.chomage.dev/repository"
 
-// Repository specs are immutable. Never adopt another request or write Secret data.
+// The credential reference is immutable. Never adopt another request or write Secret data.
 func (c reconciler) credential(ctx context.Context, repo *object) (*object, string, error) {
 	name := "repository-" + string(repo.GetUID())
 	ref := field(repo, "spec", "credentialRef", "name")

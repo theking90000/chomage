@@ -88,21 +88,33 @@ func (c reconciler) removeWorker(ctx context.Context, o *object, name string) (b
 	if err == nil {
 		uid := job.GetUID()
 		if meta.IsControlledBy(job, o) && (expected == "" || expected == string(uid)) {
-			if job.GetDeletionTimestamp() == nil {
-				err = c.api(jobs).Delete(ctx, name, meta.DeleteOptions{
-					PropagationPolicy: new(meta.DeletePropagationForeground),
-					Preconditions:     &meta.Preconditions{UID: &uid},
-				})
-				if apierrors.IsNotFound(err) {
-					err = nil
-				}
-			}
-			return false, err
+			return false, c.deleteWorker(ctx, job)
 		}
 	} else if !apierrors.IsNotFound(err) {
 		return false, err
 	}
 
+	return c.workerPodsGone(ctx, name, expected)
+}
+
+// Delete only the observed revision. If the Job completed in the meantime,
+// reobserve its result before deciding whether it can be removed.
+func (c reconciler) deleteWorker(ctx context.Context, job *object) error {
+	if job.GetDeletionTimestamp() != nil {
+		return nil
+	}
+	uid, rv := job.GetUID(), job.GetResourceVersion()
+	err := c.api(jobs).Delete(ctx, job.GetName(), meta.DeleteOptions{
+		PropagationPolicy: new(meta.DeletePropagationForeground),
+		Preconditions:     &meta.Preconditions{UID: &uid, ResourceVersion: &rv},
+	})
+	if apierrors.IsNotFound(err) {
+		return nil
+	}
+	return err
+}
+
+func (c reconciler) workerPodsGone(ctx context.Context, name, expected string) (bool, error) {
 	// A Job may also have been deleted in the background. Even completed
 	// Pods can keep PVC protection active until their objects disappear.
 	list, err := c.api(pods).List(ctx, meta.ListOptions{LabelSelector: "batch.kubernetes.io/job-name=" + name})

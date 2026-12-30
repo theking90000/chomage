@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -85,89 +86,148 @@ func TestRepositoryCondition(t *testing.T) {
 	}
 }
 
-func TestCredentialRotationRechecksRepository(t *testing.T) {
-	ctx := t.Context()
-	repo := request("BackupRepository", "primary", fields{"initialize": true, "url": "s3:https://example.org/b", "credentialRef": fields{"name": "cred"}})
-	repo.SetNamespace("")
-	repo.SetGeneration(1)
-	client := fake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[resource]string{jobs: "JobList", pods: "PodList"})
-	c := reconciler{client, "system", "image"}
-	if _, err := c.api(repos).Create(ctx, repo, meta.CreateOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	pass := func(want string) {
-		t.Helper()
-		if _, err := c.sync(ctx, repos, repo); err != nil {
-			t.Fatal(err)
-		}
-		var err error
-		repo, err = c.api(repos).Get(ctx, "primary", meta.GetOptions{})
-		if err != nil || readyCondition(repo)["status"] != want {
-			t.Fatal(repo, err)
-		}
-	}
-	rotate := func(version string) {
-		s, err := c.api(secrets).Get(ctx, "repository-primary", meta.GetOptions{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		s.Object["data"] = fields{"repository": "e30="}
-		s.SetResourceVersion(version)
-		if _, err = c.api(secrets).Update(ctx, s, meta.UpdateOptions{}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	pass("Unknown")
-	rotate("1")
-	pass("Unknown")
-	job := probeJob(t, c, repo)
-	completeProbe(t, c, job)
-	pass("True")
-	client.ClearActions()
-	pass("True")
-	for _, action := range client.Actions() {
-		if action.GetVerb() != "get" {
-			t.Fatal(action)
-		}
-	}
-	rotate("2")
-	pass("Unknown")
-	list, err := c.api(jobs).List(ctx, meta.ListOptions{})
-	if err != nil || len(list.Items) != 2 {
-		t.Fatal(list, err)
-	}
-	if field(repo, "status", "repositoryID") != testID {
-		t.Fatal("lost verified ID during rotation")
-	}
-	for i := range list.Items {
-		next := &list.Items[i]
-		if next.GetName() == job.GetName() {
-			continue
-		}
-		env := next.Object["spec"].(fields)["template"].(fields)["spec"].(fields)["containers"].([]any)[0].(fields)["env"].([]any)
-		found := false
-		for _, item := range env {
-			v := item.(fields)
-			if v["name"] == "INITIALIZE" {
-				t.Fatal("initialization re-enabled")
+func TestRepositoryProbeReplacement(t *testing.T) {
+	for _, scenario := range []string{"verified", "pending", "restart", "pin", "conflicting pin"} {
+		t.Run(scenario, func(t *testing.T) {
+			ctx := t.Context()
+			repo := request("BackupRepository", "primary", fields{"initialize": true, "url": "s3:https://example.org/b", "credentialRef": fields{"name": "cred"}})
+			repo.SetNamespace("")
+			repo.SetGeneration(1)
+			client := fake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[resource]string{jobs: "JobList", pods: "PodList"})
+			c := reconciler{client, "system", "image"}
+			if _, err := c.api(repos).Create(ctx, repo, meta.CreateOptions{}); err != nil {
+				t.Fatal(err)
 			}
-			if v["name"] == "EXPECTED_REPOSITORY_ID" && v["value"] == testID {
-				found = true
+			pass := func(want string) {
+				t.Helper()
+				if _, err := c.sync(ctx, repos, repo); err != nil {
+					t.Fatal(err)
+				}
+				var err error
+				repo, err = c.api(repos).Get(ctx, "primary", meta.GetOptions{})
+				if err != nil || readyCondition(repo)["status"] != want {
+					t.Fatal(repo, err)
+				}
 			}
-		}
-		if !found {
-			t.Fatal("expected ID missing")
-		}
-	}
-	for _, r := range []resource{backups, restores} {
-		o := request("Backup", "copy", fields{"repository": "primary"})
-		if r == restores {
-			o.SetKind("Restore")
-		}
-		s, err := c.observe(ctx, r, o, nil)
-		if err != nil || s["reason"] != "RepositoryUnavailable" {
-			t.Fatal(s, err)
-		}
+			rotate := func(version string) {
+				s, err := c.api(secrets).Get(ctx, "repository-primary", meta.GetOptions{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				s.Object["data"] = fields{"repository": "e30="}
+				s.SetResourceVersion(version)
+				if _, err = c.api(secrets).Update(ctx, s, meta.UpdateOptions{}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			pass("Unknown")
+			rotate("1")
+			pass("Unknown")
+			job := probeJob(t, c, repo)
+			if job.GetName() != "check-primary" || job.GetAnnotations()[credentialVersion] != "1" {
+				t.Fatal(job)
+			}
+			switch scenario {
+			case "verified":
+				completeProbe(t, c, job)
+				pass("True")
+				client.ClearActions()
+				pass("True")
+				for _, action := range client.Actions() {
+					if action.GetVerb() != "get" {
+						t.Fatal(action)
+					}
+				}
+				rotate("2")
+			case "restart", "conflicting pin":
+				completeProbe(t, c, job)
+				// The controller never observed the successful Job before the input changed.
+				c = reconciler{client, "system", "image"}
+				if scenario == "restart" {
+					rotate("2")
+				}
+			case "pending":
+				rotate("2")
+			}
+			if scenario == "pin" || scenario == "conflicting pin" {
+				spec := repo.Object["spec"].(fields)
+				spec["initialize"] = false
+				spec["repositoryID"] = testID
+				if scenario == "conflicting pin" {
+					spec["repositoryID"] = strings.Repeat("a", 64)
+				}
+				repo.SetGeneration(2)
+				if _, err := c.api(repos).Update(ctx, repo, meta.UpdateOptions{}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if scenario == "restart" || scenario == "conflicting pin" {
+				pass("Unknown")
+				if field(repo, "status", "repositoryID") != testID || probeJob(t, c, repo).GetName() != job.GetName() {
+					t.Fatal("completed check deleted before identity was persisted")
+				}
+			}
+			noJobs := func() {
+				t.Helper()
+				list, err := c.api(jobs).List(ctx, meta.ListOptions{})
+				if err != nil || len(list.Items) != 0 {
+					t.Fatal(list, err)
+				}
+			}
+			pass("Unknown")
+			noJobs()
+			switch scenario {
+			case "conflicting pin":
+				pass("False")
+				if readyCondition(repo)["reason"] != "RepositoryMismatch" {
+					t.Fatal(repo)
+				}
+				noJobs()
+				return
+			case "restart", "verified":
+				pass("Unknown") // The fake client leaves the old Pod behind.
+				noJobs()
+				if err := c.api(pods).Delete(ctx, "verification", meta.DeleteOptions{}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			pass("Unknown")
+			next := probeJob(t, c, repo)
+			if next.GetName() != job.GetName() || next.GetAnnotations()[requestedID] != field(repo, "spec", "repositoryID") {
+				t.Fatal(next)
+			}
+			if scenario != "pin" && next.GetAnnotations()[credentialVersion] != "2" {
+				t.Fatal(next)
+			}
+			env := map[string]any{}
+			for _, item := range next.Object["spec"].(fields)["template"].(fields)["spec"].(fields)["containers"].([]any)[0].(fields)["env"].([]any) {
+				v := item.(fields)
+				env[v["name"].(string)] = v["value"]
+			}
+			if scenario == "pending" {
+				if env["INITIALIZE"] != "true" {
+					t.Fatal(env)
+				}
+			} else if env["INITIALIZE"] != nil || env["EXPECTED_REPOSITORY_ID"] != testID {
+				t.Fatal(env)
+			}
+			for _, r := range []resource{backups, restores} {
+				o := request("Backup", "copy", fields{"repository": "primary"})
+				if r == restores {
+					o.SetKind("Restore")
+				}
+				s, err := c.observe(ctx, r, o, nil)
+				if err != nil || s["reason"] != "RepositoryUnavailable" {
+					t.Fatal(s, err)
+				}
+			}
+
+			completeProbe(t, c, next)
+			pass("True")
+			if field(repo, "status", "repositoryID") != testID {
+				t.Fatal(repo)
+			}
+		})
 	}
 }
 
