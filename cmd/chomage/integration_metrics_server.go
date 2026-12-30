@@ -22,7 +22,7 @@ func addMetricsServer(w *wizard) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintln(w.out, "Check that the operator provides FirewallPolicy and kubelet certificates cover node internal IPs. After syncing, run kubectl top nodes.")
+	fmt.Fprintln(w.out, "After syncing, run kubectl top nodes and kubectl top pods -A.")
 	return w.add(key, fields)
 }
 
