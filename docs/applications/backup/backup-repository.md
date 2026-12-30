@@ -115,9 +115,11 @@ status:
 New Backup and Restore Jobs wait for `Ready=True` with `observedGeneration`
 matching `metadata.generation`. A change to the requested Secret in
 `chomage-system` or pinning the repository ID triggers another check.
-The controller uses one Job name per repository. It saves any newly
-verified ID before removing the old Job and waits for its Pods to disappear
-before starting the replacement. During this transition, new operations
+The controller uses one Job name per repository. It records the verified
+ID from a successful worker report even if Kubernetes has yet to mark the
+Job complete. Only a completed check with current inputs can set `Ready=True`.
+The controller waits for the old Job and its Pods to disappear before starting
+the replacement. During this transition, new operations
 wait for verification. `lastTransitionTime` changes only
 when the condition switches between `True`, `False` and `Unknown`.
 

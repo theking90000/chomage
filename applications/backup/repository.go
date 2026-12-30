@@ -50,7 +50,7 @@ func (c reconciler) observeProbe(ctx context.Context, repo *object, name string,
 			return nil, err
 		}
 		id, _ := result["repositoryID"].(string)
-		if result["phase"] == "Succeeded" && resticID.MatchString(id) {
+		if resticID.MatchString(id) {
 			return fields{"phase": "Pending", "reason": "ReplacingProbe", "repositoryID": id}, nil
 		}
 	}
@@ -96,14 +96,14 @@ func repositoryStatus(repo *object, check fields) fields {
 			known = id
 			state, reason, message = "True", "RepositoryAccessible", "Restic opened the repository successfully."
 		}
+	case "Pending", "Running":
+		if id, ok := check["repositoryID"].(string); ok && known == "" && resticID.MatchString(id) {
+			known = id
+		}
 	case "Failed":
 		state, reason, message = "False", "VerificationFailed", "Could not verify access to the Restic repository."
 	}
 	switch check["reason"] {
-	case "ReplacingProbe":
-		if id, ok := check["repositoryID"].(string); ok && known == "" && resticID.MatchString(id) {
-			known = id
-		}
 	case "WaitingForCredential":
 		reason, message = "WaitingForCredential", "Waiting for Chomage to deliver the repository credential."
 	case "CredentialConflict":

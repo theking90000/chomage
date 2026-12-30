@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	core "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/dynamic/fake"
@@ -87,7 +88,7 @@ func TestRepositoryCondition(t *testing.T) {
 }
 
 func TestRepositoryProbeReplacement(t *testing.T) {
-	for _, scenario := range []string{"verified", "pending", "restart", "pin", "conflicting pin"} {
+	for _, scenario := range []string{"verified", "pending", "restart", "pod finished", "pin", "conflicting pin"} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx := t.Context()
 			repo := request("BackupRepository", "primary", fields{"initialize": true, "url": "s3:https://example.org/b", "credentialRef": fields{"name": "cred"}})
@@ -146,6 +147,14 @@ func TestRepositoryProbeReplacement(t *testing.T) {
 				if scenario == "restart" {
 					rotate("2")
 				}
+			case "pod finished":
+				completeProbe(t, c, job)
+				// The Pod has a successful report but the Job controller hasn't caught up.
+				job.Object["status"] = fields{"active": int64(1)}
+				if _, err := c.api(jobs).UpdateStatus(ctx, job, meta.UpdateOptions{}); err != nil {
+					t.Fatal(err)
+				}
+				rotate("2")
 			case "pending":
 				rotate("2")
 			}
@@ -161,7 +170,7 @@ func TestRepositoryProbeReplacement(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if scenario == "restart" || scenario == "conflicting pin" {
+			if scenario == "restart" || scenario == "pod finished" || scenario == "conflicting pin" {
 				pass("Unknown")
 				if field(repo, "status", "repositoryID") != testID || probeJob(t, c, repo).GetName() != job.GetName() {
 					t.Fatal("completed check deleted before identity was persisted")
@@ -184,7 +193,7 @@ func TestRepositoryProbeReplacement(t *testing.T) {
 				}
 				noJobs()
 				return
-			case "restart", "verified":
+			case "restart", "verified", "pod finished":
 				pass("Unknown") // The fake client leaves the old Pod behind.
 				noJobs()
 				if err := c.api(pods).Delete(ctx, "verification", meta.DeleteOptions{}); err != nil {
@@ -271,5 +280,19 @@ func TestPreserveRepositoryIdentity(t *testing.T) {
 	pinned.Object["status"] = repositoryStatus(pinned, fields{"phase": "Succeeded", "repositoryID": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"})
 	if readyCondition(pinned)["reason"] != "RepositoryMismatch" || field(pinned, "status", "repositoryID") != "" {
 		t.Fatal(pinned)
+	}
+}
+
+func TestUnverifiedReportCannotSetIdentity(t *testing.T) {
+	for _, term := range []core.ContainerStateTerminated{
+		{ExitCode: 1, Message: `{"reason":"Completed","repositoryID":"` + testID + `"}`},
+		{Message: `{"reason":"RepositoryMismatch","repositoryID":"` + testID + `"}`},
+		{Message: `{"reason":"Completed","exitCode":1,"repositoryID":"` + testID + `"}`},
+		{Message: `{"reason":"Completed","repositoryID":"invalid"}`},
+		{Message: `{"reason":"Completed"`},
+	} {
+		if id := verifiedID(&term); id != "" {
+			t.Fatal("unexpected identity", id)
+		}
 	}
 }
