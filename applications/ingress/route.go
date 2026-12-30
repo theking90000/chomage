@@ -157,7 +157,7 @@ func (c rule) requestMatch(m gw.HTTPRouteMatch) (rule, bool) {
 	if m.Method != nil {
 		c.method = true
 		switch *m.Method {
-		case "GET", "HEAD", "POST", "PUT", "DELETE", "CONNECT", "OPTIONS", "TRACE", "PATCH":
+		case "GET", "HEAD", "POST", "PUT", "DELETE", "OPTIONS", "TRACE", "PATCH":
 			c.headers = append(c.headers, object{"name": ":method", "string_match": object{"exact": *m.Method}})
 		default:
 			return c, false
@@ -197,11 +197,9 @@ func (c rule) requestMatch(m gw.HTTPRouteMatch) (rule, bool) {
 
 var gatewayDuration = regexp.MustCompile(`^([0-9]{1,5}(h|m|s|ms)){1,4}$`)
 
-// Ingress makes one upstream attempt. Envoy's route timeout covers the
-// complete response, so the shorter enabled deadline bounds that attempt.
-func routeTimeout(t *gw.HTTPRouteTimeouts) (string, bool) {
+func routeTimeouts(t *gw.HTTPRouteTimeouts) (time.Duration, time.Duration, bool) {
 	if t == nil {
-		return "0s", true
+		return 0, 0, true
 	}
 	parse := func(value *gw.Duration) (time.Duration, bool) {
 		if value == nil {
@@ -215,14 +213,7 @@ func routeTimeout(t *gw.HTTPRouteTimeouts) (string, bool) {
 	}
 	request, ok := parse(t.Request)
 	backend, valid := parse(t.BackendRequest)
-	if !ok || !valid || (request > 0 && backend > request) {
-		return "", false
-	}
-	d := cmp.Or(backend, request)
-	if d%time.Second == 0 {
-		return fmt.Sprintf("%ds", d/time.Second), true
-	}
-	return fmt.Sprintf("%d.%03ds", d/time.Second, d.Milliseconds()%1000), true
+	return request, backend, ok && valid && (request == 0 || backend <= request)
 }
 
 // Reject unsupported constraints before issuing a DNS or certificate request.
@@ -232,7 +223,7 @@ func supported(route *gw.HTTPRoute) bool {
 		return false
 	}
 	for _, spec := range route.Spec.Rules {
-		if _, ok := routeTimeout(spec.Timeouts); !ok || !supportedFilters(spec) || spec.Retry != nil || spec.SessionPersistence != nil {
+		if _, _, ok := routeTimeouts(spec.Timeouts); !ok || !supportedFilters(spec) || spec.Retry != nil || spec.SessionPersistence != nil {
 			return false
 		}
 		active := len(spec.BackendRefs) == 0 // supportedFilters requires a redirect in this case
@@ -258,11 +249,11 @@ func (r *reconciler) rules(ctx context.Context, route *gw.HTTPRoute) ([]rule, er
 	var rules []rule
 	var issue error
 	for _, spec := range route.Spec.Rules {
-		timeout, ok := routeTimeout(spec.Timeouts)
+		timeout, backendTimeout, ok := routeTimeouts(spec.Timeouts)
 		if !ok {
 			return nil, fmt.Errorf("invalid HTTPRoute timeout")
 		}
-		entry := rule{filters: spec.Filters, timeout: timeout}
+		entry := rule{filters: spec.Filters, timeout: timeout, backendTimeout: backendTimeout}
 		for _, ref := range spec.BackendRefs {
 			weight := ptr.Deref(ref.Weight, 1)
 			if weight == 0 {
