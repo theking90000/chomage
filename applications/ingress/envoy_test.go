@@ -133,7 +133,12 @@ func TestEnvoy(t *testing.T) {
 	}, first.rules...)
 	second := m["127.0.0.1"][0]
 	second.host = "another.example.com"
-	m["127.0.0.1"] = append(m["127.0.0.1"], second)
+	wildcard := site{host: "*.redirect.test", rules: []rule{
+		{path: "/custom", filters: []gw.HTTPRouteFilter{{Type: gw.HTTPRouteFilterRequestRedirect, RequestRedirect: &gw.HTTPRequestRedirectFilter{Port: ptr.To(gw.PortNumber(8080))}}}},
+		{path: "/secure", filters: []gw.HTTPRouteFilter{{Type: gw.HTTPRouteFilterRequestRedirect, RequestRedirect: &gw.HTTPRequestRedirectFilter{Scheme: ptr.To("https")}}}},
+		{path: "/", filters: []gw.HTTPRouteFilter{{Type: gw.HTTPRouteFilterRequestRedirect, RequestRedirect: &gw.HTTPRequestRedirectFilter{Path: &gw.HTTPPathModifier{Type: gw.FullPathHTTPPathModifier, ReplaceFullPath: ptr.To("/new")}}}}},
+	}}
+	m["127.0.0.1"] = append(m["127.0.0.1"], second, wildcard)
 	snapshot, err := m.snapshot("test")
 	check(t, err)
 	check(t, snapshots.SetSnapshot(t.Context(), "test", snapshot))
@@ -310,6 +315,21 @@ func TestEnvoy(t *testing.T) {
 				shared.Body.Close()
 				if shared.StatusCode != http.StatusOK || !shared.TLS.PeerCertificates[0].Equal(resp.TLS.PeerCertificates[0]) {
 					t.Fatal("second hostname did not use shared wildcard")
+				}
+				for path, want := range map[string]string{
+					"/old":    "http://app.redirect.test/new?q=1",
+					"/secure": "https://app.redirect.test/secure?q=1",
+					"/custom": "http://app.redirect.test:8080/custom?q=1",
+				} {
+					request, err := http.NewRequest("GET", "http://127.0.0.1"+path+"?q=1", nil)
+					check(t, err)
+					request.Host = "app.redirect.test:8888"
+					res, err := httpClient.Do(request)
+					check(t, err)
+					res.Body.Close()
+					if res.StatusCode != 302 || res.Header.Get("Location") != want {
+						t.Fatalf("%s returned %d %q, want %q", path, res.StatusCode, res.Header.Get("Location"), want)
+					}
 				}
 				req, err := http.NewRequest("GET", "http://127.0.0.1/path", nil)
 				check(t, err)

@@ -74,6 +74,10 @@ the selected Service. Redirects can change the scheme, hostname, port or
 path. The default status is 302. Other supported codes are 301, 303, 307
 and 308.
 
+Redirects omit standard HTTP and HTTPS ports. A wildcard redirect keeps
+the request hostname and ignores any client-supplied port. Explicit
+nonstandard destination ports are preserved.
+
 Use one action per header name, ignoring case. To change the request Host,
 use `urlRewrite.hostname`. Both path filters preserve query strings.
 `ReplaceFullPath` replaces the whole path. `ReplacePrefixMatch` requires
