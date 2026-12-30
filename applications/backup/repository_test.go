@@ -1,6 +1,7 @@
 package main
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -22,15 +23,7 @@ func completeProbe(t *testing.T, c reconciler, job *object) {
 	if _, err := c.api(jobs).UpdateStatus(ctx, job, meta.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	pod := request("Pod", "verification", fields{})
-	pod.SetAPIVersion("v1")
-	pod.SetNamespace(c.namespace)
-	pod.SetOwnerReferences([]meta.OwnerReference{owner(job)})
-	pod.SetLabels(map[string]string{"batch.kubernetes.io/job-name": job.GetName()})
-	pod.Object["status"] = fields{"containerStatuses": []any{fields{"name": "restic", "state": fields{"terminated": fields{"message": `{"reason":"Completed","repositoryID":"` + testID + `"}`}}}}}
-	if _, err := c.api(pods).Create(ctx, pod, meta.CreateOptions{}); err != nil {
-		t.Fatal(err)
-	}
+	createProbePod(t, c, job, fields{"terminated": fields{"message": `{"reason":"Completed","repositoryID":"` + testID + `"}`}})
 }
 
 func probeJob(t *testing.T, c reconciler, repo *object) *object {
@@ -316,19 +309,67 @@ func newProbeFixture(t *testing.T) (reconciler, *object, *object) {
 	return c, repo, job
 }
 
-func TestRotationWaitsForFirstWorkerReport(t *testing.T) {
-	ctx := t.Context()
-	c, repo, job := newProbeFixture(t)
+func createProbePod(t *testing.T, c reconciler, job *object, state fields) *object {
+	t.Helper()
 	pod := request("Pod", "verification", fields{})
 	pod.SetAPIVersion("v1")
 	pod.SetNamespace(c.namespace)
 	pod.SetOwnerReferences([]meta.OwnerReference{owner(job)})
 	pod.SetLabels(map[string]string{"batch.kubernetes.io/job-name": job.GetName()})
-	state := fields{"running": fields{}}
-	pod.Object["status"] = fields{"containerStatuses": []any{fields{"name": "restic", "state": state}}}
-	if _, err := c.api(pods).Create(ctx, pod, meta.CreateOptions{}); err != nil {
+	if state == nil {
+		pod.Object["status"] = fields{"phase": "Pending", "conditions": []any{fields{"type": "PodScheduled", "status": "False", "reason": "Unschedulable"}}}
+	} else {
+		pod.Object["status"] = fields{"containerStatuses": []any{fields{"name": "restic", "state": state}}}
+	}
+	if _, err := c.api(pods).Create(t.Context(), pod, meta.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
+	return pod
+}
+
+func TestPinRetiresUnstartedProbe(t *testing.T) {
+	for _, state := range []fields{nil, {"waiting": fields{"reason": "ImagePullBackOff"}}} {
+		c, repo, job := newProbeFixture(t)
+		createProbePod(t, c, job, state)
+		repo.Object["spec"] = fields{"initialize": false, "repositoryID": testID}
+		changed := map[string]string{credentialVersion: "1", requestedID: testID}
+		for i := 0; i < 2; i++ {
+			result, err := c.observeProbe(t.Context(), repo, job.GetName(), changed)
+			if err != nil || result["reason"] != "WaitingForWorkerDeletion" {
+				t.Fatal("expected retirement followed by waiting for the old Pod", result, err)
+			}
+		}
+		if _, err := c.api(jobs).Get(t.Context(), job.GetName(), meta.GetOptions{}); !apierrors.IsNotFound(err) {
+			t.Fatal("obsolete initialization Job remains", err)
+		}
+	}
+}
+
+func TestPrunedJobUIDDoesNotTriggerStatusWrites(t *testing.T) {
+	repo := request("BackupRepository", "primary", fields{})
+	check := fields{"repositoryID": testID, "jobUID": "worker"}
+	for _, phase := range []string{"Pending", "Succeeded"} {
+		check["phase"] = phase
+		saved := repositoryStatus(repo, check)
+		if saved["verifiedJobUID"] != "worker" {
+			t.Fatal(saved)
+		}
+		delete(saved, "verifiedJobUID") // API server with the previous CRD
+		repo.Object["status"] = saved
+		if next := repositoryStatus(repo, check); !reflect.DeepEqual(next, saved) {
+			t.Fatal("unnecessary status update", next)
+		}
+	}
+	if !repositoryReady(repo) {
+		t.Fatal(repo)
+	}
+}
+
+func TestRotationWaitsForFirstWorkerReport(t *testing.T) {
+	ctx := t.Context()
+	c, repo, job := newProbeFixture(t)
+	state := fields{"running": fields{}}
+	pod := createProbePod(t, c, job, state)
 	observe := func() {
 		t.Helper()
 		result, err := c.observeProbe(ctx, repo, job.GetName(), map[string]string{credentialVersion: "2"})
