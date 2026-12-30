@@ -6,9 +6,12 @@ import (
 	"fmt"
 	"net/netip"
 	"regexp"
+	"regexp/syntax"
 	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/theking90000/chomage/applications/edge/topology"
 	"golang.org/x/net/http/httpguts"
@@ -105,6 +108,83 @@ func (r *reconciler) backend(ctx context.Context, namespace string, ref gw.HTTPB
 	return b, nil
 }
 
+// RE2 compiles UTF-8 bytes, while Go counts a whole rune class as one
+// instruction. Emit the normalized expression we budget, so parser-specific
+// escapes, Unicode tables and redundant alternatives cannot change its size.
+func envoyRegex(pattern string) (string, bool) {
+	if pattern == "" {
+		return "", false
+	}
+	re, err := syntax.Parse(pattern, syntax.Perl)
+	if err != nil {
+		return "", false
+	}
+	// Reserve space for RE2's unanchored search and match instructions.
+	budget := 100 - 8
+	re = re.Simplify()
+	if !regexFits(re, &budget) {
+		return "", false
+	}
+	return re.String(), true
+}
+
+// Charge each UTF-8 byte or ASCII range plus branching overhead. A full
+// non-ASCII tail (as in [^/]) uses RE2's shared UTF-8 suffixes. Reject
+// arbitrary Unicode ranges whose expansion depends on the RE2 compiler.
+func regexFits(re *syntax.Regexp, budget *int) bool {
+	switch re.Op {
+	case syntax.OpLiteral:
+		for _, r := range re.Rune {
+			if re.Flags&syntax.FoldCase != 0 {
+				// Include every case variant, including multi-byte folds.
+				for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+					*budget -= 2 * utf8.RuneLen(f)
+				}
+			}
+			*budget -= 2 * utf8.RuneLen(r)
+		}
+	case syntax.OpCharClass:
+		for i := 0; i < len(re.Rune); i += 2 {
+			lo, hi := re.Rune[i], re.Rune[i+1]
+			if hi >= utf8.RuneSelf {
+				if lo > utf8.RuneSelf || hi != unicode.MaxRune {
+					return false
+				}
+				*budget -= 32
+			}
+			*budget -= 2
+		}
+	case syntax.OpAnyChar, syntax.OpAnyCharNotNL:
+		*budget -= 32
+	case syntax.OpConcat:
+	case syntax.OpAlternate:
+		*budget -= 2 * (len(re.Sub) - 1)
+	default:
+		*budget -= 4
+	}
+	if *budget < 0 {
+		return false
+	}
+	for _, sub := range re.Sub {
+		if !regexFits(sub, budget) {
+			return false
+		}
+	}
+	return true
+}
+
+func stringMatch(kind, value string) object {
+	switch kind {
+	case "Exact":
+		return object{"exact": value}
+	case "RegularExpression":
+		if value, ok := envoyRegex(value); ok {
+			return object{"safe_regex": object{"regex": value}}
+		}
+	}
+	return nil
+}
+
 // Each match is a separate Envoy route. Within a match all conditions
 // must hold. Count only the first occurrence of equivalent names.
 func (c rule) requestMatch(m gw.HTTPRouteMatch) (rule, bool) {
@@ -114,6 +194,12 @@ func (c rule) requestMatch(m gw.HTTPRouteMatch) (rule, bool) {
 		switch ptr.Deref(p.Type, gw.PathMatchPathPrefix) {
 		case gw.PathMatchExact:
 			c.exact = true
+		case gw.PathMatchRegularExpression:
+			pattern, ok := envoyRegex(c.path)
+			if !ok {
+				return c, false
+			}
+			c.path, c.regex = pattern, true
 		case gw.PathMatchPathPrefix:
 			if c.path != "/" {
 				c.path = strings.TrimSuffix(c.path, "/")
@@ -138,13 +224,14 @@ func (c rule) requestMatch(m gw.HTTPRouteMatch) (rule, bool) {
 			continue
 		}
 		seen[name] = true
-		if !httpguts.ValidHeaderFieldName(name) || ptr.Deref(h.Type, gw.HeaderMatchExact) != gw.HeaderMatchExact {
+		matcher := stringMatch(string(ptr.Deref(h.Type, gw.HeaderMatchExact)), h.Value)
+		if !httpguts.ValidHeaderFieldName(name) || matcher == nil {
 			return c, false
 		}
 		if name == "host" {
 			name = ":authority"
 		}
-		c.headers = append(c.headers, object{"name": name, "string_match": object{"exact": h.Value}})
+		c.headers = append(c.headers, object{"name": name, "string_match": matcher})
 	}
 	clear(seen)
 	for _, q := range m.QueryParams {
@@ -153,10 +240,11 @@ func (c rule) requestMatch(m gw.HTTPRouteMatch) (rule, bool) {
 			continue
 		}
 		seen[name] = true
-		if ptr.Deref(q.Type, gw.QueryParamMatchExact) != gw.QueryParamMatchExact {
+		matcher := stringMatch(string(ptr.Deref(q.Type, gw.QueryParamMatchExact)), q.Value)
+		if matcher == nil {
 			return c, false
 		}
-		c.query = append(c.query, object{"name": name, "string_match": object{"exact": q.Value}})
+		c.query = append(c.query, object{"name": name, "string_match": matcher})
 	}
 	return c, true
 }
@@ -256,8 +344,8 @@ func (r *reconciler) rules(ctx context.Context, route *gw.HTTPRoute) ([]rule, er
 			}
 			return 1
 		}
-		if len(a.path) != len(b.path) {
-			return len(b.path) - len(a.path)
+		if order := b.pathPriority() - a.pathPriority(); order != 0 {
+			return order
 		}
 		if a.method != b.method {
 			if a.method {
@@ -269,4 +357,16 @@ func (r *reconciler) rules(ctx context.Context, route *gw.HTTPRoute) ([]rule, er
 			len(b.headers)-len(a.headers), len(b.query)-len(a.query))
 	})
 	return rules, issue
+}
+
+// After exact matches, prefer longer non-root prefixes, then regular
+// expressions, then the root fallback. Pattern length has no priority.
+func (r rule) pathPriority() int {
+	if r.regex {
+		return 1
+	}
+	if r.path == "/" {
+		return 0
+	}
+	return len(r.path)
 }

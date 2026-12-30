@@ -42,3 +42,38 @@ func TestMatchPrecedence(t *testing.T) {
 		t.Fatal(rules[1])
 	}
 }
+
+func regexConditions() gw.HTTPRouteMatch {
+	return gw.HTTPRouteMatch{
+		Path:        &gw.HTTPPathMatch{Type: ptr.To(gw.PathMatchRegularExpression), Value: ptr.To("/items/[0-9]+")},
+		Headers:     []gw.HTTPHeaderMatch{{Name: "X-Test", Type: ptr.To(gw.HeaderMatchRegularExpression), Value: "ye[sS]"}},
+		QueryParams: []gw.HTTPQueryParamMatch{{Name: "mode", Type: ptr.To(gw.QueryParamMatchRegularExpression), Value: "prod|dev"}},
+	}
+}
+
+func TestRegexMatches(t *testing.T) {
+	m := regexConditions()
+	var route gw.HTTPRoute
+	route.Spec.Rules = []gw.HTTPRouteRule{{
+		Filters: []gw.HTTPRouteFilter{{Type: gw.HTTPRouteFilterRequestRedirect, RequestRedirect: &gw.HTTPRequestRedirectFilter{}}},
+		Matches: []gw.HTTPRouteMatch{{}, m, {Path: &gw.HTTPPathMatch{Value: ptr.To("/items")}}, {Path: &gw.HTTPPathMatch{Type: ptr.To(gw.PathMatchExact), Value: ptr.To("/")}}},
+	}}
+	if !supported(&route) {
+		t.Fatal("regex rejected")
+	}
+	rules, err := (&reconciler{}).rules(t.Context(), &route)
+	check(t, err)
+	if !rules[0].exact || rules[1].path != "/items" || !rules[2].regex || rules[3].path != "/" {
+		t.Fatal(rules)
+	}
+	for _, field := range []*string{m.Path.Value, &m.Headers[0].Value, &m.QueryParams[0].Value} {
+		old := *field
+		for _, bad := range []string{"[", "(?=a)", "a{500}", "/[a-z]{96}", `/\p{L}+`, `/[a-zA-Z0-9_]{30}`, `/.{10}`} {
+			*field = bad
+			if supported(&route) {
+				t.Errorf("accepted %q", bad)
+			}
+		}
+		*field = old
+	}
+}

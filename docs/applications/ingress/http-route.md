@@ -153,3 +153,20 @@ The request timer starts after Envoy receives the full request body. The
 backend timer starts when the upstream stream opens, including upload time.
 Both cover the response. Before response headers arrive, expiry during an
 upload returns HTTP 408 and expiry after the upload returns HTTP 504.
+
+### Regular expressions
+
+Set `type: RegularExpression` on a path, header or query parameter to match
+the entire value with Envoy RE2. For example, `/items/[0-9]+` matches
+`/items/42` and excludes `/items/42/edit`. Paths exclude the query string.
+Header and query names remain literal.
+
+Path priority is exact, longest non-root prefix, regular expression, then
+the root prefix. Regex ties use method, header count, query count and rule
+order. Prefix replacement still requires a PathPrefix match.
+
+Ingress validates a conservative subset of RE2 before publishing shared
+listeners. It accounts for repetitions, UTF-8 bytes and character ranges.
+Use ASCII ranges such as `[a-z]` or negated classes such as `[^/]`.
+Complex Unicode classes and expressions near Envoy's 100-instruction
+limit may be rejected with `UnsupportedValue` even if Envoy accepts them.

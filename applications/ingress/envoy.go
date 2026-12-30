@@ -39,6 +39,7 @@ type backend struct {
 }
 
 type rule struct {
+	regex                   bool
 	timeout, backendTimeout time.Duration
 	method                  bool
 	headers, query          []object
@@ -66,6 +67,8 @@ func socket(ip string, port int32) object {
 func (r rule) route(s site) object {
 	match := object{}
 	switch {
+	case r.regex:
+		match["safe_regex"] = object{"regex": r.path}
 	case r.exact:
 		match["path"] = r.path
 	case r.path == "/":
