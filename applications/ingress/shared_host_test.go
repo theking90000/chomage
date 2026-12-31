@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	cache "github.com/envoyproxy/go-control-plane/pkg/cache/v3"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	xds "github.com/envoyproxy/go-control-plane/pkg/resource/v3"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	u "k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -37,7 +37,7 @@ func TestSharedHostnameLifecycle(t *testing.T) {
 		t.Helper()
 		create(services, "Service", namespace, "receiver", object{"spec": object{"ports": []any{object{"port": int64(80), "protocol": "TCP"}}}})
 		create(routes, "HTTPRoute", namespace, "hook", object{"spec": object{
-			"parentRefs": []any{object{"namespace": ns, "name": "public"}},
+			"parentRefs": []any{object{"kind": "Edge", "group": "edge.chomage.dev", "name": "public"}},
 			"hostnames":  []any{host},
 			"rules": []any{object{
 				"matches":     []any{object{"path": object{"type": "Exact", "value": path}}},
@@ -88,11 +88,11 @@ func TestSharedHostnameLifecycle(t *testing.T) {
 				t.Fatalf("%s: %d requests", g.Resource, len(list.Items))
 			}
 		}
-		gateway, err := c.Resource(gateways).Namespace(ns).Get(ctx, "public", meta.GetOptions{})
+		snapshot, err := r.cache.GetSnapshot("node")
 		check(t, err)
-		listeners, _, _ := u.NestedSlice(gateway.Object, "spec", "listeners")
+		listeners := snapshot.GetResources(xds.ListenerType)
 		sites := r.previous["node"][ip]
-		if len(listeners) != 1+min(1, want) || len(sites) != min(1, want) {
+		if len(listeners) != 2*min(1, want) || len(sites) != min(1, want) {
 			t.Fatalf("listeners=%d sites=%d", len(listeners), len(sites))
 		}
 		if want == 0 {
@@ -189,7 +189,7 @@ func TestSharedHostAdmission(t *testing.T) {
 			t.Fatal(a.rejected)
 		}
 	}
-	if len(groups) != 63 || len(groups[host]) != 2 || shared.rejected != "" || extra.rejected != "TooManyListeners" || groups["free.example.org"] != nil {
+	if len(groups) != 64 || len(groups[host]) != 3 || shared.rejected != "" || extra.rejected != "" || groups["free.example.org"] != nil {
 		t.Fatal("incorrect hostname or listener accounting")
 	}
 }
@@ -207,69 +207,6 @@ func checkRejected(t *testing.T, route *u.Unstructured, reason string) {
 		}
 	}
 	t.Fatalf("expected %s on %s, got %v", reason, route.GetName(), parents)
-}
-
-func TestGatewayReplacementPreservesClaim(t *testing.T) {
-	c, ctx := client(), t.Context()
-	const host = "review.example.org"
-	api := c.Resource(routes).Namespace("apps")
-	for _, edge := range []string{"a-private", "b-public"} {
-		_, err := c.Resource(edges).Create(ctx, &u.Unstructured{Object: object{"apiVersion": "edge.chomage.dev/v1", "kind": "Edge", "metadata": object{"name": edge}}}, meta.CreateOptions{})
-		check(t, err)
-		_, err = api.Create(ctx, &u.Unstructured{Object: object{
-			"apiVersion": group + "/v1", "kind": "HTTPRoute", "metadata": object{"name": edge, "namespace": "apps"},
-			"spec": object{"parentRefs": []any{object{"name": edge, "namespace": ns}}, "hostnames": []any{host},
-				"rules": []any{object{"backendRefs": []any{object{"name": "web", "port": int64(80)}}}}},
-		}}, meta.CreateOptions{})
-		check(t, err)
-	}
-	// Start with no in-memory state every time.
-	run := func(want string) {
-		t.Helper()
-		r := reconciler{client: c, cache: cache.NewSnapshotCache(false, cache.IDHash{}, nil)}
-		_, err := r.Reconcile(ctx)
-		check(t, err)
-		obj, err := c.Resource(bindings).Get(ctx, hostnameID(host), meta.GetOptions{})
-		if want == "" {
-			if !apierrors.IsNotFound(err) {
-				t.Fatalf("expected old binding withdrawn, got %v", err)
-			}
-			return
-		}
-		check(t, err)
-		if got, _, _ := u.NestedString(obj.Object, "spec", "edge"); got != want {
-			t.Fatalf("DNSBinding points at %s, want %s", got, want)
-		}
-		if want == "a-private" {
-			other, err := api.Get(ctx, "b-public", meta.GetOptions{})
-			check(t, err)
-			checkRejected(t, other, "HostnameConflict")
-		}
-	}
-	run("a-private")
-	gwAPI := c.Resource(gateways).Namespace(ns)
-	terminate := func(edge string) {
-		t.Helper()
-		gateway, err := gwAPI.Get(ctx, edge, meta.GetOptions{})
-		check(t, err)
-		now := meta.Now()
-		gateway.SetDeletionTimestamp(&now)
-		_, err = gwAPI.Update(ctx, gateway, meta.UpdateOptions{})
-		check(t, err)
-	}
-	terminate("a-private")
-	run("a-private")
-	first, err := api.Get(ctx, "a-private", meta.GetOptions{})
-	check(t, err)
-	checkRejected(t, first, "GatewayUnavailable")
-	check(t, gwAPI.Delete(ctx, "a-private", meta.DeleteOptions{}))
-	run("a-private")
-	// A replacement on a different Edge must not keep the previous binding.
-	terminate("b-public")
-	check(t, api.Delete(ctx, "a-private", meta.DeleteOptions{}))
-	run("")
-	check(t, gwAPI.Delete(ctx, "b-public", meta.DeleteOptions{}))
-	run("b-public")
 }
 
 func TestSharedMatchIdentity(t *testing.T) {

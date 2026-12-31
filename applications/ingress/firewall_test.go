@@ -21,7 +21,7 @@ func TestSharedMachineFirewallCleanup(t *testing.T) {
 	run := func(m machine) error {
 		nodes := map[string]machine{"office": m}
 		check(t, r.publish(ctx, nodes))
-		p := pass{reconciler: r, Context: ctx, class: gatewayClass(), wanted: map[schema.GroupVersionResource]map[string]bool{}}
+		p := pass{reconciler: r, Context: ctx, role: ingressRole(), wanted: map[schema.GroupVersionResource]map[string]bool{}}
 		if len(r.firewallSources) == 0 {
 			_, err := r.Reconcile(ctx)
 			return err
@@ -50,6 +50,9 @@ func TestSharedMachineFirewallCleanup(t *testing.T) {
 	delete(m, "192.0.2.2")
 	check(t, run(m))
 	verify(int64(80))
+	m["192.0.2.1"][0].port = 8080
+	check(t, run(m))
+	verify(int64(8080))
 	r.firewallSources = nil
 	check(t, run(m))
 	verify()

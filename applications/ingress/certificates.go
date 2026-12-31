@@ -33,7 +33,7 @@ type certificateIndex struct {
 	err                error
 }
 
-func (p *pass) discoverCertificates(existing *u.UnstructuredList) *certificateIndex {
+func (p *pass) discoverCertificates() *certificateIndex {
 	idx := &certificateIndex{
 		loaded:    map[secretRef]material{},
 		declared:  map[string][]candidate{},
@@ -77,27 +77,14 @@ func (p *pass) discoverCertificates(existing *u.UnstructuredList) *certificateIn
 			idx.declared[name] = append(idx.declared[name], c)
 		}
 	}
-	// A previous listener is only a hint. Revalidate its declaration, grant,
-	// readiness and key before continuing to serve it during a transition.
-	for _, gateway := range existing.Items {
-		if gateway.GetLabels()[owner] != "true" {
-			continue
-		}
-		listeners, _, _ := u.NestedSlice(gateway.Object, "spec", "listeners")
-		for _, raw := range listeners {
-			l := raw.(object)
-			refs, _, _ := u.NestedSlice(l, "tls", "certificateRefs")
-			if len(refs) != 1 {
-				continue
+	// Revalidate the last published key before using it as a fallback.
+	for _, m := range p.previous {
+		for _, sites := range m {
+			for _, site := range sites {
+				if namespace, name, ok := strings.Cut(site.secret, "/"); ok {
+					idx.previous[site.host] = secretRef{namespace, name}
+				}
 			}
-			target := refs[0].(object)
-			namespace, _ := target["namespace"].(string)
-			if namespace == "" {
-				namespace = ns
-			}
-			name, _ := target["name"].(string)
-			host, _ := l["hostname"].(string)
-			idx.previous[host] = secretRef{namespace, name}
 		}
 	}
 	return idx

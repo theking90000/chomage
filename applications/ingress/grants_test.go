@@ -38,12 +38,12 @@ func TestSharedGrantObservation(t *testing.T) {
 	if err := failed.authorizeService(ref); !apierrors.IsServiceUnavailable(err) {
 		t.Fatalf("expected unavailable grant list, got %v", err)
 	}
-	if idx := failed.discoverCertificates(&u.UnstructuredList{}); !apierrors.IsServiceUnavailable(idx.err) || reads != 1 {
+	if idx := failed.discoverCertificates(); !apierrors.IsServiceUnavailable(idx.err) || reads != 1 {
 		t.Fatalf("certificate discovery did not reuse grant error: %v, reads %d", idx.err, reads)
 	}
 
 	p := r.newPass(ctx)
-	check(t, p.discoverCertificates(&u.UnstructuredList{}).err)
+	check(t, p.discoverCertificates().err)
 	check(t, api.Delete(ctx, "allow", meta.DeleteOptions{}))
 	for i := range 16 {
 		check(t, p.authorizeService(serviceRef{"apps", "shared", gw.ObjectName(fmt.Sprintf("api-%d", i))}))

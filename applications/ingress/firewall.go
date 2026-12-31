@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net/netip"
 	"slices"
 	"strings"
@@ -65,7 +66,7 @@ func (p *pass) syncFirewallSources() error {
 	var failures error
 	for i := range list.Items {
 		rule := &list.Items[i]
-		if rule.GetDeletionTimestamp() != nil || rule.GetLabels()[owner] != "true" || !meta.IsControlledBy(rule, p.class) {
+		if rule.GetDeletionTimestamp() != nil || rule.GetLabels()[owner] != "true" || !meta.IsControlledBy(rule, p.role) {
 			continue
 		}
 		sources, _, err := u.NestedSlice(rule.Object, "spec", "sources")
@@ -111,10 +112,8 @@ func (p *pass) firewall(nodes map[string]machine) error {
 			}
 		}
 		var ports []any
-		for _, port := range []uint32{80, 443} {
-			if open[port] {
-				ports = append(ports, int64(port))
-			}
+		for _, port := range slices.Sorted(maps.Keys(open)) {
+			ports = append(ports, int64(port))
 		}
 		if len(ports) == 0 {
 			continue

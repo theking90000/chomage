@@ -13,13 +13,6 @@ metadata:
   labels:
     pod-security.kubernetes.io/enforce: privileged
 ---
-apiVersion: gateway.networking.k8s.io/v1
-kind: GatewayClass
-metadata:
-  name: chomage
-spec:
-  controllerName: ingress.chomage.dev/controller
----
 apiVersion: v1
 kind: Secret
 metadata: {name: xds-server, namespace: chomage-ingress}

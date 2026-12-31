@@ -33,23 +33,23 @@ func check(t *testing.T, err error) {
 	}
 }
 
-func gatewayClass() *u.Unstructured {
-	return &u.Unstructured{Object: object{"apiVersion": group + "/v1", "kind": "GatewayClass", "metadata": object{"name": "chomage", "uid": "class-uid"}, "spec": object{"controllerName": controllerName}}}
+func ingressRole() *u.Unstructured {
+	return &u.Unstructured{Object: object{"apiVersion": roles.GroupVersion().String(), "kind": "ClusterRole", "metadata": object{"name": "chomage-ingress", "uid": "role-uid"}}}
 }
 
 func client() *fake.FakeDynamicClient {
 	return fake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
-		firewallRules: "FirewallRuleList", edges: "EdgeList", classes: "GatewayClassList", gateways: "GatewayList", routes: "HTTPRouteList", services: "ServiceList", endpoints: "EndpointSliceList", grants: "ReferenceGrantList", certificates: "CertificateList", bindings: "DNSBindingList", secrets: "SecretList",
-	}, gatewayClass())
+		firewallRules: "FirewallRuleList", edges: "EdgeList", roles: "ClusterRoleList", routes: "HTTPRouteList", services: "ServiceList", endpoints: "EndpointSliceList", grants: "ReferenceGrantList", certificates: "CertificateList", bindings: "DNSBindingList", secrets: "SecretList",
+	}, ingressRole())
 }
 
 func TestLateAPIsAndOverlappingEdges(t *testing.T) {
-	for _, failure := range []string{"Edge discovery", "Gateway read"} {
-		t.Run(failure, func(t *testing.T) { testRevocationDuringOutage(t, failure == "Gateway read") })
+	for _, failure := range []string{"Edge discovery", "route read"} {
+		t.Run(failure, func(t *testing.T) { testRevocationDuringOutage(t, failure == "route read") })
 	}
 }
 
-func testRevocationDuringOutage(t *testing.T, gatewayFailure bool) {
+func testRevocationDuringOutage(t *testing.T, routeFailure bool) {
 	c := client()
 	ctx := t.Context()
 	missing := map[string]bool{"edges": true, "certificates": true, "dnsbindings": true}
@@ -61,7 +61,7 @@ func testRevocationDuringOutage(t *testing.T, gatewayFailure bool) {
 	})
 	r := reconciler{firewallSources: []any{"0.0.0.0/0"}, client: c, cache: cache.NewSnapshotCache(false, cache.IDHash{}, nil)}
 	run := func() { t.Helper(); _, err := r.Reconcile(ctx); check(t, err) }
-	run() // Record GatewayClass acceptance.
+
 	if result, err := r.Reconcile(ctx); err != nil || result.State != base.Blocked {
 		t.Fatal("missing Edge API blocked installation", err)
 	}
@@ -97,7 +97,7 @@ func testRevocationDuringOutage(t *testing.T, gatewayFailure bool) {
 		add(services, "Service", target, edge, object{"spec": object{"ports": []any{object{"port": int64(80), "protocol": "TCP"}}}})
 		add(endpoints, "EndpointSlice", target, edge, object{"metadata": object{"labels": object{"kubernetes.io/service-name": edge}}, "ports": []any{object{"port": int64(8080)}}, "endpoints": []any{object{"addresses": []any{"10.0.0.1"}}}})
 		add(routes, "HTTPRoute", "apps", edge, object{"spec": object{
-			"parentRefs": []any{object{"name": edge, "namespace": ns}},
+			"parentRefs": []any{object{"kind": "Edge", "group": "edge.chomage.dev", "name": edge}},
 			"hostnames":  []any{edge + ".example.com"},
 			"rules":      []any{object{"backendRefs": []any{object{"name": edge, "namespace": target, "port": int64(80)}}}},
 		}})
@@ -105,7 +105,7 @@ func testRevocationDuringOutage(t *testing.T, gatewayFailure bool) {
 	// An oversized match on the same Edge must not block other routes
 	// or create DNS and certificate requests for the rejected hostname.
 	add(routes, "HTTPRoute", "apps", "oversized", object{"spec": object{
-		"parentRefs": []any{object{"name": "internet", "namespace": ns}},
+		"parentRefs": []any{object{"kind": "Edge", "group": "edge.chomage.dev", "name": "internet"}},
 		"hostnames":  []any{"oversized.example.com"},
 		"rules": []any{object{
 			"matches":     []any{object{"path": object{"type": "RegularExpression", "value": `/\p{L}+`}}},
@@ -113,11 +113,6 @@ func testRevocationDuringOutage(t *testing.T, gatewayFailure bool) {
 		}},
 	}})
 	run()
-	g, err := c.Resource(gateways).Namespace(ns).List(ctx, meta.ListOptions{})
-	check(t, err)
-	if len(g.Items) != 2 {
-		t.Fatal("optional APIs blocked Gateway reconciliation")
-	}
 	verify := func(node string, listeners, clusters, keys int) {
 		t.Helper()
 		s, err := r.cache.GetSnapshot(node)
@@ -140,7 +135,7 @@ func testRevocationDuringOutage(t *testing.T, gatewayFailure bool) {
 			item := &list.Items[i]
 			node, _, _ := u.NestedString(item.Object, "spec", "machine")
 			spec := object{"machine": node, "protocol": "tcp", "ports": want[node], "sources": r.firewallSources}
-			if !meta.IsControlledBy(item, gatewayClass()) || item.GetName() != "ingress-"+node || !reflect.DeepEqual(item.Object["spec"], spec) {
+			if !meta.IsControlledBy(item, ingressRole()) || item.GetName() != "ingress-"+node || !reflect.DeepEqual(item.Object["spec"], spec) {
 				t.Fatalf("unexpected firewall rule: %v", item)
 			}
 		}
@@ -174,15 +169,15 @@ func testRevocationDuringOutage(t *testing.T, gatewayFailure bool) {
 	verify("storage", 2, 2, 2)
 	verify("vps", 2, 1, 1)
 	verifyRules(map[string][]any{"storage": both, "vps": both})
-	for _, g := range []schema.GroupVersionResource{gateways, bindings, certificates} {
+	for _, g := range []schema.GroupVersionResource{bindings, certificates} {
 		items, err := (&pass{reconciler: &r}).api(g).List(ctx, meta.ListOptions{})
 		check(t, err)
 		if len(items.Items) != 2 {
 			t.Fatal(g, len(items.Items))
 		}
 		for i := range items.Items {
-			if !meta.IsControlledBy(&items.Items[i], gatewayClass()) {
-				t.Fatal("missing GatewayClass owner", g)
+			if !meta.IsControlledBy(&items.Items[i], ingressRole()) {
+				t.Fatal("missing ClusterRole owner", g)
 			}
 		}
 	}
@@ -216,18 +211,18 @@ func testRevocationDuringOutage(t *testing.T, gatewayFailure bool) {
 	before, err := r.cache.GetSnapshot("vps")
 	check(t, err)
 	check(t, c.Resource(grants).Namespace("shared").Delete(ctx, "allow", meta.DeleteOptions{}))
-	if gatewayFailure {
+	if routeFailure {
 		// Discovery succeeds, but a later API error prevents normal publication.
 		delete(missing, "edges")
 		failRead := true
-		c.PrependReactor("get", "gateways", func(kt.Action) (bool, runtime.Object, error) {
+		c.PrependReactor("list", "httproutes", func(kt.Action) (bool, runtime.Object, error) {
 			if failRead {
-				return true, nil, apierrors.NewServiceUnavailable("Gateway read unavailable")
+				return true, nil, apierrors.NewServiceUnavailable("route read unavailable")
 			}
 			return false, nil, nil
 		})
 		if _, err := r.Reconcile(ctx); !apierrors.IsServiceUnavailable(err) {
-			t.Fatalf("expected Gateway error, got %v", err)
+			t.Fatalf("expected route error, got %v", err)
 		}
 		failRead = false
 	} else {
@@ -261,7 +256,7 @@ func testRevocationDuringOutage(t *testing.T, gatewayFailure bool) {
 	verify("storage", 2, 1, 1)
 	verifyRules(map[string][]any{"storage": both})
 
-	// The Gateway status limit must not constrain the xDS inventory.
+	// Program every resolved address.
 	edge, err := c.Resource(edges).Get(ctx, "fast", meta.GetOptions{})
 	check(t, err)
 	var members, observations []any
@@ -276,22 +271,6 @@ func testRevocationDuringOutage(t *testing.T, gatewayFailure bool) {
 	check(t, err)
 	run()
 	verify("node-17", 2, 1, 1)
-	gateway, err := c.Resource(gateways).Namespace(ns).Get(ctx, "fast", meta.GetOptions{})
-	check(t, err)
-	addresses, _, _ := u.NestedSlice(gateway.Object, "status", "addresses")
-	conditions, _, _ := u.NestedSlice(gateway.Object, "status", "conditions")
-	if len(addresses) != 16 || len(conditions) != 3 || conditions[2].(object)["type"] != "AddressesTruncated" {
-		t.Fatal(gateway.Object["status"])
-	}
-	// A conflicting Gateway leaves only its own machine uncertain. The
-	// other 16 rules must still be withdrawn when the last route disappears.
-	add(edges, "Edge", "", "conflict", object{
-		"spec":   object{"members": []any{object{"machine": "node-1"}}},
-		"status": object{"members": []any{observation("node-1", "192.0.2.1")}},
-	})
-	add(gateways, "Gateway", ns, "conflict", object{"spec": object{"gatewayClassName": "other"}})
-	// The conflicting Gateway makes the port set uncertain, but the
-	// configured source policy must still apply to every serving machine.
 	r.firewallSources = []any{"10.0.0.0/8"}
 	run()
 	for _, name := range []string{"ingress-node-1", "ingress-node-2"} {
@@ -305,17 +284,7 @@ func testRevocationDuringOutage(t *testing.T, gatewayFailure bool) {
 	check(t, c.Resource(routes).Namespace("apps").Delete(ctx, "fast", meta.DeleteOptions{}))
 	r.firewallSources = []any{"10.68.0.0/16"}
 	run()
-	verifyRules(map[string][]any{"node-1": both})
-
-	// Once the conflicting Edge no longer targets node-1, the last rule
-	// can be removed even though the Gateway conflict persists.
-	conflict, err := c.Resource(edges).Get(ctx, "conflict", meta.GetOptions{})
-	check(t, err)
-	conflict.Object["spec"] = object{"members": []any{object{"machine": "other"}}}
-	conflict.Object["status"] = object{"members": []any{observation("other", "192.0.2.99")}}
-	_, err = c.Resource(edges).Update(ctx, conflict, meta.UpdateOptions{})
-	check(t, err)
-	run()
+	verify("node-1", 0, 0, 0)
 	verifyRules(nil)
 }
 
@@ -439,5 +408,39 @@ func TestLocalServiceAndPathOrder(t *testing.T) {
 	route.Spec.Rules[0].Matches[0].Headers = []gw.HTTPHeaderMatch{{Name: "X-Test", Value: "yes", Type: ptr.To(gw.HeaderMatchType("Unknown"))}}
 	if supported(&route) {
 		t.Fatal("unsupported match must not broaden routing")
+	}
+}
+
+func TestEdgeHTTPPort(t *testing.T) {
+	ctx, c := t.Context(), client()
+	r := reconciler{client: c, cache: cache.NewSnapshotCache(false, cache.IDHash{}, nil)}
+	_, err := c.Resource(edges).Create(ctx, &u.Unstructured{Object: object{
+		"apiVersion": "edge.chomage.dev/v1", "kind": "Edge", "metadata": object{"name": "office"},
+		"spec":   object{"members": []any{object{"machine": "node"}}},
+		"status": object{"members": []any{observation("node", "192.0.2.1")}},
+	}}, meta.CreateOptions{})
+	check(t, err)
+	api := c.Resource(routes).Namespace("apps")
+	_, err = api.Create(ctx, &u.Unstructured{Object: object{
+		"apiVersion": group + "/v1", "kind": "HTTPRoute", "metadata": object{"name": "web", "namespace": "apps", "annotations": object{"ingress.chomage.dev/https": "false"}},
+		"spec": object{"parentRefs": []any{object{"group": edges.Group, "kind": "Edge", "name": "office", "port": int64(8080)}},
+			"hostnames": []any{"office.example.org"}, "rules": []any{object{"backendRefs": []any{object{"name": "web", "port": int64(80)}}}}},
+	}}, meta.CreateOptions{})
+	check(t, err)
+	_, err = r.Reconcile(ctx)
+	check(t, err)
+	snap, err := r.cache.GetSnapshot("node")
+	check(t, err)
+	listeners := snap.GetResources(xds.ListenerType)
+	if len(listeners) != 1 || listeners["192.0.2.1/http/8080"] == nil {
+		t.Fatal(listeners)
+	}
+	check(t, api.Delete(ctx, "web", meta.DeleteOptions{}))
+	_, err = r.Reconcile(ctx)
+	check(t, err)
+	snap, err = r.cache.GetSnapshot("node")
+	check(t, err)
+	if len(snap.GetResources(xds.ListenerType)) != 0 {
+		t.Fatal("idle Edge still listening")
 	}
 }

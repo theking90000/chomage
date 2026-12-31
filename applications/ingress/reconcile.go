@@ -24,6 +24,8 @@ type attachment struct {
 	item                                       *u.Unstructured
 	route                                      gw.HTTPRoute
 	parent                                     object
+	port                                       int32
+	pending                                    string
 	rules                                      []rule
 	contributes                                bool
 	edge                                       string
@@ -45,6 +47,7 @@ func (a *attachment) report(p *pass) error {
 		var list []any
 		for _, c := range []struct{ kind, success, issue string }{
 			{"Accepted", "Accepted", a.rejected}, {"ResolvedRefs", "ResolvedRefs", a.backendIssue},
+			{"Programmed", "Programmed", a.pending},
 			{"DNSReady", "Ready", a.dnsIssue}, {"TLSReady", "Ready", a.tlsIssue},
 		} {
 			list = append(list, conditions(a.item, old, c.kind, cmp.Or(c.issue, c.success), c.issue == ""))
@@ -81,7 +84,7 @@ func (p *pass) attachments() ([]*attachment, error) {
 		result = append(result, a)
 		refs := a.route.Spec.ParentRefs
 		for _, ref := range refs {
-			if ptr.Deref(ref.Group, group) != group || ptr.Deref(ref.Kind, "Gateway") != "Gateway" || string(ptr.Deref(ref.Namespace, gw.Namespace(a.route.Namespace))) != ns {
+			if ptr.Deref(ref.Group, "") != "edge.chomage.dev" || ptr.Deref(ref.Kind, "") != "Edge" {
 				continue
 			}
 			a.edge = string(ref.Name)
@@ -89,7 +92,8 @@ func (p *pass) attachments() ([]*attachment, error) {
 			if err != nil {
 				return nil, err
 			}
-			if len(refs) != 1 || ref.SectionName != nil || ref.Port != nil || len(a.route.Spec.Hostnames) == 0 || !supported(&a.route) {
+			a.port = int32(ptr.Deref(ref.Port, 80))
+			if len(refs) != 1 || ref.SectionName != nil || ref.Namespace != nil || reservedTCP(a.port) || a.port == 443 || len(a.route.Spec.Hostnames) == 0 || !supported(&a.route) {
 				a.rejected = "UnsupportedValue"
 			}
 			break
@@ -106,6 +110,15 @@ func (p *pass) attachments() ([]*attachment, error) {
 	return result, nil
 }
 
+// Talos enrollment and the kubelet own these host ports.
+func reservedTCP(port int32) bool {
+	switch port {
+	case 2379, 2380, 6443, 10250, 50000, 50001:
+		return true
+	}
+	return port < 1 || port > 65535
+}
+
 func (a *attachment) https() bool { return a.route.Annotations["ingress.chomage.dev/https"] != "false" }
 func (a *attachment) dns() bool   { return a.route.Annotations["ingress.chomage.dev/dns"] != "false" }
 
@@ -113,13 +126,13 @@ func (a *attachment) dns() bool   { return a.route.Annotations["ingress.chomage.
 // Admit all names of a route together so a rejected route reserves nothing.
 func groupHosts(attachments []*attachment) map[string][]*attachment {
 	groups := map[string][]*attachment{}
-	counts := map[string]int{}
+
 	for _, a := range attachments {
 		if a.parent == nil || a.rejected != "" {
 			continue
 		}
 		seen := map[gw.Hostname]bool{}
-		added := 0
+
 		for _, host := range a.route.Spec.Hostnames {
 			if seen[host] {
 				a.rejected = "HostnameConflict"
@@ -132,22 +145,15 @@ func groupHosts(attachments []*attachment) map[string][]*attachment {
 			}
 			if members := groups[string(host)]; len(members) > 0 {
 				first := members[0]
-				if first.edge != a.edge || first.dns() != a.dns() || first.https() != a.https() {
+				if first.edge != a.edge || first.port != a.port || first.dns() != a.dns() || first.https() != a.https() {
 					a.rejected = "HostnameConflict"
 					break
 				}
-			} else if a.https() {
-				added++
 			}
 		}
 		if a.rejected != "" {
 			continue
 		}
-		if counts[a.edge]+added > 63 {
-			a.rejected = "TooManyListeners"
-			continue
-		}
-		counts[a.edge] += added
 		for _, host := range a.route.Spec.Hostnames {
 			groups[string(host)] = append(groups[string(host)], a)
 		}
@@ -184,7 +190,7 @@ func (p *pass) resolveRules(a *attachment) error {
 // stay with the HTTPRoute that declared each rule.
 func (p *pass) resolveHost(host string, members []*attachment) (site, error) {
 	first := members[0]
-	s := site{host: host, tls: first.https()}
+	s := site{port: first.port, host: host, tls: first.https()}
 	if len(members) == 1 {
 		s.rules = first.rules
 		first.contributes = true
@@ -303,24 +309,20 @@ func (p *pass) revokeServices() error {
 }
 
 func (p *pass) run() (base.Result, error) {
-	blocked := base.Result{State: base.Blocked, Message: "check Gateway and HTTPRoute conditions"}
-	class, err := p.api(classes).Get(p, "chomage", meta.GetOptions{})
+	blocked := base.Result{State: base.Blocked, Message: "check route conditions"}
+	role, err := p.api(roles).Get(p, "chomage-ingress", meta.GetOptions{})
 	if err != nil {
 		return blocked, err
 	}
-	name, _, _ := u.NestedString(class.Object, "spec", "controllerName")
-	if name != controllerName || class.GetDeletionTimestamp() != nil {
-		return blocked, fmt.Errorf("GatewayClass/chomage is terminating or belongs to another controller")
+	if role.GetDeletionTimestamp() != nil {
+		return blocked, fmt.Errorf("ingress role is terminating")
 	}
-	p.class = class
+	p.role = role
 	// Disabling automation withdraws all our rules, even if Edge is offline.
 	if len(p.firewallSources) == 0 {
 		p.retry = p.prune(firewallRules)
 	} else {
 		p.retry = p.syncFirewallSources()
-	}
-	if err = p.status(classes, class, accepted(class)); err != nil {
-		return blocked, err
 	}
 	list, err := p.api(edges).List(p, meta.ListOptions{})
 	if err != nil {
@@ -340,17 +342,7 @@ func (p *pass) run() (base.Result, error) {
 	if err != nil {
 		return blocked, err
 	}
-	existing, err := p.api(gateways).List(p, meta.ListOptions{})
-	if err != nil {
-		return blocked, err
-	}
-	unavailable := map[string]bool{}
-	for _, g := range existing.Items {
-		if g.GetLabels()[owner] != "true" || g.GetDeletionTimestamp() != nil {
-			unavailable[g.GetName()] = true
-		}
-	}
-	p.tlsIndex = p.discoverCertificates(existing)
+	p.tlsIndex = p.discoverCertificates()
 	// Decide claims from declarations before checking runtime availability.
 	// An outage must never promote an incompatible route on another Edge.
 	groups := groupHosts(attachments)
@@ -360,33 +352,21 @@ func (p *pass) run() (base.Result, error) {
 		}
 		if _, ok := topology[a.edge]; !ok {
 			a.rejected = "NoMatchingParent"
-		} else if unavailable[a.edge] {
-			a.rejected = "GatewayUnavailable"
 		} else if err := p.resolveRules(a); err != nil {
 			return blocked, err
 		}
 	}
-	p.retainBindings = map[string]object{}
-	hosts := map[string][]string{}
 	sites := map[string][]site{}
 	for _, host := range slices.Sorted(maps.Keys(groups)) {
 		members := groups[host]
 		first := members[0]
 		edge := first.edge
 		if first.rejected != "" {
-			// Keep the existing DNS request during Gateway replacement. Do not
-			// create new records pointing at an unavailable Gateway.
-			if first.rejected == "GatewayUnavailable" && first.dns() {
-				p.retainBindings[hostnameID(host)] = object{"name": host, "edge": edge}
-			}
 			continue
 		}
 		s, err := p.resolveHost(host, members)
 		if err != nil {
 			return blocked, err
-		}
-		if s.tls {
-			hosts[edge] = append(hosts[edge], host)
 		}
 		if len(s.rules) > 0 {
 			sites[edge] = append(sites[edge], s)
@@ -400,31 +380,8 @@ func (p *pass) run() (base.Result, error) {
 	}
 	nodes := map[string]machine{}
 	waiting := false
-	gatewaysComplete := true
 	p.wanted[firewallRules] = map[string]bool{}
-	managed := map[string]*u.Unstructured{}
 	for _, edge := range slices.Sorted(maps.Keys(topology)) {
-		gateway, err := p.ensure(gateways, "Gateway", edge, gatewaySpec(hosts[edge], p.tlsIndex.selected))
-		if err != nil {
-			if transientAPIError(err) {
-				return blocked, err
-			}
-			log.Print(err)
-			gatewaysComplete = false
-			// Only these machines have an incomplete view of shared listeners.
-			// Preserve their ports while continuing to reconcile sources.
-			for _, addr := range topology[edge] {
-				p.wanted[firewallRules][firewallName(addr.node)] = true
-			}
-			waiting = true
-			for _, a := range attachments {
-				if a.edge == edge && a.rejected == "" {
-					a.rejected = "GatewayUnavailable"
-				}
-			}
-			continue
-		}
-		managed[edge] = gateway
 		for _, addr := range topology[edge] {
 			if nodes[addr.node] == nil {
 				nodes[addr.node] = machine{}
@@ -442,62 +399,39 @@ func (p *pass) run() (base.Result, error) {
 			p.retry = errors.Join(p.retry, fmt.Errorf("reconcile FirewallRules: %w", err))
 		}
 	}
-	for edge, gateway := range managed {
-		status := accepted(gateway)
-		old, _, _ := u.NestedSlice(gateway.Object, "status", "conditions")
-		reason := "Programmed"
-		if len(topology[edge]) == 0 {
-			reason = "AddressNotAssigned"
-		}
-		// Gateway v1 bounds status.addresses only. Program and check every node.
-		const maxAddresses = 16
-		for i, addr := range topology[edge] {
-			if i < maxAddresses {
-				status["addresses"] = appendAddress(status, addr.ip)
-			}
-			if !p.programmed(addr.node) {
-				reason = "Pending"
-			}
-		}
-		for _, a := range attachments {
-			if a.edge == edge && a.rejected == "" && (a.tlsIssue != "" || a.backendIssue != "") {
-				reason = "Pending"
-			}
-		}
-		if reason != "Programmed" {
-			// Retain the previous automatic request until the replacement reaches Envoy.
-			for _, h := range hosts[edge] {
-				p.keepAutomatic(h)
-			}
-		}
-		waiting = waiting || reason != "Programmed"
-		status["conditions"] = append(status["conditions"].([]any), conditions(gateway, old, "Programmed", reason, reason == "Programmed"))
-		if len(topology[edge]) > maxAddresses {
-			status["conditions"] = append(status["conditions"].([]any), conditions(gateway, old, "AddressesTruncated", "GatewayAddressLimit", true))
-		}
-		if err := p.status(gateways, gateway, status); err != nil {
-			return blocked, err
-		}
-	}
 	for _, a := range attachments {
-		if a.rejected+a.backendIssue+a.dnsIssue+a.tlsIssue != "" {
+		if a.parent != nil && a.rejected == "" {
+			if len(topology[a.edge]) == 0 {
+				a.pending = "AddressNotAssigned"
+			} else if a.tlsIssue != "" || a.backendIssue != "" {
+				a.pending = "Pending"
+			}
+			for _, addr := range topology[a.edge] {
+				if !p.programmed(addr.node) {
+					a.pending = "Pending"
+				}
+			}
+			if a.pending != "" && a.https() {
+				for _, host := range a.route.Spec.Hostnames {
+					p.keepAutomatic(string(host))
+				}
+			}
+		}
+		if a.rejected+a.backendIssue+a.dnsIssue+a.tlsIssue+a.pending != "" {
 			waiting = true
 		}
 		if err := a.report(p); err != nil {
 			return blocked, err
 		}
 	}
-	for _, g := range []schema.GroupVersionResource{gateways, bindings, certificates} {
-		if g == certificates && (!gatewaysComplete || p.tlsIndex.err != nil) {
+	for _, g := range []schema.GroupVersionResource{bindings, certificates} {
+		if g == certificates && p.tlsIndex.err != nil {
 			if transientAPIError(p.tlsIndex.err) {
 				p.retry = errors.Join(p.retry, p.tlsIndex.err)
 			}
 			continue
 		}
 		if err := p.prune(g); err != nil {
-			if g == gateways {
-				return blocked, err
-			}
 			if transientAPIError(err) {
 				p.retry = errors.Join(p.retry, err)
 			}
@@ -508,9 +442,4 @@ func (p *pass) run() (base.Result, error) {
 		return blocked, nil
 	}
 	return base.Result{State: base.Converged}, nil
-}
-
-func appendAddress(status object, ip string) []any {
-	values, _ := status["addresses"].([]any)
-	return append(values, object{"type": "IPAddress", "value": ip})
 }
