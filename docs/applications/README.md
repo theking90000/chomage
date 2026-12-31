@@ -25,7 +25,7 @@ to Kubernetes Services through Envoy.
 
 [Storage](storage/README.md) provisions local PVs for scheduled claims.
 
-[Backup](backup/README.md) saves a filesystem PV to a Restic repository
+[Backup](backup/README.md) saves a filesystem PVC to a Restic repository
 and restores a selected snapshot into an empty PVC.
 
 [GitWatch](git-watch.md) routes authenticated Git push events to Flux.

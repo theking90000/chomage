@@ -40,6 +40,11 @@ func worker() int {
 }
 
 func runWorker() report {
+	if os.Getenv("OPERATION") == "Backup" {
+		if uid := os.Getenv("POD_UID"); uid == "" || uid != os.Getenv("APPROVED_POD_UID") {
+			return report{Reason: "SourceChanged"}
+		}
+	}
 	repo := os.Getenv("REPOSITORY")
 	if !config.ValidEndpoint(repo) {
 		return report{Reason: "InvalidRepository"}
@@ -102,7 +107,11 @@ func execute(op, snapshot, uid, dir string, env []string) report {
 	case "BackupRepository":
 		args = append(args, "cat", "config")
 	case "Backup":
-		args = append(args, "backup", "--force", "--host", "chomage", "--tag", "backup-"+uid, ".")
+		volume := os.Getenv("BACKUP_VOLUME")
+		if volume == "" {
+			return report{Reason: "MissingVolumeIdentity"}
+		}
+		args = append(args, "backup", "--force", "--host", volume, "--tag", "chomage-volume="+volume, "--tag", "backup-"+uid, ".")
 	case "Restore":
 		if !resticID.MatchString(snapshot) {
 			return report{Reason: "InvalidSnapshot"}

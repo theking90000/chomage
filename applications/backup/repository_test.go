@@ -214,8 +214,15 @@ func TestRepositoryProbeReplacement(t *testing.T) {
 			} else if env["INITIALIZE"] != nil || env["EXPECTED_REPOSITORY_ID"] != testID {
 				t.Fatal(env)
 			}
+			claim := request("PersistentVolumeClaim", "data", fields{"volumeName": "disk"})
+			claim.SetAPIVersion("v1")
+			claim.SetNamespace(c.namespace)
+			claim.Object["status"] = fields{"phase": "Bound"}
+			if _, err := c.api(volumes).Create(ctx, claim, meta.CreateOptions{}); err != nil {
+				t.Fatal(err)
+			}
 			for _, r := range []resource{backups, restores} {
-				o := request("Backup", "copy", fields{"repository": "primary"})
+				o := request("Backup", "copy", fields{"repository": "primary", "source": "data"})
 				if r == restores {
 					o.SetKind("Restore")
 				}

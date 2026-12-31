@@ -64,7 +64,6 @@ func TestLifecycle(t *testing.T) {
 	repo := request("BackupRepository", "primary", fields{"url": "s3:https://example.org/b", "credentialRef": fields{"name": "cred"}})
 	repo.SetNamespace("")
 	create(repos, repo)
-	create(backups, request("Backup", "copy", fields{"repository": "primary", "source": "photos"}))
 	pass()
 	secret := get(secrets, "repository-primary")
 	if secret.GetAnnotations()[annotation] != "cred" || !meta.IsControlledBy(secret, repo) || secret.Object["data"] != nil {
@@ -75,19 +74,24 @@ func TestLifecycle(t *testing.T) {
 	pass()
 	check := probeJob(t, c, repo)
 	finish(check, report{Reason: "Completed", RepositoryID: testID}, false)
-	pv := availablePV()
-	pv.Object["status"] = fields{"phase": "Bound"}
-	pv.Object["spec"].(fields)["claimRef"] = fields{"name": "library", "namespace": "test", "uid": "library"}
-	if _, err := client.Resource(pvs).Create(ctx, pv, meta.CreateOptions{}); err != nil {
-		t.Fatal(err)
-	}
 	pvc := request("PersistentVolumeClaim", "library", fields{"volumeName": "photos"})
+	pvc.SetUID("library-original")
 	pvc.SetAPIVersion("v1")
 	pvc.Object["status"] = fields{"phase": "Bound"}
 	create(volumes, pvc)
+	create(backups, request("Backup", "copy", fields{"repository": "primary", "source": "library"}))
 	pass()
 	job := get(jobs, "backup-copy")
 	spec := job.Object["spec"].(fields)["template"].(fields)["spec"].(fields)
+	var identity string
+	for _, v := range spec["containers"].([]any)[0].(fields)["env"].([]any) {
+		if v.(fields)["name"] == "BACKUP_VOLUME" {
+			identity = v.(fields)["value"].(string)
+		}
+	}
+	if job.GetAnnotations()[sourceUID] != "library-original" || identity != "test/library" {
+		t.Fatal(identity)
+	}
 	source := spec["volumes"].([]any)[2].(fields)["persistentVolumeClaim"].(fields)
 	if source["readOnly"] != true || source["claimName"] != "library" || spec["automountServiceAccountToken"] != false {
 		t.Fatal(job)
