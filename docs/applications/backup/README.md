@@ -8,6 +8,12 @@ repositories on S3-compatible storage over HTTPS and filesystem volumes.
 
 ## Install
 
+**Upgrade from PV sources** — stop submitting requests and let the old
+controller finish all backups and temporary claim cleanup. Check that no
+Backup still has the `backup.chomage.dev/temporary-claim` finalizer.
+Update the CRD and controller, then create new requests using PVC names.
+Do not replay old PV manifests. The same string may select unrelated data.
+
 Run `chomage add backup` in your infrastructure checkout. On the first run,
 select the chart repository and tag. The CLI resolves the chart digest
 and prepares a [Package](../../resources/packages.chomage.dev/package.md).
@@ -38,18 +44,16 @@ kubectl -n chomage-system rollout status deployment/backup
 ```
 
 One controller in `chomage-system` serves all namespaces. Declare a
-cluster-wide BackupRepository once. Submit a Backup in the bound claim’s
-namespace or choose a trusted namespace for a temporary claim. Submit a
+cluster-wide BackupRepository once. Submit a Backup in the source PVC’s namespace and a
 Restore in the destination PVC’s namespace. The controller creates the Job and requests credential
 delivery there automatically. No namespace-specific installation is needed.
 
 ### Trust and permissions
 
 Use this version in a trusted cluster. There is no per-repository access
-policy. The controller can read PVs, PVCs and Secrets, list Pods,
-create Secrets, and create and delete Jobs across namespaces. Temporary claim support
-also grants it PVC creation and deletion, PV patch access to release its
-own binding, and Backup patch access for cleanup finalizers. A user who can submit Backup or
+policy. The controller can read PVCs and Secrets, list Pods,
+create Secrets, and create and delete Jobs across namespaces.
+A user who can submit Backup or
 Restore requests can select any repository. Users able to read Secrets or
 run Pods in a participating namespace may access the repository credentials
 and all of its snapshots. Restrict write access to the three resources.
@@ -156,12 +160,9 @@ spec:
   source: library-disk
 ```
 
-`source` always names a PersistentVolume. For a bound volume, find its name
-in the `VOLUME` column of `kubectl -n photos get pvc`. Backup resolves the
-claim automatically. For an available, unreserved PV with the `Retain`
-reclaim policy, Backup [creates a temporary claim](backup.md#how-backup-selects-a-claim)
-and removes it after the Job succeeds or fails. The Job reads the
-mounted volume without writing to it. This is a live file copy. Pause writers
+Use the PVC name from the `NAME` column of `kubectl -n photos get pvc`.
+Backup [requires a bound filesystem claim](backup.md#source-requirements)
+and mounts it read-only. This is a live file copy. Pause writers
 or use an application-consistent export when files must agree with one
 another. Kubernetes applies the PV's node affinity. An existing writer or
 a restrictive access mode may prevent mounting.
@@ -224,7 +225,7 @@ outcome.
 
 ## Read the result
 
-For Restores and Backups using temporary claims, the controller saves the
+For Restores and Backups, the controller saves the
 result before removing the worker Job and its Pods. Stream logs during the
 operation if you need to keep them. A later Restore of the same claim reuses
 the Job name, so use `status.jobUID` to distinguish runs.

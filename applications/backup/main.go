@@ -88,7 +88,7 @@ func (c reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 		}
 		for i := range list.Items {
 			o := &list.Items[i]
-			if o.GetDeletionTimestamp() != nil && (r != backups || !hasCleanup(o)) {
+			if o.GetDeletionTimestamp() != nil {
 				continue
 			}
 			// Repository probes run beside the controller. PVC Jobs must run
@@ -110,7 +110,7 @@ func (c reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 func (c reconciler) sync(ctx context.Context, r resource, o *object) (base.Result, error) {
 	old, _, _ := u.NestedMap(o.Object, "status")
 	terminal := old["phase"] == "Succeeded" || old["phase"] == "Failed"
-	if r == restores && terminal && old["jobName"] != nil && old["cleanup"] != "Complete" {
+	if r != repos && terminal && old["jobName"] != nil && old["cleanup"] != "Complete" {
 		done, err := c.removeWorker(ctx, o, field(o, "status", "jobName"))
 		if err != nil || !done {
 			return base.Result{State: base.Pending}, err
@@ -119,9 +119,6 @@ func (c reconciler) sync(ctx context.Context, r resource, o *object) (base.Resul
 		o.Object["status"] = old
 		_, err = c.api(r).UpdateStatus(ctx, o, meta.UpdateOptions{})
 		return base.Result{State: base.Pending}, err
-	}
-	if r == backups && hasCleanup(o) && (o.GetDeletionTimestamp() != nil || terminal) {
-		return c.cleanup(ctx, o, old)
 	}
 	next, err := c.observe(ctx, r, o, old)
 	if err != nil {
@@ -133,9 +130,6 @@ func (c reconciler) sync(ctx context.Context, r resource, o *object) (base.Resul
 	phase, reason := next["phase"], next["reason"]
 	if r == repos {
 		next = repositoryStatus(o, next)
-	} else if old["temporaryClaimUID"] != nil && next["temporaryClaimUID"] == nil {
-		next["temporaryClaimUID"] = old["temporaryClaimUID"]
-		next["volumeUID"] = old["volumeUID"]
 	}
 	if !reflect.DeepEqual(old, next) {
 		o.Object["status"] = next
@@ -156,6 +150,7 @@ func status(phase, reason string) fields { return fields{"phase": phase, "reason
 
 func (c reconciler) observe(ctx context.Context, r resource, o *object, old fields) (fields, error) {
 	repo := o
+	claimName := field(o, "spec", "destination")
 	if r != repos {
 		if old["phase"] == "Succeeded" || old["phase"] == "Failed" {
 			return old, nil
@@ -169,6 +164,13 @@ func (c reconciler) observe(ctx context.Context, r resource, o *object, old fiel
 		}
 		if old["jobUID"] != nil {
 			return status("Failed", "JobLost"), nil
+		}
+		if r == backups {
+			claimName = field(o, "spec", "source")
+			state, err := c.checkSource(ctx, claimName)
+			if state != nil || err != nil {
+				return state, err
+			}
 		}
 		repo, err = c.api(repos).Get(ctx, field(o, "spec", "repository"), meta.GetOptions{})
 		if apierrors.IsNotFound(err) {
@@ -185,16 +187,8 @@ func (c reconciler) observe(ctx context.Context, r resource, o *object, old fiel
 		return status("Failed", "InvalidRepository"), nil
 	}
 	var inputs map[string]string
-	name := tempName(o)
-	claimName := field(o, "spec", "destination")
-	if r == backups {
-		var state fields
-		var err error
-		claimName, state, err = c.pvSource(ctx, o)
-		if claimName == "" || state != nil || err != nil {
-			return state, err
-		}
-	} else if r == restores {
+	name := backupJobName(o)
+	if r == restores {
 		uid, reason, err := c.checkDestination(ctx, claimName)
 		if err != nil || reason != "" {
 			return status("Pending", reason), err

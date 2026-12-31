@@ -11,11 +11,11 @@ import (
 
 func TestBackupOptions(t *testing.T) {
 	for _, raw := range []string{`{"tags":["chomage-retained"]}`, `{"tags":["backup-id"]}`, `{"tags":["a,chomage-retained"]}`, `{"retention":{}}`, `{"retention":{"last":0}}`, `{"retention":{"within":"0h"}}`, `{"retention":{"unknown":1}}`} {
-		if _, _, ok := backupArgs("ns/pv", "id", raw); ok {
+		if _, _, ok := backupArgs("ns/claim", "id", raw); ok {
 			t.Errorf("accepted %s", raw)
 		}
 	}
-	args, forget, ok := backupArgs("ns/pv", "id", `{"tags":["custom"],"exclude":["*.tmp"],"excludeCaches":true,"excludeIfPresent":[".skip"],"retention":{"last":1,"hourly":2,"daily":3,"weekly":4,"monthly":5,"yearly":6,"within":"1y2m3d4h"}}`)
+	args, forget, ok := backupArgs("ns/claim", "id", `{"tags":["custom"],"exclude":["*.tmp"],"excludeCaches":true,"excludeIfPresent":[".skip"],"retention":{"last":1,"hourly":2,"daily":3,"weekly":4,"monthly":5,"yearly":6,"within":"1y2m3d4h"}}`)
 	if !ok || !strings.Contains(strings.Join(args, " "), "--tag custom --exclude *.tmp --exclude-if-present .skip --exclude-caches") || !strings.HasSuffix(strings.Join(forget, " "), "--keep-last 1 --keep-hourly 2 --keep-daily 3 --keep-weekly 4 --keep-monthly 5 --keep-yearly 6 --keep-within 1y2m3d4h") {
 		t.Fatal(args, forget)
 	}
@@ -24,7 +24,7 @@ func TestBackupOptions(t *testing.T) {
 func TestRetentionFailure(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("PATH", dir)
-	t.Setenv("BACKUP_VOLUME", "ns/pv")
+	t.Setenv("BACKUP_VOLUME", "ns/claim")
 	t.Setenv("BACKUP_OPTIONS", `{"retention":{"daily":2}}`)
 	script := `#!/bin/sh
 if [ "$2" = forget ]; then exit 11; fi
@@ -63,10 +63,10 @@ func TestResticRetentionScope(t *testing.T) {
 		return r.Snapshot
 	}
 	const opts = `{"exclude":["*.tmp"],"retention":{"last":1}}`
-	manual := run("ns/pv", "manual", "")
-	other := run("other/pv", "other", opts)
-	run("ns/pv", "old", opts)
-	current := run("ns/pv", "new", opts)
+	manual := run("ns/claim", "manual", "")
+	other := run("other/claim", "other", opts)
+	run("ns/claim", "old", opts)
+	current := run("ns/claim", "new", opts)
 	cmd := exec.Command("restic", "--no-cache", "snapshots", "--json")
 	cmd.Env = env
 	data, err := cmd.Output()
