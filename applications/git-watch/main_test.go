@@ -107,9 +107,13 @@ func testWatch(t *testing.T, scenario string) {
 				t.Fatal(rule)
 			}
 		}
+		parent := route.Object["spec"].(object)["parentRefs"].([]any)[0].(object)
+		if parent["group"] != "edge.chomage.dev" || parent["kind"] != "Edge" || parent["name"] != "internet" || parent["namespace"] != nil {
+			t.Fatal(parent)
+		}
 		route.SetGeneration(1)
 		route.Object["status"] = object{"parents": []any{object{
-			"controllerName": "ingress.chomage.dev/controller", "parentRef": object{"name": "internet", "namespace": "chomage-ingress"},
+			"controllerName": "ingress.chomage.dev/controller", "parentRef": parent,
 			"conditions": conditions("Accepted", "ResolvedRefs", "DNSReady", "TLSReady")}}}
 		save(routes, route)
 		pass(base.Pending)

@@ -161,7 +161,7 @@ func (w watch) apply(ctx context.Context) (string, string, bool) {
 		parent := p.(object)
 		ref, _, _ := u.NestedMap(parent, "parentRef")
 		conditions, _, _ := u.NestedSlice(parent, "conditions")
-		if parent["controllerName"] == "ingress.chomage.dev/controller" && ref["name"] == ingress["edge"] && ref["namespace"] == "chomage-ingress" && current(conditions, route.GetGeneration(), "Accepted", "ResolvedRefs", "TLSReady", "DNSReady") {
+		if parent["controllerName"] == "ingress.chomage.dev/controller" && ref["name"] == ingress["edge"] && ref["group"] == "edge.chomage.dev" && ref["kind"] == "Edge" && ref["namespace"] == nil && current(conditions, route.GetGeneration(), "Accepted", "ResolvedRefs", "TLSReady", "DNSReady") {
 			return url, "Ready", false
 		}
 	}
@@ -198,7 +198,7 @@ func routeSpec(ingress object, public, path string) object {
 		rule["filters"] = []any{object{"type": "URLRewrite", "urlRewrite": object{"path": object{"type": "ReplaceFullPath", "replaceFullPath": path}}}}
 	}
 	return object{
-		"parentRefs": []any{object{"group": routes.Group, "kind": "Gateway", "name": ingress["edge"], "namespace": "chomage-ingress"}},
+		"parentRefs": []any{object{"group": "edge.chomage.dev", "kind": "Edge", "name": ingress["edge"]}},
 		"hostnames":  []any{ingress["domain"]}, "rules": []any{rule},
 	}
 }
