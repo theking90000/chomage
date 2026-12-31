@@ -161,7 +161,9 @@ func (w watch) apply(ctx context.Context) (string, string, bool) {
 		parent := p.(object)
 		ref, _, _ := u.NestedMap(parent, "parentRef")
 		conditions, _, _ := u.NestedSlice(parent, "conditions")
-		if parent["controllerName"] == "ingress.chomage.dev/controller" && ref["name"] == ingress["edge"] && ref["group"] == "edge.chomage.dev" && ref["kind"] == "Edge" && ref["namespace"] == nil && current(conditions, route.GetGeneration(), "Accepted", "ResolvedRefs", "TLSReady", "DNSReady") {
+		if parent["controllerName"] == "ingress.chomage.dev/controller" && ref["name"] == ingress["edge"] &&
+			ref["group"] == "edge.chomage.dev" && ref["kind"] == "Edge" && ref["namespace"] == nil &&
+			current(conditions, route.GetGeneration(), "Accepted", "ResolvedRefs", "TLSReady", "DNSReady", "Programmed") {
 			return url, "Ready", false
 		}
 	}

@@ -16,7 +16,7 @@ import (
 
 func TestWatch(t *testing.T) {
 	for _, scenario := range []string{
-		"custom path", "missing sync", "recreated sync", "terminating sync",
+		"programming lost", "custom path", "missing sync", "recreated sync", "terminating sync",
 		"missing repository", "unmanaged repository", "terminating repository",
 		"shared credential", "transient error", "foreign route",
 	} {
@@ -114,7 +114,7 @@ func testWatch(t *testing.T, scenario string) {
 		route.SetGeneration(1)
 		route.Object["status"] = object{"parents": []any{object{
 			"controllerName": "ingress.chomage.dev/controller", "parentRef": parent,
-			"conditions": conditions("Accepted", "ResolvedRefs", "DNSReady", "TLSReady")}}}
+			"conditions": conditions("Accepted", "ResolvedRefs", "DNSReady", "TLSReady", "Programmed")}}}
 		save(routes, route)
 		pass(base.Pending)
 		pass(base.Converged)
@@ -132,6 +132,35 @@ func testWatch(t *testing.T, scenario string) {
 	}
 	converge()
 	receiver, route := child(receivers), child(routes)
+	if scenario == "programming lost" {
+		parent := route.Object["status"].(object)["parents"].([]any)[0].(object)
+		conditions := parent["conditions"].([]any)
+		parent["conditions"] = conditions[:len(conditions)-1]
+		save(routes, route)
+		pass(base.Pending)
+		pass(base.Blocked)
+		programmed := conditions[len(conditions)-1].(object)
+		programmed["status"] = "False"
+		parent["conditions"] = conditions
+		save(routes, route)
+		pass(base.Blocked)
+		live, err := client.Resource(watches).Get(ctx, "prod", meta.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if live.Object["status"].(object)["ready"] != false || field(live, "status", "reason") != "IngressPending" {
+			t.Fatal(live.Object["status"])
+		}
+		programmed["status"] = "True"
+		programmed["observedGeneration"] = int64(0)
+		save(routes, route)
+		pass(base.Blocked)
+		programmed["observedGeneration"] = route.GetGeneration()
+		save(routes, route)
+		pass(base.Pending)
+		pass(base.Converged)
+		return
+	}
 	if scenario == "custom path" {
 		receiver.Object["status"].(object)["webhookPath"] = "/hook/new"
 		save(receivers, receiver)
