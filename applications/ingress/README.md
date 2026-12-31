@@ -1,7 +1,7 @@
 # Ingress
 
 Run `chomage add ingress` once per cluster. The package supplies the
-ReferenceGrant, HTTPRoute, TCPRoute and UDPRoute definitions from the standard
+ReferenceGrant, HTTPRoute, TCPRoute, UDPRoute and TLSRoute definitions from the standard
 [Gateway API v1.6.2 bundle](https://github.com/kubernetes-sigs/gateway-api/tree/v1.6.2/config/crd/standard),
 a controller and one Envoy per Linux node. Helm keeps existing CRDs.
 Check compatibility before installing alongside another Gateway implementation.
@@ -83,9 +83,30 @@ Use UDPRoute for a UDP Service. Specify one Edge port and one numeric
 Service backend. A cross-namespace ReferenceGrant must match the route
 kind. TCP and UDP can share a number. Reserve TCP 2379, 2380, 6443,
 10250, 50000, 50001 and UDP 4789 for the host. HTTP and HTTPS have
-priority. For competing claims on the same socket the oldest route wins,
+priority, followed by TLS passthrough and raw TCP. Within a kind the oldest route wins,
 then namespace/name. A conflict on any member rejects the whole route.
 Check Accepted, ResolvedRefs and Programmed on the route.
+
+## Pass TLS through to a Service
+
+```yaml
+apiVersion: gateway.networking.k8s.io/v1
+kind: TLSRoute
+metadata: {name: mqtt, namespace: apps}
+spec:
+  parentRefs:
+    - {group: edge.chomage.dev, kind: Edge, name: internet, port: 443}
+  hostnames: [mqtt.example.com]
+  rules:
+    - backendRefs: [{name: mqtt, port: 8883}]
+```
+
+TLSRoute selects one TCP Service using SNI. Specify at least one hostname.
+The listener port defaults to 443. HTTPS and passthrough can share a
+socket when their SNI names do not overlap. Overlapping wildcard claims
+are rejected. Ingress requests DNS by default. Set the annotation
+`ingress.chomage.dev/dns: "false"` for external DNS. The backend handles
+the handshake and supplies the certificate.
 
 ## Share a hostname
 
@@ -234,4 +255,4 @@ ENVOY_BIN=/path/to/envoy go test ./applications/ingress -run TestEnvoy -count=1
 ```
 
 The optional test runs the chart bootstrap against a local xDS server and
-a simulated TokenReview. It requires Helm and free loopback ports 80 and 443.
+a simulated TokenReview. It requires Helm and free loopback TCP ports 80, 443, 18081 and 18443 and UDP port 18081.

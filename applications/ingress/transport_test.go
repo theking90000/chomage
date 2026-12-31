@@ -86,3 +86,37 @@ func TestTransportSockets(t *testing.T) {
 	check(t, tcp.Delete(ctx, "b", meta.DeleteOptions{}))
 	verify(0)
 }
+
+func TestTLSRoutePassthrough(t *testing.T) {
+	r, add := transportFixture(t)
+	ctx := t.Context()
+	for name, host := range map[string]string{"a": "one.example.org", "b": "two.example.org", "c": "*.example.org"} {
+		spec := transportSpec("office", 443)
+		delete(spec["parentRefs"].([]any)[0].(object), "port")
+		spec["hostnames"] = []any{host}
+		add(tlsRoutes, "TLSRoute", name, spec)
+	}
+	add(tcpRoutes, "TCPRoute", "raw", transportSpec("overlap", 443))
+	_, err := r.Reconcile(ctx)
+	check(t, err)
+	snap, err := r.cache.GetSnapshot("node")
+	check(t, err)
+	if len(snap.GetResources(xds.ListenerType)) != 1 || len(snap.GetResources(xds.SecretType)) != 0 {
+		t.Fatal("expected one TLS socket without local keys")
+	}
+	for g, name := range map[schema.GroupVersionResource]string{tlsRoutes: "c", tcpRoutes: "raw"} {
+		route, err := r.client.Resource(g).Namespace("apps").Get(ctx, name, meta.GetOptions{})
+		check(t, err)
+		checkRejected(t, route, "PortConflict")
+	}
+	dns, err := r.client.Resource(bindings).List(ctx, meta.ListOptions{})
+	check(t, err)
+	if len(dns.Items) != 2 {
+		t.Fatal(dns.Items)
+	}
+	certs, err := r.client.Resource(certificates).Namespace(ns).List(ctx, meta.ListOptions{})
+	check(t, err)
+	if len(certs.Items) != 0 {
+		t.Fatal("passthrough requested a certificate")
+	}
+}
