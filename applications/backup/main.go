@@ -134,6 +134,11 @@ func (c reconciler) sync(ctx context.Context, r resource, o *object) (base.Resul
 	if !reflect.DeepEqual(old, next) {
 		o.Object["status"] = next
 		_, err = c.api(r).UpdateStatus(ctx, o, meta.UpdateOptions{})
+		// Persist failure before stopping the worker so a restart cannot
+		// recreate the Job against a different claim.
+		if err == nil && r == backups && (reason == "SourceChanged" || reason == "SourceApprovalConflict") {
+			_, err = c.removeWorker(ctx, o, field(o, "status", "jobName"))
+		}
 		return base.Result{State: base.Pending}, err
 	}
 	switch phase {
@@ -149,6 +154,7 @@ func (c reconciler) sync(ctx context.Context, r resource, o *object) (base.Resul
 func status(phase, reason string) fields { return fields{"phase": phase, "reason": reason} }
 
 func (c reconciler) observe(ctx context.Context, r resource, o *object, old fields) (fields, error) {
+	var inputs map[string]string
 	repo := o
 	claimName := field(o, "spec", "destination")
 	if r != repos {
@@ -167,10 +173,11 @@ func (c reconciler) observe(ctx context.Context, r resource, o *object, old fiel
 		}
 		if r == backups {
 			claimName = field(o, "spec", "source")
-			state, err := c.checkSource(ctx, claimName)
+			uid, state, err := c.checkSource(ctx, claimName)
 			if state != nil || err != nil {
 				return state, err
 			}
+			inputs = map[string]string{sourceUID: uid}
 		}
 		repo, err = c.api(repos).Get(ctx, field(o, "spec", "repository"), meta.GetOptions{})
 		if apierrors.IsNotFound(err) {
@@ -186,7 +193,6 @@ func (c reconciler) observe(ctx context.Context, r resource, o *object, old fiel
 	if !config.ValidEndpoint(field(repo, "spec", "url")) {
 		return status("Failed", "InvalidRepository"), nil
 	}
-	var inputs map[string]string
 	name := backupJobName(o)
 	if r == restores {
 		uid, reason, err := c.checkDestination(ctx, claimName)

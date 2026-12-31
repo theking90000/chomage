@@ -75,6 +75,7 @@ func TestLifecycle(t *testing.T) {
 	check := probeJob(t, c, repo)
 	finish(check, report{Reason: "Completed", RepositoryID: testID}, false)
 	pvc := request("PersistentVolumeClaim", "library", fields{"volumeName": "photos"})
+	pvc.SetUID("library-original")
 	pvc.SetAPIVersion("v1")
 	pvc.Object["status"] = fields{"phase": "Bound"}
 	create(volumes, pvc)
@@ -88,7 +89,7 @@ func TestLifecycle(t *testing.T) {
 			identity = v.(fields)["value"].(string)
 		}
 	}
-	if identity != "test/library" {
+	if job.GetAnnotations()[sourceUID] != "library-original" || identity != "test/library" {
 		t.Fatal(identity)
 	}
 	source := spec["volumes"].([]any)[2].(fields)["persistentVolumeClaim"].(fields)
