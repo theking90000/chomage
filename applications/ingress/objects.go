@@ -25,6 +25,8 @@ type pass struct {
 	changed     bool
 	retry       error // Non-routing API errors reported after publishing the snapshot.
 	wanted      map[schema.GroupVersionResource]map[string]bool
+
+	pendingPorts map[string]map[uint32]bool // Desired ports on machines awaiting Envoy ACKs.
 }
 
 func (p *pass) api(g schema.GroupVersionResource) dynamic.ResourceInterface {
@@ -91,6 +93,15 @@ func (p *pass) prune(g schema.GroupVersionResource) error {
 	for _, item := range list.Items {
 		if !meta.IsControlledBy(&item, p.role) || item.GetLabels()[owner] != "true" || p.wanted[g][item.GetName()] || item.GetDeletionTimestamp() != nil {
 			continue
+		}
+		if g == firewallRules && len(p.pendingPorts) > 0 {
+			keep, err := p.restrictPending(&item)
+			if err != nil {
+				return err
+			}
+			if keep {
+				continue
+			}
 		}
 		uid, version := item.GetUID(), item.GetResourceVersion()
 		if err := api.Delete(p, item.GetName(), meta.DeleteOptions{Preconditions: &meta.Preconditions{UID: &uid, ResourceVersion: &version}}); err != nil {

@@ -20,7 +20,11 @@ By default, Ingress uses `firewallSources: ["0.0.0.0/0"]` to allow public
 HTTP and, when configured, HTTPS on all IPv4 addresses of each serving
 machine. Set `spec.values.firewallSources` on the Ingress Package to
 narrower IPv4 CIDRs for private access or `[]` to withdraw automatic
-rules. The operator owns Talos access and cleanup. See the
+rules. Ingress waits for Envoy on each machine to acknowledge the current
+snapshot before opening new ports or widening source access. Pending or
+disconnected proxies keep only existing ports still requested. Withdrawals
+do not wait for acknowledgement. Reserve each port on all machine addresses,
+since Envoy may listen on only a subset. The operator owns Talos access and cleanup. See the
 [setup and verification guide](../../docs/applications/ingress/README.md#allow-traffic-on-talos).
 
 ## Expose a Service
