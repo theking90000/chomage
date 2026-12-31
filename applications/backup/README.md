@@ -21,6 +21,5 @@ For a cluster test use a disposable cluster and repository. Follow the
 guide with two filesystem claims. Verify restored checksums, a refusal to
 restore over existing files, and no new Job after restarting the controller.
 Rotate the Credential and verify that the repository check runs again.
-Submit two successive Backups for a disposable, unclaimed PV with `Retain`.
-Check that the temporary claim disappears and the PV becomes available
-again after both successful and failed Jobs.
+Submit a Backup for an unbound PVC. Check for Failed with ClaimNotBound
+and confirm that no worker Job or temporary claim appears.

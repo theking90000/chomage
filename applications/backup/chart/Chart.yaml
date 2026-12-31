@@ -1,4 +1,4 @@
 apiVersion: v2
 name: backup
-description: Restic backups of filesystem PVs and restores into empty PVCs
+description: Restic backups of filesystem PVCs and restores into empty PVCs
 version: 0.1.0

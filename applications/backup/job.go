@@ -20,8 +20,28 @@ const destinationUID = "backup.chomage.dev/destination-uid"
 const restoreLabel = "backup.chomage.dev/restore-uid"
 const jobLabel = "backup.chomage.dev/worker"
 
+func backupJobName(o *object) string { return "backup-" + string(o.GetUID()) }
+
+// A backup must never trigger provisioning of an empty volume.
+func (c reconciler) checkSource(ctx context.Context, name string) (fields, error) {
+	claim, err := c.api(volumes).Get(ctx, name, meta.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return status("Failed", "ClaimMissing"), nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if claim.GetDeletionTimestamp() != nil || field(claim, "spec", "volumeMode") == "Block" || field(claim, "status", "phase") == "Lost" {
+		return status("Failed", "ClaimUnavailable"), nil
+	}
+	if field(claim, "status", "phase") != "Bound" || field(claim, "spec", "volumeName") == "" {
+		return status("Failed", "ClaimNotBound"), nil
+	}
+	return nil, nil
+}
+
 func (c reconciler) findWorker(ctx context.Context, o *object) (*object, error) {
-	name := tempName(o)
+	name := backupJobName(o)
 	if o.GetKind() == "Restore" {
 		name = field(o, "status", "jobName")
 		if name == "" {
