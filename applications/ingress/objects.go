@@ -95,20 +95,30 @@ func (p *pass) prune(g schema.GroupVersionResource) error {
 			continue
 		}
 		if g == firewallRules && len(p.pendingPorts) > 0 {
-			keep, err := p.restrictPending(&item)
-			if err != nil {
-				return err
-			}
-			if keep {
-				continue
+			node, _, _ := u.NestedString(item.Object, "spec", "machine")
+			if open, ok := p.pendingPorts[node]; ok {
+				keep, err := p.narrowRule(&item, open)
+				if err != nil {
+					return err
+				}
+				if keep {
+					continue
+				}
 			}
 		}
-		uid, version := item.GetUID(), item.GetResourceVersion()
-		if err := api.Delete(p, item.GetName(), meta.DeleteOptions{Preconditions: &meta.Preconditions{UID: &uid, ResourceVersion: &version}}); err != nil {
+		if err := p.remove(api, &item); err != nil {
 			return err
 		}
-		p.changed = true
 	}
+	return nil
+}
+
+func (p *pass) remove(api dynamic.ResourceInterface, item *u.Unstructured) error {
+	uid, version := item.GetUID(), item.GetResourceVersion()
+	if err := api.Delete(p, item.GetName(), meta.DeleteOptions{Preconditions: &meta.Preconditions{UID: &uid, ResourceVersion: &version}}); err != nil {
+		return err
+	}
+	p.changed = true
 	return nil
 }
 

@@ -72,6 +72,11 @@ func (a *attachment) report(p *pass) error {
 
 func (p *pass) ordered(resource schema.GroupVersionResource) ([]u.Unstructured, error) {
 	list, err := p.api(resource).List(p, meta.ListOptions{})
+	// Upgrades may install route CRDs independently. A failed read of an
+	// existing API must still abort the pass before snapshots are replaced.
+	if apierrors.IsNotFound(err) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -342,7 +347,7 @@ func (p *pass) run() (base.Result, error) {
 	if len(p.firewallSources) == 0 {
 		p.retry = p.prune(firewallRules)
 	} else {
-		p.retry = p.syncFirewallSources()
+		p.retry = p.narrowFirewall()
 	}
 	list, err := p.api(edges).List(p, meta.ListOptions{})
 	if err != nil {
