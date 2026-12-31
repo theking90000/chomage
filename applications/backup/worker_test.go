@@ -73,6 +73,7 @@ func TestResticRoundTrip(t *testing.T) {
 }
 
 func TestIncompleteSnapshot(t *testing.T) {
+	t.Setenv("BACKUP_OPTIONS", `{"retention":{"last":1}}`)
 	t.Setenv("BACKUP_VOLUME", "photos/library-disk")
 	dir := t.TempDir()
 	t.Setenv("PATH", dir)
@@ -85,7 +86,7 @@ exit 3
 		t.Fatal(err)
 	}
 	r := execute("Backup", "", "uid", dir, nil)
-	if r.Reason != "IncompleteSnapshot" || r.BytesProcessed != 12 || r.ExitCode != 3 || len(r.Warnings) != 1 || !strings.Contains(r.Warnings[0], "Permission denied") || strings.Contains(r.Warnings[0], "private") {
+	if r.Retention != nil || r.Reason != "IncompleteSnapshot" || r.BytesProcessed != 12 || r.ExitCode != 3 || len(r.Warnings) != 1 || !strings.Contains(r.Warnings[0], "Permission denied") || strings.Contains(r.Warnings[0], "private") {
 		t.Fatal(r)
 	}
 }

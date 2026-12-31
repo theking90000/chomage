@@ -182,6 +182,12 @@ func (c reconciler) newJob(name string, o, repo *object, secret, claimName strin
 		ro := o.GetKind() == "Backup"
 		container.SecurityContext.Capabilities.Add = []core.Capability{"DAC_OVERRIDE"}
 		if ro {
+			raw, err := json.Marshal(o.Object["spec"])
+			if err != nil {
+				return nil, err
+			}
+			// Escape kubelet variable expansion in user-supplied patterns.
+			container.Env = append(container.Env, core.EnvVar{Name: "BACKUP_OPTIONS", Value: strings.ReplaceAll(string(raw), "$", "$$")})
 			volume := o.GetNamespace() + "/" + field(o, "spec", "source")
 			container.Env = append(container.Env, core.EnvVar{Name: "BACKUP_VOLUME", Value: volume})
 		} else {
@@ -366,6 +372,13 @@ func (c reconciler) jobStatus(ctx context.Context, o, live *object, old fields) 
 		s["filesProcessed"] = r.FilesProcessed
 		if o.GetKind() == "Backup" {
 			s["bytesAdded"] = r.BytesAdded
+			if result := r.Retention; result != nil && s["phase"] == "Succeeded" {
+				retention := fields{"phase": result.Phase, "reason": result.Reason}
+				if result.ExitCode != nil {
+					retention["exitCode"] = int64(*result.ExitCode)
+				}
+				s["retention"] = retention
+			}
 		}
 	}
 	if len(r.Warnings) > 0 {

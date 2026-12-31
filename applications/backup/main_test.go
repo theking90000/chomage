@@ -114,6 +114,24 @@ func TestLifecycle(t *testing.T) {
 	if err := c.api(jobs).Delete(ctx, job.GetName(), meta.DeleteOptions{}); err != nil {
 		t.Fatal(err)
 	}
+	create(backups, request("Backup", "scheduled", fields{"repository": "primary", "source": "photos", "retention": fields{"daily": int64(7)}}))
+	pass()
+	scheduled := get(jobs, "backup-scheduled")
+	data, _ := json.Marshal(scheduled.Object["spec"])
+	if !strings.Contains(string(data), "BACKUP_OPTIONS") || !strings.Contains(string(data), "daily") {
+		t.Fatal(string(data))
+	}
+	finish(scheduled, report{Reason: "Completed", Snapshot: snap, Retention: &retentionResult{Phase: "Failed", Reason: "RepositoryLocked", ExitCode: new(11)}}, false)
+	// The fake API assigns the Job UID only in finish. Reobserve it after restart.
+	requestAfterRestart := get(backups, "scheduled")
+	delete(requestAfterRestart.Object, "status")
+	update(backups, requestAfterRestart)
+	pass()
+	resultStatus := get(backups, "scheduled").Object["status"].(fields)
+	retention, _ := resultStatus["retention"].(fields)
+	if resultStatus["phase"] != "Succeeded" || resultStatus["snapshot"] != snap || retention["phase"] != "Failed" || retention["reason"] != "RepositoryLocked" || retention["exitCode"] != int64(11) {
+		t.Fatal(resultStatus)
+	}
 	destination := request("PersistentVolumeClaim", "recovered", fields{})
 	destination.SetAPIVersion("v1")
 	destination.SetUID("claim-uid")

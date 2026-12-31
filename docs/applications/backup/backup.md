@@ -92,3 +92,53 @@ one request. Kubernetes UIDs still protect live volume operations.
 Reusing a namespace and PV name in the same repository continues the same
 history, even across clusters. Use separate repositories for unrelated data
 with identical names. Existing snapshots keep their original metadata.
+
+## Optional filters, tags and retention
+
+Apply the updated Backup CRD and upgrade the controller and worker before
+creating requests with these fields. Older schemas may silently drop options.
+
+```yaml
+apiVersion: backup.chomage.dev/v1
+kind: Backup
+metadata:
+  name: library-nightly-001
+  namespace: photos
+spec:
+  repository: primary
+  source: library-disk
+  tags: [nightly]
+  exclude: ["*.tmp"]
+  excludeIfPresent: [".skip-backup"]
+  excludeCaches: true
+  retention:
+    last: 3
+    hourly: 24
+    daily: 7
+    weekly: 4
+    monthly: 12
+    yearly: 3
+    within: 48h
+```
+
+All additional fields are optional. Each exclude pattern or marker becomes
+one Restic argument. Cache exclusion uses CACHEDIR.TAG. Test filters before
+enabling retention. Custom tags reserve the prefixes `backup-` and `chomage-`.
+
+Omit retention to keep a snapshot outside automatic cleanup. With at least
+one positive rule, the worker tags the snapshot `chomage-retained` and runs
+`restic forget` only after a successful backup with a full snapshot ID.
+Rules combine by union. Counts use Restic calendar buckets. The within
+window uses years, months, days and hours in order (for example 1m7d12h).
+The current request tag is always kept. No prune runs.
+
+**Deletion scope** covers every opted-in snapshot for this host and volume
+tag in the repository, including earlier requests with different custom
+tags, filters or retention settings. Use a consistent policy per volume.
+Incomplete snapshots may also carry these tags. A failed backup never
+triggers forget. Manual requests without retention and legacy snapshots
+are excluded.
+
+Check `status.retention.phase`, `reason` and the optional `exitCode`.
+A failed forget leaves `status.phase: Succeeded` and the snapshot ID intact.
+An absent retention report gives no confirmation that cleanup ran.
