@@ -68,7 +68,9 @@ endpoints on the receiving node. Schedule the workload independently.
 ## Expose a TCP or UDP Service
 
 Install the bundled v1 CRDs before upgrading an existing release. Helm
-skips CRD installation during upgrades. Grant route write access only to
+skips CRD installation during upgrades. A missing route API only disables
+that route kind. Temporary list failures preserve the last snapshot.
+Revoking a Service grant also restricts firewall rules during Edge outages. Grant route write access only to
 trusted operators. An automatic firewall rule exposes a port on every
 IPv4 address of the machine, even where another process is listening.
 
