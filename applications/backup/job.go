@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 )
 
+const sourceUID = "backup.chomage.dev/source-uid"
 const destinationUID = "backup.chomage.dev/destination-uid"
 const restoreLabel = "backup.chomage.dev/restore-uid"
 const jobLabel = "backup.chomage.dev/worker"
@@ -23,21 +25,21 @@ const jobLabel = "backup.chomage.dev/worker"
 func backupJobName(o *object) string { return "backup-" + string(o.GetUID()) }
 
 // A backup must never trigger provisioning of an empty volume.
-func (c reconciler) checkSource(ctx context.Context, name string) (fields, error) {
+func (c reconciler) checkSource(ctx context.Context, name string) (string, fields, error) {
 	claim, err := c.api(volumes).Get(ctx, name, meta.GetOptions{})
 	if apierrors.IsNotFound(err) {
-		return status("Failed", "ClaimMissing"), nil
+		return "", status("Failed", "ClaimMissing"), nil
 	}
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
-	if claim.GetDeletionTimestamp() != nil || field(claim, "spec", "volumeMode") == "Block" || field(claim, "status", "phase") == "Lost" {
-		return status("Failed", "ClaimUnavailable"), nil
+	if claim.GetUID() == "" || claim.GetDeletionTimestamp() != nil || field(claim, "spec", "volumeMode") == "Block" || field(claim, "status", "phase") == "Lost" {
+		return "", status("Failed", "ClaimUnavailable"), nil
 	}
 	if field(claim, "status", "phase") != "Bound" || field(claim, "spec", "volumeName") == "" {
-		return status("Failed", "ClaimNotBound"), nil
+		return "", status("Failed", "ClaimNotBound"), nil
 	}
-	return nil, nil
+	return string(claim.GetUID()), nil, nil
 }
 
 func (c reconciler) findWorker(ctx context.Context, o *object) (*object, error) {
@@ -208,6 +210,12 @@ func (c reconciler) newJob(name string, o, repo *object, secret, claimName strin
 			}
 			// Escape kubelet variable expansion in user-supplied patterns.
 			container.Env = append(container.Env, core.EnvVar{Name: "BACKUP_OPTIONS", Value: strings.ReplaceAll(string(raw), "$", "$$")})
+			// Require a controller check after scheduling, when Kubernetes
+			// protects the claim from deletion for this Pod.
+			container.Env = append(container.Env,
+				core.EnvVar{Name: "POD_UID", ValueFrom: &core.EnvVarSource{FieldRef: &core.ObjectFieldSelector{FieldPath: "metadata.uid"}}},
+				core.EnvVar{Name: "APPROVED_POD_UID", ValueFrom: &core.EnvVarSource{SecretKeyRef: &core.SecretKeySelector{LocalObjectReference: core.LocalObjectReference{Name: name + "-source"}, Key: "podUID"}}},
+			)
 			volume := o.GetNamespace() + "/" + field(o, "spec", "source")
 			container.Env = append(container.Env, core.EnvVar{Name: "BACKUP_VOLUME", Value: volume})
 		} else {
@@ -299,6 +307,18 @@ func (c reconciler) jobStatus(ctx context.Context, o, live *object, old fields) 
 	if err != nil {
 		return nil, err
 	}
+	// List Pods before checking the PVC so a newly scheduled Pod can
+	// never receive approval based on an earlier observation.
+	if o.GetKind() == "Backup" {
+		uid, invalid, err := c.checkSource(ctx, field(o, "spec", "source"))
+		if err != nil {
+			return nil, err
+		}
+		if invalid != nil || uid != live.GetAnnotations()[sourceUID] {
+			s["phase"], s["reason"] = "Failed", "SourceChanged"
+			return s, nil
+		}
+	}
 	var term *core.ContainerStateTerminated
 	for _, p := range list.Items {
 		if !meta.IsControlledBy(&p, live) {
@@ -309,6 +329,16 @@ func (c reconciler) jobStatus(ctx context.Context, o, live *object, old fields) 
 			return nil, err
 		}
 		s["podName"] = pod.Name
+		if o.GetKind() == "Backup" && finished == nil && pod.Spec.NodeName != "" && pod.DeletionTimestamp == nil && pod.Status.Phase == core.PodPending {
+			approved, err := c.approveSource(ctx, live, pod)
+			if err != nil {
+				return nil, err
+			}
+			if !approved {
+				s["phase"], s["reason"] = "Failed", "SourceApprovalConflict"
+				return s, nil
+			}
+		}
 		for _, cond := range pod.Status.Conditions {
 			if cond.Type == core.PodScheduled && cond.Status == core.ConditionFalse {
 				s["reason"] = cond.Reason
@@ -409,4 +439,27 @@ func (c reconciler) jobStatus(ctx context.Context, o, live *object, old fields) 
 		s["warnings"] = warnings
 	}
 	return s, nil
+}
+
+// A Job-owned Secret gates container startup without granting the worker
+// API access. A replacement Pod cannot reuse an earlier Pod's approval.
+func (c reconciler) approveSource(ctx context.Context, job *object, pod core.Pod) (bool, error) {
+	name := job.GetName() + "-source"
+	uid := base64.StdEncoding.EncodeToString([]byte(pod.UID))
+	current, err := c.api(secrets).Get(ctx, name, meta.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		approval := &object{}
+		approval.SetAPIVersion("v1")
+		approval.SetKind("Secret")
+		approval.SetNamespace(c.namespace)
+		approval.SetName(name)
+		approval.SetOwnerReferences([]meta.OwnerReference{owner(job)})
+		approval.Object["immutable"] = true
+		approval.Object["data"] = fields{"podUID": uid}
+		current, err = c.api(secrets).Create(ctx, approval, meta.CreateOptions{})
+	}
+	if err != nil {
+		return false, err
+	}
+	return meta.IsControlledBy(current, job) && current.GetDeletionTimestamp() == nil && field(current, "data", "podUID") == uid, nil
 }

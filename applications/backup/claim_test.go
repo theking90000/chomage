@@ -120,3 +120,107 @@ func TestSourceEligibility(t *testing.T) {
 		})
 	}
 }
+
+func TestBackupSourceChanged(t *testing.T) {
+	for _, scenario := range []string{"replaced", "deleted", "terminating", "unbound", "missing-annotation"} {
+		t.Run(scenario, func(t *testing.T) {
+			ctx := t.Context()
+			client := fake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[resource]string{pods: "PodList"})
+			c := reconciler{client, "test", "image"}
+			o := request("Backup", "copy", fields{"source": "data", "repository": "primary"})
+			job := request("Job", backupJobName(o), fields{})
+			job.SetAPIVersion("batch/v1")
+			job.SetOwnerReferences([]meta.OwnerReference{owner(o)})
+			job.SetAnnotations(map[string]string{sourceUID: "original"})
+			if scenario == "missing-annotation" {
+				job.SetAnnotations(nil)
+			}
+			pvc := request("PersistentVolumeClaim", "data", fields{"volumeName": "disk"})
+			pvc.SetAPIVersion("v1")
+			pvc.SetUID("original")
+			pvc.Object["status"] = fields{"phase": "Bound"}
+			switch scenario {
+			case "replaced":
+				pvc.SetUID("replacement")
+			case "terminating":
+				now := meta.Now()
+				pvc.SetDeletionTimestamp(&now)
+			case "unbound":
+				pvc.Object["status"] = fields{"phase": "Pending"}
+			}
+			for r, obj := range map[resource]*object{backups: o, jobs: job, volumes: pvc} {
+				if r == volumes && scenario == "deleted" {
+					continue
+				}
+				if _, err := c.api(r).Create(ctx, obj, meta.CreateOptions{}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// Recover a Job created before the first status update.
+			if _, err := c.sync(ctx, backups, o); err != nil {
+				t.Fatal(err)
+			}
+			saved, err := c.api(backups).Get(ctx, o.GetName(), meta.GetOptions{})
+			if err != nil || field(saved, "status", "phase") != "Failed" || field(saved, "status", "reason") != "SourceChanged" {
+				t.Fatal(saved, err)
+			}
+			if live, err := c.findWorker(ctx, saved); err != nil || live != nil {
+				t.Fatal(live, err)
+			}
+			if _, err := c.sync(ctx, backups, saved); err != nil || field(saved, "status", "cleanup") != "Complete" {
+				t.Fatal(saved, err)
+			}
+		})
+	}
+}
+
+func TestScheduledSourceApproval(t *testing.T) {
+	ctx := t.Context()
+	client := fake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[resource]string{pods: "PodList"})
+	c := reconciler{client, "test", "image"}
+	o := request("Backup", "copy", fields{"source": "data"})
+	job := request("Job", backupJobName(o), fields{})
+	job.SetAPIVersion("batch/v1")
+	job.SetOwnerReferences([]meta.OwnerReference{owner(o)})
+	job.SetAnnotations(map[string]string{sourceUID: "original"})
+	claim := request("PersistentVolumeClaim", "data", fields{"volumeName": "disk"})
+	claim.SetAPIVersion("v1")
+	claim.SetUID("original")
+	claim.Object["status"] = fields{"phase": "Bound"}
+	pod := request("Pod", "worker", fields{})
+	pod.SetAPIVersion("v1")
+	pod.SetOwnerReferences([]meta.OwnerReference{owner(job)})
+	pod.SetLabels(map[string]string{"batch.kubernetes.io/job-name": job.GetName()})
+	pod.Object["status"] = fields{"phase": "Pending"}
+	for r, obj := range map[resource]*object{volumes: claim, pods: pod} {
+		if _, err := c.api(r).Create(ctx, obj, meta.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	observe := func() {
+		t.Helper()
+		if _, err := c.jobStatus(ctx, o, job, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	observe()
+	if _, err := c.api(secrets).Get(ctx, "backup-copy-source", meta.GetOptions{}); err == nil {
+		t.Fatal("approved before scheduling")
+	}
+	pod.Object["spec"] = fields{"nodeName": "node"}
+	if _, err := c.api(pods).Update(ctx, pod, meta.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	observe()
+	observe()
+	approval, err := c.api(secrets).Get(ctx, "backup-copy-source", meta.GetOptions{})
+	if err != nil || !meta.IsControlledBy(approval, job) || field(approval, "data", "podUID") != "d29ya2Vy" {
+		t.Fatal(approval, err)
+	}
+	t.Setenv("OPERATION", "Backup")
+	t.Setenv("POD_UID", "different")
+	t.Setenv("APPROVED_POD_UID", "worker")
+	if r := runWorker(); r.Reason != "SourceChanged" {
+		t.Fatal(r)
+	}
+}

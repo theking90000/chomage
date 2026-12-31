@@ -41,6 +41,11 @@ func worker() int {
 }
 
 func runWorker() report {
+	if os.Getenv("OPERATION") == "Backup" {
+		if uid := os.Getenv("POD_UID"); uid == "" || uid != os.Getenv("APPROVED_POD_UID") {
+			return report{Reason: "SourceChanged"}
+		}
+	}
 	repo := os.Getenv("REPOSITORY")
 	if !config.ValidEndpoint(repo) {
 		return report{Reason: "InvalidRepository"}

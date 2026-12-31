@@ -35,6 +35,16 @@ before worker creation. No PV or PVC is modified.
 | `ClaimMissing` | Check the PVC name and namespace. |
 | `ClaimNotBound` | Wait for binding. With delayed binding, start the workload first. |
 | `ClaimUnavailable` | Check for deletion, a lost claim or block mode. |
+| `SourceChanged` | Check whether the PVC was replaced or became unavailable during the Job. |
+| `SourceApprovalConflict` | Check for a replacement Pod or a conflicting Job approval Secret. |
+
+The Job records the PVC UID in a Kubernetes annotation. After scheduling,
+the controller rechecks the claim and creates a Job-owned Secret containing
+only the approved Pod UID. The Pod can briefly report
+`CreateContainerConfigError` while waiting for this Secret.
+A replacement Pod cannot reuse that approval. The controller checks the
+source again during reconciliation and stops the Job on a mismatch.
+The PVC UID never enters the Restic snapshot identity.
 
 Create a new Backup after fixing the source. Keep the claim in place
 until the Job finishes and `status.cleanup` reaches `Complete`.
