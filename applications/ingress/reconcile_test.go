@@ -142,6 +142,8 @@ func testRevocationDuringOutage(t *testing.T, routeFailure bool) {
 	}
 	http := []any{int64(80)}
 	both := []any{int64(80), int64(443)}
+	acknowledge(t, &r, "storage", "vps")
+	run()
 	verifyRules(map[string][]any{"storage": http, "vps": http})
 	delete(missing, "dnsbindings")
 	run()
@@ -168,6 +170,8 @@ func testRevocationDuringOutage(t *testing.T, routeFailure bool) {
 	run()
 	verify("storage", 2, 2, 2)
 	verify("vps", 2, 1, 1)
+	acknowledge(t, &r, "storage", "vps")
+	run()
 	verifyRules(map[string][]any{"storage": both, "vps": both})
 	for _, g := range []schema.GroupVersionResource{bindings, certificates} {
 		items, err := (&pass{reconciler: &r}).api(g).List(ctx, meta.ListOptions{})
@@ -254,6 +258,8 @@ func testRevocationDuringOutage(t *testing.T, routeFailure bool) {
 	}
 	verify("vps", 0, 0, 0)
 	verify("storage", 2, 1, 1)
+	acknowledge(t, &r, "storage")
+	run()
 	verifyRules(map[string][]any{"storage": both})
 
 	// Program every resolved address.
@@ -269,6 +275,8 @@ func testRevocationDuringOutage(t *testing.T, routeFailure bool) {
 	edge.Object["status"] = object{"members": observations}
 	_, err = c.Resource(edges).Update(ctx, edge, meta.UpdateOptions{})
 	check(t, err)
+	run()
+	acknowledge(t, &r, "node-1", "node-2")
 	run()
 	verify("node-17", 2, 1, 1)
 	r.firewallSources = []any{"10.0.0.0/8"}
