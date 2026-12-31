@@ -39,7 +39,7 @@ func ingressRole() *u.Unstructured {
 
 func client() *fake.FakeDynamicClient {
 	return fake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
-		firewallRules: "FirewallRuleList", edges: "EdgeList", roles: "ClusterRoleList", routes: "HTTPRouteList", services: "ServiceList", endpoints: "EndpointSliceList", grants: "ReferenceGrantList", certificates: "CertificateList", bindings: "DNSBindingList", secrets: "SecretList",
+		firewallRules: "FirewallRuleList", edges: "EdgeList", roles: "ClusterRoleList", routes: "HTTPRouteList", tcpRoutes: "TCPRouteList", udpRoutes: "UDPRouteList", services: "ServiceList", endpoints: "EndpointSliceList", grants: "ReferenceGrantList", certificates: "CertificateList", bindings: "DNSBindingList", secrets: "SecretList",
 	}, ingressRole())
 }
 

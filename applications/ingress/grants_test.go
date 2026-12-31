@@ -33,7 +33,7 @@ func TestSharedGrantObservation(t *testing.T) {
 		}
 		return false, nil, nil
 	})
-	ref := serviceRef{"apps", "shared", "web"}
+	ref := serviceRef{"HTTPRoute", "apps", "shared", "web"}
 	failed := r.newPass(ctx)
 	if err := failed.authorizeService(ref); !apierrors.IsServiceUnavailable(err) {
 		t.Fatalf("expected unavailable grant list, got %v", err)
@@ -46,9 +46,9 @@ func TestSharedGrantObservation(t *testing.T) {
 	check(t, p.discoverCertificates().err)
 	check(t, api.Delete(ctx, "allow", meta.DeleteOptions{}))
 	for i := range 16 {
-		check(t, p.authorizeService(serviceRef{"apps", "shared", gw.ObjectName(fmt.Sprintf("api-%d", i))}))
+		check(t, p.authorizeService(serviceRef{"HTTPRoute", "apps", "shared", gw.ObjectName(fmt.Sprintf("api-%d", i))}))
 	}
-	if err := p.authorizeService(serviceRef{"apps", "other", "web"}); !errors.Is(err, errRefNotPermitted) {
+	if err := p.authorizeService(serviceRef{"HTTPRoute", "apps", "other", "web"}); !errors.Is(err, errRefNotPermitted) {
 		t.Fatalf("grant crossed namespaces: %v", err)
 	}
 	if reads != 2 {

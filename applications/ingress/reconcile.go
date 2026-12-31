@@ -21,6 +21,7 @@ import (
 )
 
 type attachment struct {
+	resource                                   schema.GroupVersionResource
 	item                                       *u.Unstructured
 	route                                      gw.HTTPRoute
 	parent                                     object
@@ -50,6 +51,9 @@ func (a *attachment) report(p *pass) error {
 			{"Programmed", "Programmed", a.pending},
 			{"DNSReady", "Ready", a.dnsIssue}, {"TLSReady", "Ready", a.tlsIssue},
 		} {
+			if a.resource != routes && (c.kind == "DNSReady" || c.kind == "TLSReady") {
+				continue
+			}
 			list = append(list, conditions(a.item, old, c.kind, cmp.Or(c.issue, c.success), c.issue == ""))
 			if a.rejected != "" {
 				break
@@ -63,11 +67,11 @@ func (a *attachment) report(p *pass) error {
 	if keep == nil {
 		keep = []any{}
 	}
-	return p.status(routes, a.item, object{"parents": keep})
+	return p.status(a.resource, a.item, object{"parents": keep})
 }
 
-func (p *pass) attachments() ([]*attachment, error) {
-	list, err := p.api(routes).List(p, meta.ListOptions{})
+func (p *pass) ordered(resource schema.GroupVersionResource) ([]u.Unstructured, error) {
+	list, err := p.api(resource).List(p, meta.ListOptions{})
 	if err != nil {
 		return nil, err
 	}
@@ -75,31 +79,47 @@ func (p *pass) attachments() ([]*attachment, error) {
 	slices.SortFunc(list.Items, func(a, b u.Unstructured) int {
 		return cmp.Or(a.GetCreationTimestamp().Time.Compare(b.GetCreationTimestamp().Time), cmp.Compare(a.GetNamespace()+"/"+a.GetName(), b.GetNamespace()+"/"+b.GetName()))
 	})
+	return list.Items, nil
+}
+
+func (a *attachment) selectEdge(refs []gw.ParentReference) error {
+	for _, ref := range refs {
+		if ptr.Deref(ref.Group, "") != "edge.chomage.dev" || ptr.Deref(ref.Kind, "") != "Edge" {
+			continue
+		}
+		a.edge = string(ref.Name)
+		a.port = int32(ptr.Deref(ref.Port, 0))
+		if len(refs) != 1 || ref.SectionName != nil || ref.Namespace != nil {
+			a.rejected = "UnsupportedValue"
+		}
+		var err error
+		a.parent, err = convert.ToUnstructured(&ref)
+		return err
+	}
+	return nil
+}
+
+func (p *pass) attachments() ([]*attachment, error) {
+	items, err := p.ordered(routes)
+	if err != nil {
+		return nil, err
+	}
 	var result []*attachment
-	for i := range list.Items {
-		a := &attachment{item: &list.Items[i]}
+	for i := range items {
+		a := &attachment{item: &items[i], resource: routes}
 		if err := convert.FromUnstructured(a.item.Object, &a.route); err != nil {
 			return nil, err
 		}
 		result = append(result, a)
-		refs := a.route.Spec.ParentRefs
-		for _, ref := range refs {
-			if ptr.Deref(ref.Group, "") != "edge.chomage.dev" || ptr.Deref(ref.Kind, "") != "Edge" {
-				continue
-			}
-			a.edge = string(ref.Name)
-			a.parent, err = convert.ToUnstructured(&ref)
-			if err != nil {
-				return nil, err
-			}
-			a.port = int32(ptr.Deref(ref.Port, 80))
-			if len(refs) != 1 || ref.SectionName != nil || ref.Namespace != nil || reservedTCP(a.port) || a.port == 443 || len(a.route.Spec.Hostnames) == 0 || !supported(&a.route) {
-				a.rejected = "UnsupportedValue"
-			}
-			break
+		if err := a.selectEdge(a.route.Spec.ParentRefs); err != nil {
+			return nil, err
 		}
 		if a.parent == nil || a.rejected != "" {
 			continue
+		}
+		a.port = cmp.Or(a.port, 80)
+		if reservedTCP(a.port) || a.port == 443 || len(a.route.Spec.Hostnames) == 0 || !supported(&a.route) {
+			a.rejected = "UnsupportedValue"
 		}
 		for _, key := range []string{"ingress.chomage.dev/dns", "ingress.chomage.dev/https"} {
 			if v, ok := a.route.Annotations[key]; ok && v != "true" && v != "false" {
@@ -391,6 +411,13 @@ func (p *pass) run() (base.Result, error) {
 			}
 		}
 	}
+	for _, resource := range []schema.GroupVersionResource{tcpRoutes, udpRoutes} {
+		extra, err := p.transport(resource, topology, nodes)
+		if err != nil {
+			return blocked, err
+		}
+		attachments = append(attachments, extra...)
+	}
 	if err := p.publish(p, nodes); err != nil {
 		return blocked, err
 	}
@@ -411,7 +438,7 @@ func (p *pass) run() (base.Result, error) {
 					a.pending = "Pending"
 				}
 			}
-			if a.pending != "" && a.https() {
+			if a.pending != "" && a.resource == routes && a.https() {
 				for _, host := range a.route.Spec.Hostnames {
 					p.keepAutomatic(string(host))
 				}

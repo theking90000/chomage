@@ -100,7 +100,7 @@ func (p *pass) firewall(nodes map[string]machine) error {
 		if err != nil {
 			return err
 		}
-		open := map[uint32]bool{}
+		open := map[string]map[uint32]bool{"tcp": {}, "udp": {}}
 		for _, res := range snapshot.GetResources(xds.ListenerType) {
 			socket := res.(*listener.Listener).GetAddress().GetSocketAddress()
 			ip, err := netip.ParseAddr(socket.GetAddress())
@@ -108,23 +108,22 @@ func (p *pass) firewall(nodes map[string]machine) error {
 				return err
 			}
 			if ip.Is4() {
-				open[socket.GetPortValue()] = true
+				open[strings.ToLower(socket.GetProtocol().String())][socket.GetPortValue()] = true
 			}
 		}
-		var ports []any
-		for _, port := range slices.Sorted(maps.Keys(open)) {
-			ports = append(ports, int64(port))
-		}
-		if len(ports) == 0 {
-			continue
-		}
-		_, err = p.ensure(firewallRules, "FirewallRule", name, object{
-			"machine": node, "protocol": "tcp", "ports": ports, "sources": p.firewallSources,
-		})
-		if err != nil {
-			// ensure records the name before writing. A conflict on one
-			// machine must not leave a withdrawn port open on another.
-			failures = errors.Join(failures, err)
+		for _, protocol := range []string{"tcp", "udp"} {
+			for i, chunk := range slices.Collect(slices.Chunk(slices.Sorted(maps.Keys(open[protocol])), 256)) {
+				ruleName := name
+				if protocol != "tcp" || i > 0 {
+					ruleName = hostnameID(fmt.Sprintf("%s/%s/%d", node, protocol, i))
+				}
+				ports := make([]any, len(chunk))
+				for j, port := range chunk {
+					ports[j] = int64(port)
+				}
+				_, err := p.ensure(firewallRules, "FirewallRule", ruleName, object{"machine": node, "protocol": protocol, "ports": ports, "sources": p.firewallSources})
+				failures = errors.Join(failures, err)
+			}
 		}
 	}
 	return errors.Join(failures, p.prune(firewallRules))
