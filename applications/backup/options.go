@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"os/exec"
@@ -22,6 +24,8 @@ type retentionResult struct {
 	Reason   string `json:"reason"`
 	ExitCode *int   `json:"exitCode,omitempty"`
 }
+
+const retentionTag = "chomage-retained-complete"
 
 var tagName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,62}$`)
 var withinDuration = regexp.MustCompile(`^([1-9][0-9]{0,3}y)?([1-9][0-9]{0,3}m)?([1-9][0-9]{0,3}d)?([1-9][0-9]{0,3}h)?$`)
@@ -54,8 +58,7 @@ func backupArgs(volume, uid, raw string) (args, forget []string, ok bool) {
 		if len(opts.Retention) == 0 || uid == "" {
 			return nil, nil, false
 		}
-		args = append(args, "--tag", "chomage-retained")
-		forget = []string{"--no-cache", "forget", "--host", volume, "--tag", tag + ",chomage-retained", "--keep-tag", "backup-" + uid}
+		forget = []string{"--no-cache", "forget", "--host", volume, "--tag", tag + "," + retentionTag, "--keep-tag", "backup-" + uid}
 		for _, key := range []string{"last", "hourly", "daily", "weekly", "monthly", "yearly", "within"} {
 			v, found := opts.Retention[key]
 			if !found {
@@ -83,13 +86,45 @@ func backupArgs(volume, uid, raw string) (args, forget []string, ok bool) {
 	return append(args, "."), forget, true
 }
 
-func runRetention(args, env []string) *retentionResult {
+// Restic may save an incomplete snapshot on exit 3. Enroll only after
+// success. Tagging rewrites the snapshot, so publish its replacement ID.
+func runRetention(r *report, args, env []string) *retentionResult {
+	tag := exec.Command("restic", "--no-cache", "--json", "tag", "--add", retentionTag, r.Snapshot)
+	tag.Env = env
+	data, err := tag.Output()
+	type tagEvent struct {
+		Type string `json:"message_type"`
+		Old  string `json:"old_snapshot_id"`
+		New  string `json:"new_snapshot_id"`
+	}
+	// Restic 0.18.1 may print a lock notice before the JSON events.
+	lines := bufio.NewScanner(bytes.NewReader(data))
+	valid := false
+	for lines.Scan() {
+		var change tagEvent
+		if json.Unmarshal(lines.Bytes(), &change) == nil && change.Type == "changed" && change.Old == r.Snapshot && resticID.MatchString(change.New) && change.New != change.Old {
+			r.Snapshot = change.New
+			valid = true
+			break
+		}
+
+	}
+	if err != nil {
+		return retentionFailure(err)
+	}
+	if !valid {
+		return &retentionResult{Phase: "Failed", Reason: "InvalidTagReport"}
+	}
+
 	cmd := exec.Command("restic", args...)
 	cmd.Env = env
-	err := cmd.Run()
-	if err == nil {
-		return &retentionResult{Phase: "Succeeded", Reason: "Completed", ExitCode: new(0)}
+	if err := cmd.Run(); err != nil {
+		return retentionFailure(err)
 	}
+	return &retentionResult{Phase: "Succeeded", Reason: "Completed", ExitCode: new(0)}
+}
+
+func retentionFailure(err error) *retentionResult {
 	var exit *exec.ExitError
 	if !errors.As(err, &exit) {
 		return &retentionResult{Phase: "Failed", Reason: "WorkerError"}

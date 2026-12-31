@@ -27,6 +27,10 @@ func TestRetentionFailure(t *testing.T) {
 	t.Setenv("BACKUP_VOLUME", "ns/claim")
 	t.Setenv("BACKUP_OPTIONS", `{"retention":{"daily":2}}`)
 	script := `#!/bin/sh
+if [ "$3" = tag ]; then
+ echo '{"message_type":"changed","old_snapshot_id":"` + strings.Repeat("a", 64) + `","new_snapshot_id":"` + strings.Repeat("b", 64) + `"}'
+ exit 0
+fi
 if [ "$2" = forget ]; then exit 11; fi
 echo '{"message_type":"summary","snapshot_id":"` + strings.Repeat("a", 64) + `"}'
 `
@@ -34,7 +38,7 @@ echo '{"message_type":"summary","snapshot_id":"` + strings.Repeat("a", 64) + `"}
 		t.Fatal(err)
 	}
 	r := execute("Backup", "", "id", dir, nil)
-	if r.Reason != "Completed" || r.Retention == nil || r.Retention.Phase != "Failed" || r.Retention.Reason != "RepositoryLocked" || *r.Retention.ExitCode != 11 {
+	if r.Snapshot != strings.Repeat("b", 64) || r.Reason != "Completed" || r.Retention == nil || r.Retention.Phase != "Failed" || r.Retention.Reason != "RepositoryLocked" || *r.Retention.ExitCode != 11 {
 		t.Fatal(r, r.Retention)
 	}
 }
@@ -66,7 +70,31 @@ func TestResticRetentionScope(t *testing.T) {
 	manual := run("ns/claim", "manual", "")
 	other := run("other/claim", "other", opts)
 	run("ns/claim", "old", opts)
-	current := run("ns/claim", "new", opts)
+	first := run("ns/claim", "first", opts)
+	// Restic saves a partial snapshot when a source file is unreadable.
+	// Root can bypass file permissions, so exercise the same selector with
+	// an unmarked snapshot there instead.
+	var partial string
+	if os.Geteuid() != 0 {
+		path := filepath.Join(dir, "unreadable")
+		if err := os.WriteFile(path, []byte("data"), 0000); err != nil {
+			t.Fatal(err)
+		}
+		r := execute("Backup", "", "partial", dir, env)
+		if r.ExitCode != 3 || !resticID.MatchString(r.Snapshot) || r.Retention != nil {
+			t.Fatal(r)
+		}
+		partial = r.Snapshot
+		if err := os.Chmod(path, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		partial = run("ns/claim", "partial", "")
+	}
+	current := run("ns/claim", "new", `{"exclude":["*.tmp"],"retention":{"last":2}}`)
 	cmd := exec.Command("restic", "--no-cache", "snapshots", "--json")
 	cmd.Env = env
 	data, err := cmd.Output()
@@ -74,7 +102,7 @@ func TestResticRetentionScope(t *testing.T) {
 	if err != nil || json.Unmarshal(data, &snapshots) != nil {
 		t.Fatal(err, string(data))
 	}
-	want := map[string]bool{manual: true, other: true, current: true}
+	want := map[string]bool{manual: true, other: true, first: true, partial: true, current: true}
 	for _, s := range snapshots {
 		if !want[s.ID] {
 			t.Fatal("unexpected snapshot", s.ID)
@@ -83,5 +111,23 @@ func TestResticRetentionScope(t *testing.T) {
 	}
 	if len(want) != 0 {
 		t.Fatal("missing snapshots", want)
+	}
+}
+
+func TestInvalidTagReportStopsRetention(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	script := `#!/bin/sh
+if [ "$2" = forget ]; then exit 11; fi
+echo '{"message_type":"summary","changed_snapshots":0}'
+`
+	if err := os.WriteFile(filepath.Join(dir, "restic"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	id := strings.Repeat("a", 64)
+	r := report{Snapshot: id}
+	result := runRetention(&r, []string{"--no-cache", "forget"}, nil)
+	if result.Phase != "Failed" || result.Reason != "InvalidTagReport" || r.Snapshot != id {
+		t.Fatal(result, r)
 	}
 }

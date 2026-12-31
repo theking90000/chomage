@@ -159,7 +159,7 @@ func execute(op, snapshot, uid, dir string, env []string) report {
 		r.Reason = "WorkerError"
 	}
 	if len(forget) > 0 && r.Reason == "Completed" && resticID.MatchString(r.Snapshot) {
-		r.Retention = runRetention(forget, env)
+		r.Retention = runRetention(&r, forget, env)
 	}
 	if op == "Restore" {
 		r.Snapshot = snapshot

@@ -115,8 +115,10 @@ one Restic argument. Cache exclusion uses CACHEDIR.TAG. Test filters before
 enabling retention. Custom tags reserve the prefixes `backup-` and `chomage-`.
 
 Omit retention to keep a snapshot outside automatic cleanup. With at least
-one positive rule, the worker tags the snapshot `chomage-retained` and runs
-`restic forget` only after a successful backup with a full snapshot ID.
+one positive rule, the worker adds `chomage-retained-complete` only after
+a successful backup. Restic rewrites the snapshot when tagging it. The
+worker publishes the new ID in `status.snapshot` and runs `restic forget`
+only after verifying the ID change.
 Rules combine by union. Counts use Restic calendar buckets. The within
 window uses years, months, days and hours in order (for example 1m7d12h).
 The current request tag is always kept. No prune runs.
@@ -124,9 +126,11 @@ The current request tag is always kept. No prune runs.
 **Deletion scope** covers every opted-in snapshot for this host and volume
 tag in the repository, including earlier requests with different custom
 tags, filters or retention settings. Use a consistent policy per volume.
-Incomplete snapshots may also carry these tags. A failed backup never
-triggers forget. Manual requests without retention and legacy snapshots
-are excluded.
+Incomplete snapshots, manual requests without retention and older snapshots
+with only `chomage-retained` are excluded from both counting and deletion.
+Review those snapshots separately. If tagging fails or the new ID cannot
+be verified, forget is skipped. Use the request tag to locate the snapshot
+if the tagging report was lost.
 
 Check `status.retention.phase`, `reason` and the optional `exitCode`.
 A failed forget leaves `status.phase: Succeeded` and the snapshot ID intact.
