@@ -46,9 +46,47 @@ spec:
                   type: string
                   maxLength: 253
                   pattern: '^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$'
+                tags:
+                  type: array
+                  maxItems: 32
+                  items:
+                    type: string
+                    pattern: '^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,62}$'
+                    x-kubernetes-validations:
+                      - rule: "!self.startsWith('backup-') && !self.startsWith('chomage-')"
+                        message: System tags are reserved.
+                exclude:
+                  type: array
+                  maxItems: 64
+                  items: {type: string, minLength: 1, maxLength: 256}
+                excludeIfPresent:
+                  type: array
+                  maxItems: 16
+                  items: {type: string, minLength: 1, maxLength: 128}
+                excludeCaches: {type: boolean}
+                retention:
+                  type: object
+                  minProperties: 1
+                  properties:
+                    last: {type: integer, format: int32, minimum: 1}
+                    hourly: {type: integer, format: int32, minimum: 1}
+                    daily: {type: integer, format: int32, minimum: 1}
+                    weekly: {type: integer, format: int32, minimum: 1}
+                    monthly: {type: integer, format: int32, minimum: 1}
+                    yearly: {type: integer, format: int32, minimum: 1}
+                    within:
+                      type: string
+                      minLength: 2
+                      pattern: '^([1-9][0-9]{0,3}y)?([1-9][0-9]{0,3}m)?([1-9][0-9]{0,3}d)?([1-9][0-9]{0,3}h)?$'
             status:
               type: object
               properties:
+                retention:
+                  type: object
+                  properties:
+                    phase: {type: string, enum: [Succeeded, Failed]}
+                    reason: {type: string}
+                    exitCode: {type: integer}
                 phase: {type: string}
                 reason: {type: string}
                 jobName: {type: string}
