@@ -86,11 +86,47 @@ func (p *pass) syncFirewallSources() error {
 	return failures
 }
 
+type protocolPorts map[string]map[uint32]bool
+
+// During pruning, keep only the intersection with each owned rule. Update
+// in place so a pending snapshot can neither create a rule nor widen sources.
+func (p *pass) restrictPending(item *u.Unstructured) (bool, error) {
+	node, _, _ := u.NestedString(item.Object, "spec", "machine")
+	protocol, _, _ := u.NestedString(item.Object, "spec", "protocol")
+	desired := p.pendingPorts[node][protocol]
+	if len(desired) == 0 {
+		return false, nil
+	}
+	ports, _, err := u.NestedSlice(item.Object, "spec", "ports")
+	if err != nil {
+		return false, err
+	}
+	keep := slices.DeleteFunc(ports, func(v any) bool {
+		port, ok := v.(int64)
+		return !ok || !desired[uint32(port)]
+	})
+	if len(keep) == 0 {
+		return false, nil
+	}
+	if len(keep) == len(ports) {
+		return true, nil
+	}
+	if err := u.SetNestedSlice(item.Object, keep, "spec", "ports"); err != nil {
+		return false, err
+	}
+	if _, err := p.api(firewallRules).Update(p, item, meta.UpdateOptions{}); err != nil {
+		return false, err
+	}
+	p.changed = true
+	return true, nil
+}
+
 // Use the published snapshot so shared Edges, redirects and pending TLS
 // certificates all follow the same listener decisions as Envoy.
 func (p *pass) firewall(nodes map[string]machine) error {
 	var failures error
 
+	p.pendingPorts = map[string]protocolPorts{}
 	for node, m := range nodes {
 		name := firewallName(node)
 		if len(m) == 0 || p.wanted[firewallRules][name] {
@@ -100,7 +136,7 @@ func (p *pass) firewall(nodes map[string]machine) error {
 		if err != nil {
 			return err
 		}
-		open := map[string]map[uint32]bool{"tcp": {}, "udp": {}}
+		open := protocolPorts{"tcp": {}, "udp": {}}
 		for _, res := range snapshot.GetResources(xds.ListenerType) {
 			socket := res.(*listener.Listener).GetAddress().GetSocketAddress()
 			ip, err := netip.ParseAddr(socket.GetAddress())
@@ -110,6 +146,10 @@ func (p *pass) firewall(nodes map[string]machine) error {
 			if ip.Is4() {
 				open[strings.ToLower(socket.GetProtocol().String())][socket.GetPortValue()] = true
 			}
+		}
+		if !p.programmed(node) {
+			p.pendingPorts[node] = open
+			continue
 		}
 		for _, protocol := range []string{"tcp", "udp"} {
 			for i, chunk := range slices.Collect(slices.Chunk(slices.Sorted(maps.Keys(open[protocol])), 256)) {

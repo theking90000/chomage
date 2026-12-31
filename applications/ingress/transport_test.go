@@ -71,6 +71,9 @@ func TestTransportSockets(t *testing.T) {
 			}
 		}
 	}
+	_, err := r.Reconcile(ctx)
+	check(t, err)
+	acknowledge(t, r, "node")
 	verify(2)
 	tcp := r.client.Resource(tcpRoutes).Namespace("apps")
 	udp := r.client.Resource(udpRoutes).Namespace("apps")
