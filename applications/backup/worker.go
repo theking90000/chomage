@@ -102,7 +102,11 @@ func execute(op, snapshot, uid, dir string, env []string) report {
 	case "BackupRepository":
 		args = append(args, "cat", "config")
 	case "Backup":
-		args = append(args, "backup", "--force", "--host", "chomage", "--tag", "backup-"+uid, ".")
+		volume := os.Getenv("BACKUP_VOLUME")
+		if volume == "" {
+			return report{Reason: "MissingVolumeIdentity"}
+		}
+		args = append(args, "backup", "--force", "--host", volume, "--tag", "chomage-volume="+volume, "--tag", "backup-"+uid, ".")
 	case "Restore":
 		if !resticID.MatchString(snapshot) {
 			return report{Reason: "InvalidSnapshot"}

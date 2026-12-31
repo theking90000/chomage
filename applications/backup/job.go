@@ -181,7 +181,10 @@ func (c reconciler) newJob(name string, o, repo *object, secret, claimName strin
 	if o.GetKind() != "BackupRepository" {
 		ro := o.GetKind() == "Backup"
 		container.SecurityContext.Capabilities.Add = []core.Capability{"DAC_OVERRIDE"}
-		if !ro {
+		if ro {
+			volume := o.GetNamespace() + "/" + field(o, "spec", "source")
+			container.Env = append(container.Env, core.EnvVar{Name: "BACKUP_VOLUME", Value: volume})
+		} else {
 			container.SecurityContext.Capabilities.Add = append(container.SecurityContext.Capabilities.Add, "CHOWN", "FOWNER")
 		}
 		container.VolumeMounts = append(container.VolumeMounts, core.VolumeMount{Name: "data", MountPath: "/data", ReadOnly: ro})

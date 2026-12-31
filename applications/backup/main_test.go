@@ -88,6 +88,15 @@ func TestLifecycle(t *testing.T) {
 	pass()
 	job := get(jobs, "backup-copy")
 	spec := job.Object["spec"].(fields)["template"].(fields)["spec"].(fields)
+	var identity string
+	for _, v := range spec["containers"].([]any)[0].(fields)["env"].([]any) {
+		if v.(fields)["name"] == "BACKUP_VOLUME" {
+			identity = v.(fields)["value"].(string)
+		}
+	}
+	if identity != "test/photos" {
+		t.Fatal(identity)
+	}
 	source := spec["volumes"].([]any)[2].(fields)["persistentVolumeClaim"].(fields)
 	if source["readOnly"] != true || source["claimName"] != "library" || spec["automountServiceAccountToken"] != false {
 		t.Fatal(job)

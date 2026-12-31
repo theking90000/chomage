@@ -1,9 +1,11 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -11,6 +13,7 @@ import (
 )
 
 func TestResticRoundTrip(t *testing.T) {
+	t.Setenv("BACKUP_VOLUME", "photos/library-disk")
 	if _, err := exec.LookPath("restic"); err != nil {
 		t.Skip("install restic to run the filesystem integration test")
 	}
@@ -43,6 +46,16 @@ func TestResticRoundTrip(t *testing.T) {
 	if b.Reason != "Completed" || b.BytesProcessed != 5 || b.BytesAdded < 1 || b.FilesProcessed != 1 || !resticID.MatchString(b.Snapshot) || len(b.Warnings) > 0 {
 		t.Fatal(b)
 	}
+	cmd := exec.Command("restic", "--no-cache", "cat", "snapshot", b.Snapshot)
+	cmd.Env = env
+	data, err := cmd.Output()
+	var snapshot struct {
+		Hostname string
+		Tags     []string
+	}
+	if err != nil || json.Unmarshal(data, &snapshot) != nil || snapshot.Hostname != "photos/library-disk" || !slices.Contains(snapshot.Tags, "chomage-volume=photos/library-disk") || !slices.Contains(snapshot.Tags, "backup-uid") {
+		t.Fatalf("snapshot metadata %s, error %v", data, err)
+	}
 	r := execute("Restore", b.Snapshot, "", dst, env)
 	if r.Reason != "Completed" || r.BytesProcessed != 5 || r.FilesProcessed != 1 {
 		t.Fatal(r)
@@ -60,6 +73,7 @@ func TestResticRoundTrip(t *testing.T) {
 }
 
 func TestIncompleteSnapshot(t *testing.T) {
+	t.Setenv("BACKUP_VOLUME", "photos/library-disk")
 	dir := t.TempDir()
 	t.Setenv("PATH", dir)
 	script := `#!/bin/sh

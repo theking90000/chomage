@@ -81,3 +81,14 @@ Use `restic snapshots --json` to find snapshots tagged with
 `backup-<Backup UID>` if the original status is unavailable.
 
 [API definition](../../../applications/backup/chart/crds/backups.yaml)
+
+## Snapshot identity
+
+The example stores `photos/library-disk` as the Restic host and
+`chomage-volume=photos/library-disk` as a tag. The namespace and PV name
+survive a rebuild when reapplied from Git. The `backup-<UID>` tag identifies
+one request. Kubernetes UIDs still protect live volume operations.
+
+Reusing a namespace and PV name in the same repository continues the same
+history, even across clusters. Use separate repositories for unrelated data
+with identical names. Existing snapshots keep their original metadata.
