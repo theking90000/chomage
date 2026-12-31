@@ -44,6 +44,7 @@ var (
 	routes        = resource(group, "httproutes")
 	tcpRoutes     = resource(group, "tcproutes")
 	udpRoutes     = resource(group, "udproutes")
+	tlsRoutes     = resource(group, "tlsroutes")
 	bindings      = resource("dns.chomage.dev", "dnsbindings")
 	certificates  = resource("certs.chomage.dev", "certificates")
 	grants        = resource(group, "referencegrants")
@@ -159,7 +160,8 @@ func main() {
 	}()
 	cfg := controller.Config{Interval: 10 * time.Second, Timeout: 2 * time.Minute, Watches: []controller.Watch{
 		{Resource: edges}, {Resource: routes, GenerationOnly: true},
-		{Resource: tcpRoutes, GenerationOnly: true}, {Resource: udpRoutes, GenerationOnly: true}, {Resource: services}, {Resource: endpoints},
+		{Resource: tcpRoutes, GenerationOnly: true}, {Resource: udpRoutes, GenerationOnly: true},
+		{Resource: tlsRoutes, GenerationOnly: true}, {Resource: services}, {Resource: endpoints},
 		{Resource: bindings}, {Resource: certificates}, {Resource: grants},
 	}}
 	if len(sources) > 0 {

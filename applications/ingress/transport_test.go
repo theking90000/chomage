@@ -102,6 +102,9 @@ func TestRouteAPIs(t *testing.T) {
 	add(routes, "HTTPRoute", "web", spec)
 	add(tcpRoutes, "TCPRoute", "tcp", transportSpec("office", 5353))
 	add(udpRoutes, "UDPRoute", "udp", transportSpec("office", 5353))
+	tls := transportSpec("office", 8883)
+	tls["hostnames"] = []any{"mqtt.example.org"}
+	add(tlsRoutes, "TLSRoute", "tls", tls)
 	var missing string
 	var failure error
 	r.client.(*fake.FakeDynamicClient).PrependReactor("list", "*", func(a kt.Action) (bool, runtime.Object, error) {
@@ -113,14 +116,14 @@ func TestRouteAPIs(t *testing.T) {
 		}
 		return true, nil, apierrors.NewNotFound(a.GetResource().GroupResource(), "")
 	})
-	for _, missing = range []string{"udproutes", "tcproutes", "httproutes", ""} {
+	for _, missing = range []string{"udproutes", "tcproutes", "httproutes", "tlsroutes", ""} {
 		_, err := r.Reconcile(ctx)
 		check(t, err)
 		snap, err := r.cache.GetSnapshot("node")
 		check(t, err)
-		want := 2
+		want := 3
 		if missing == "" {
-			want = 3
+			want = 4
 		}
 		if got := len(snap.GetResources(xds.ListenerType)); got != want {
 			t.Fatalf("missing %q: got %d listeners, want %d", missing, got, want)
@@ -134,7 +137,7 @@ func TestRouteAPIs(t *testing.T) {
 	}
 	snap, err := r.cache.GetSnapshot("node")
 	check(t, err)
-	if len(snap.GetResources(xds.ListenerType)) != 3 {
+	if len(snap.GetResources(xds.ListenerType)) != 4 {
 		t.Fatal("temporary outage withdrew listeners")
 	}
 }
@@ -180,4 +183,118 @@ func TestTransportRevocationDuringEdgeOutage(t *testing.T) {
 	if got := rules(); len(got) != 1 || got[0].Object["spec"].(object)["protocol"] != "udp" {
 		t.Fatalf("expected only UDP firewall rule: %v", got)
 	}
+}
+
+func TestTLSRoutePassthrough(t *testing.T) {
+	r, add := transportFixture(t)
+	ctx := t.Context()
+	for name, host := range map[string]string{"a": "one.example.org", "b": "two.example.org", "c": "*.example.org"} {
+		spec := transportSpec("office", 443)
+		delete(spec["parentRefs"].([]any)[0].(object), "port")
+		spec["hostnames"] = []any{host}
+		add(tlsRoutes, "TLSRoute", name, spec)
+	}
+	add(tcpRoutes, "TCPRoute", "raw", transportSpec("overlap", 443))
+	_, err := r.Reconcile(ctx)
+	check(t, err)
+	snap, err := r.cache.GetSnapshot("node")
+	check(t, err)
+	if len(snap.GetResources(xds.ListenerType)) != 1 || len(snap.GetResources(xds.SecretType)) != 0 {
+		t.Fatal("expected one TLS socket without local keys")
+	}
+	for g, name := range map[schema.GroupVersionResource]string{tlsRoutes: "c", tcpRoutes: "raw"} {
+		route, err := r.client.Resource(g).Namespace("apps").Get(ctx, name, meta.GetOptions{})
+		check(t, err)
+		checkRejected(t, route, "PortConflict")
+	}
+	dns, err := r.client.Resource(bindings).List(ctx, meta.ListOptions{})
+	check(t, err)
+	if len(dns.Items) != 2 {
+		t.Fatal(dns.Items)
+	}
+	certs, err := r.client.Resource(certificates).Namespace(ns).List(ctx, meta.ListOptions{})
+	check(t, err)
+	if len(certs.Items) != 0 {
+		t.Fatal("passthrough requested a certificate")
+	}
+}
+
+func TestDNSPolicyAcrossPorts(t *testing.T) {
+	for _, first := range []schema.GroupVersionResource{routes, tlsRoutes} {
+		t.Run(first.Resource, func(t *testing.T) {
+			r, add := transportFixture(t)
+			ctx := t.Context()
+			spec := transportSpec("office", 8080)
+			spec["hostnames"] = []any{"shared.example.org"}
+			kind := "HTTPRoute"
+			if first == tlsRoutes {
+				kind = "TLSRoute"
+			}
+			api := r.client.Resource(first).Namespace("apps")
+			_, err := api.Create(ctx, &u.Unstructured{Object: object{
+				"apiVersion": group + "/v1", "kind": kind,
+				"metadata": object{"name": "a", "namespace": "apps", "annotations": object{"ingress.chomage.dev/dns": "false"}},
+				"spec":     spec}}, meta.CreateOptions{})
+			check(t, err)
+			other := transportSpec("office", 8883)
+			other["hostnames"] = []any{"shared.example.org", "other.example.org"}
+			add(tlsRoutes, "TLSRoute", "b", other)
+			_, err = r.Reconcile(ctx)
+			check(t, err)
+			route, err := r.client.Resource(tlsRoutes).Namespace("apps").Get(ctx, "b", meta.GetOptions{})
+			check(t, err)
+			checkRejected(t, route, "HostnameConflict")
+			dns, err := r.client.Resource(bindings).List(ctx, meta.ListOptions{})
+			check(t, err)
+			if len(dns.Items) > 0 {
+				t.Fatal("unexpected DNS publication", dns.Items)
+			}
+		})
+	}
+}
+
+func TestDNSRequiresAuthorizedBackend(t *testing.T) {
+	r, add := transportFixture(t)
+	ctx := t.Context()
+	for _, kind := range []string{"HTTPRoute", "TLSRoute"} {
+		spec := transportSpec("office", 8883)
+		resource := tlsRoutes
+		if kind == "HTTPRoute" {
+			resource = routes
+			spec = transportSpec("office", 8080)
+		}
+		spec["hostnames"] = []any{"shared.example.org"}
+		spec["rules"].([]any)[0].(object)["backendRefs"].([]any)[0].(object)["namespace"] = "shared"
+		add(resource, kind, "denied", spec)
+	}
+	verify := func(want int) {
+		t.Helper()
+		_, err := r.Reconcile(ctx)
+		check(t, err)
+		dns, err := r.client.Resource(bindings).List(ctx, meta.ListOptions{})
+		check(t, err)
+		if len(dns.Items) != want {
+			t.Fatalf("got %d bindings, want %d", len(dns.Items), want)
+		}
+	}
+	verify(0)
+	for _, resource := range []schema.GroupVersionResource{routes, tlsRoutes} {
+		obj, err := r.client.Resource(resource).Namespace("apps").Get(ctx, "denied", meta.GetOptions{})
+		check(t, err)
+		parents, _, _ := u.NestedSlice(obj.Object, "status", "parents")
+		got := map[string]any{}
+		for _, raw := range parents[0].(object)["conditions"].([]any) {
+			condition := raw.(object)
+			got[condition["type"].(string)] = condition["status"]
+		}
+		if got["ResolvedRefs"] != "False" || got["DNSReady"] != "False" {
+			t.Fatal(got)
+		}
+	}
+	allowed := transportSpec("office", 9443)
+	allowed["hostnames"] = []any{"shared.example.org"}
+	add(tlsRoutes, "TLSRoute", "valid", allowed)
+	verify(1)
+	check(t, r.client.Resource(tlsRoutes).Namespace("apps").Delete(ctx, "valid", meta.DeleteOptions{}))
+	verify(0)
 }

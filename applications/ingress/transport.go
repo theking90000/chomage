@@ -1,8 +1,11 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 
 	_ "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/network/tcp_proxy/v3"
 	_ "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/udp/udp_proxy/v3"
@@ -12,9 +15,10 @@ import (
 	gw "sigs.k8s.io/gateway-api/apis/v1"
 )
 
-// TCPRoute and UDPRoute share this subset of the v1 schema.
+// TCPRoute, UDPRoute and TLSRoute share this subset of the v1 schema.
 type transportRoute struct {
 	Spec struct {
+		Hostnames  []string             `json:"hostnames"`
 		ParentRefs []gw.ParentReference `json:"parentRefs"`
 		Rules      []struct {
 			BackendRefs []gw.BackendRef `json:"backendRefs"`
@@ -24,7 +28,7 @@ type transportRoute struct {
 
 // HTTP claims its sockets first. Within a protocol, admit whole routes in
 // creation order, including across Edges that overlap on just one machine.
-func (p *pass) transport(resource schema.GroupVersionResource, topology map[string][]address, nodes map[string]machine) ([]*attachment, error) {
+func (p *pass) transport(resource schema.GroupVersionResource, topology map[string][]address, nodes map[string]machine, claims map[string][]*attachment) ([]*attachment, error) {
 	items, err := p.ordered(resource)
 	if err != nil {
 		return nil, err
@@ -53,6 +57,13 @@ func (p *pass) transport(resource schema.GroupVersionResource, topology map[stri
 			a.rejected = "NoMatchingParent"
 			continue
 		}
+		if resource == tlsRoutes {
+			a.port = cmp.Or(a.port, 443)
+			if len(spec.Hostnames) == 0 {
+				a.rejected = "UnsupportedValue"
+				continue
+			}
+		}
 		reserved := protocol == core.ProtocolTCP && reservedTCP(a.port) || protocol == core.ProtocolUDP && a.port == 4789
 		if a.port < 1 || a.port > 65535 || reserved || len(spec.Rules) != 1 || len(spec.Rules[0].BackendRefs) != 1 {
 			a.rejected = "UnsupportedValue"
@@ -64,6 +75,21 @@ func (p *pass) transport(resource schema.GroupVersionResource, topology map[stri
 			continue
 		}
 		s := site{transport: string(protocol), port: a.port}
+		if resource == tlsRoutes {
+			s.sni = spec.Hostnames
+			if dns, ok := a.item.GetAnnotations()["ingress.chomage.dev/dns"]; ok && dns != "true" && dns != "false" {
+				a.rejected = "UnsupportedValue"
+				continue
+			}
+			for i, host := range s.sni {
+				if slices.Contains(s.sni[:i], host) {
+					a.rejected = "HostnameConflict"
+				}
+				if existing := claims[host]; len(existing) > 0 && !existing[0].sharesDNS(a) {
+					a.rejected = "HostnameConflict"
+				}
+			}
+		}
 		for _, addr := range addresses {
 			for _, other := range nodes[addr.node][addr.ip] {
 				if s.conflicts(other) {
@@ -97,6 +123,12 @@ func (p *pass) transport(resource schema.GroupVersionResource, topology map[stri
 			b = backend{name: invalidBackend}
 		}
 		s.rules = []rule{{backends: []backend{b}}}
+		for _, host := range s.sni {
+			claims[host] = append(claims[host], a)
+			if a.dns() {
+				a.dnsIssue = cmp.Or(a.dnsIssue, p.publishDNS(host, a.edge, s.rules))
+			}
+		}
 		for _, addr := range addresses {
 			nodes[addr.node][addr.ip] = append(nodes[addr.node][addr.ip], s)
 		}
@@ -108,7 +140,28 @@ func (s site) conflicts(other site) bool {
 	if (other.transport == "UDP") != (s.transport == "UDP") {
 		return false
 	}
+	if len(s.sni) > 0 {
+		if other.tls && s.port == 443 {
+			return overlaps(s.sni, []string{other.host})
+		}
+		if len(other.sni) > 0 && s.port == other.port {
+			return overlaps(s.sni, other.sni)
+		}
+	}
 	return other.port == s.port || other.tls && s.port == 443
+}
+
+// Reject overlapping SNI claims so a wildcard cannot receive another
+// route's traffic when its exact backend or certificate is unavailable.
+func overlaps(left, right []string) bool {
+	for _, a := range left {
+		for _, b := range right {
+			if a == b || strings.HasPrefix(a, "*.") && strings.HasSuffix(b, a[1:]) || strings.HasPrefix(b, "*.") && strings.HasSuffix(a, b[1:]) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (s site) transportListener(ip string) object {

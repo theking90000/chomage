@@ -36,7 +36,7 @@ import (
 	gw "sigs.k8s.io/gateway-api/apis/v1"
 )
 
-// This optional smoke test needs Helm, Envoy and free loopback ports 80/443 and 18081 (TCP and UDP).
+// This optional smoke test needs Helm, Envoy and free loopback ports 80/443 and 18081 (TCP and UDP), plus TCP 18443.
 func TestEnvoy(t *testing.T) {
 	bin := os.Getenv("ENVOY_BIN")
 	if bin == "" {
@@ -156,6 +156,14 @@ func TestEnvoy(t *testing.T) {
 	m["127.0.0.1"] = append(m["127.0.0.1"],
 		site{transport: "TCP", port: 18081, rules: []rule{{backends: []backend{b}}}},
 		site{transport: "UDP", port: 18081, rules: []rule{{backends: []backend{udp}}}})
+	// Only the upstream has the certificate for example.com.
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) { fmt.Fprint(w, req.TLS.ServerName) }))
+	defer upstream.Close()
+	upstreamPort := int32(upstream.Listener.Addr().(*net.TCPAddr).Port)
+	passthrough := backend{name: "passthrough", targets: []object{{"endpoint": object{"address": socket("127.0.0.1", upstreamPort)}}}}
+	for _, port := range []int32{443, 18443} {
+		m["127.0.0.1"] = append(m["127.0.0.1"], site{transport: "TCP", sni: []string{"example.com"}, port: port, rules: []rule{{backends: []backend{passthrough}}}})
+	}
 	snapshot, err := m.snapshot("test")
 	check(t, err)
 	check(t, snapshots.SetSnapshot(t.Context(), "test", snapshot))
@@ -225,6 +233,20 @@ func TestEnvoy(t *testing.T) {
 				if !r.programmed("test") {
 					time.Sleep(100 * time.Millisecond)
 					continue
+				}
+				roots := x509.NewCertPool()
+				roots.AddCert(upstream.Certificate())
+				client := &http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{ServerName: "example.com", RootCAs: roots}}}
+				defer client.CloseIdleConnections()
+				for _, port := range []string{"443", "18443"} {
+					res, err := client.Get("https://127.0.0.1:" + port + "/")
+					check(t, err)
+					got, err := io.ReadAll(res.Body)
+					res.Body.Close()
+					check(t, err)
+					if string(got) != "example.com" {
+						t.Fatal("upstream did not receive SNI", port)
+					}
 				}
 				tcp, err := httpClient.Get("http://127.0.0.1:18081/")
 				check(t, err)

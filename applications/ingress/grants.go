@@ -56,7 +56,7 @@ func (idx *grantIndex) add(grant *gw.ReferenceGrant) {
 				}
 			}
 			switch {
-			case from.Group == group && (from.Kind == "HTTPRoute" || from.Kind == "TCPRoute" || from.Kind == "UDPRoute") && to.Kind == "Service":
+			case from.Group == group && (from.Kind == "HTTPRoute" || from.Kind == "TCPRoute" || from.Kind == "UDPRoute" || from.Kind == "TLSRoute") && to.Kind == "Service":
 				idx.services[serviceRef{from.Kind, string(from.Namespace), grant.Namespace, name}] = true
 			case from.Group == "" && from.Kind == "ServiceAccount" && from.Namespace == ns && to.Kind == "Secret":
 				idx.secrets[secretRef{grant.Namespace, string(name)}] = true

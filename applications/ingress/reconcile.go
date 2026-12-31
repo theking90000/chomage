@@ -51,7 +51,7 @@ func (a *attachment) report(p *pass) error {
 			{"Programmed", "Programmed", a.pending},
 			{"DNSReady", "Ready", a.dnsIssue}, {"TLSReady", "Ready", a.tlsIssue},
 		} {
-			if a.resource != routes && (c.kind == "DNSReady" || c.kind == "TLSReady") {
+			if a.resource != routes && (c.kind == "TLSReady" || c.kind == "DNSReady" && a.resource != tlsRoutes) {
 				continue
 			}
 			list = append(list, conditions(a.item, old, c.kind, cmp.Or(c.issue, c.success), c.issue == ""))
@@ -145,7 +145,16 @@ func reservedTCP(port int32) bool {
 }
 
 func (a *attachment) https() bool { return a.route.Annotations["ingress.chomage.dev/https"] != "false" }
-func (a *attachment) dns() bool   { return a.route.Annotations["ingress.chomage.dev/dns"] != "false" }
+func (a *attachment) dns() bool {
+	if a.resource == tlsRoutes {
+		return a.item.GetAnnotations()["ingress.chomage.dev/dns"] != "false"
+	}
+	return a.route.Annotations["ingress.chomage.dev/dns"] != "false"
+}
+
+func (a *attachment) sharesDNS(other *attachment) bool {
+	return a.edge == other.edge && a.dns() == other.dns()
+}
 
 // The first accepted route sets the Edge and publication policy for a hostname.
 // Admit all names of a route together so a rejected route reserves nothing.
@@ -170,7 +179,7 @@ func groupHosts(attachments []*attachment) map[string][]*attachment {
 			}
 			if members := groups[string(host)]; len(members) > 0 {
 				first := members[0]
-				if first.edge != a.edge || first.port != a.port || first.dns() != a.dns() || first.https() != a.https() {
+				if !first.sharesDNS(a) || first.port != a.port || first.https() != a.https() {
 					a.rejected = "HostnameConflict"
 					break
 				}
@@ -211,6 +220,28 @@ func (p *pass) resolveRules(a *attachment) error {
 	return nil
 }
 
+// Publish only if at least one selected rule has a usable reference.
+// An HTTP redirect is self-contained and has no backend.
+func (p *pass) publishDNS(host, edge string, rules []rule) string {
+	if !slices.ContainsFunc(rules, func(r rule) bool {
+		return len(r.backends) == 0 || slices.ContainsFunc(r.backends, func(b backend) bool { return b.name != invalidBackend })
+	}) {
+		return "BackendUnavailable"
+	}
+	binding, err := p.ensure(bindings, "DNSBinding", hostnameID(host), object{"name": host, "edge": edge})
+	if err != nil {
+		if transientAPIError(err) {
+			p.retry = errors.Join(p.retry, err)
+		}
+		log.Printf("DNSBinding for %s: %v", host, err)
+		return "DNSUnavailable"
+	}
+	if !current(binding, "Published") {
+		return "PublicationPending"
+	}
+	return ""
+}
+
 // Resolve DNS and TLS once per hostname. Service access and backend errors
 // stay with the HTTPRoute that declared each rule.
 func (p *pass) resolveHost(host string, members []*attachment) (site, error) {
@@ -241,16 +272,7 @@ func (p *pass) resolveHost(host string, members []*attachment) (site, error) {
 	}
 	var dnsIssue, tlsIssue string
 	if first.dns() {
-		binding, err := p.ensure(bindings, "DNSBinding", hostnameID(host), object{"name": host, "edge": first.edge})
-		if err != nil {
-			if transientAPIError(err) {
-				p.retry = errors.Join(p.retry, err)
-			}
-			log.Printf("DNSBinding for %s: %v", host, err)
-			dnsIssue = "DNSUnavailable"
-		} else if !current(binding, "Published") {
-			dnsIssue = "PublicationPending"
-		}
+		dnsIssue = p.publishDNS(host, first.edge, s.rules)
 	}
 	if s.tls {
 		if err := p.certificate(&s); err != nil {
@@ -416,8 +438,8 @@ func (p *pass) run() (base.Result, error) {
 			}
 		}
 	}
-	for _, resource := range []schema.GroupVersionResource{tcpRoutes, udpRoutes} {
-		extra, err := p.transport(resource, topology, nodes)
+	for _, resource := range []schema.GroupVersionResource{tlsRoutes, tcpRoutes, udpRoutes} {
+		extra, err := p.transport(resource, topology, nodes, groups)
 		if err != nil {
 			return blocked, err
 		}

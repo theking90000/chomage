@@ -55,6 +55,7 @@ type rule struct {
 }
 
 type site struct {
+	sni       []string // TLS passthrough
 	transport string
 	port      int32 // HTTP port, defaults to 80
 	secret    string
@@ -225,13 +226,17 @@ func (m machine) snapshot(node string) (*cache.Snapshot, error) {
 	keys := map[string]site{}
 	for _, ip := range slices.Sorted(maps.Keys(m)) {
 		hosts := map[int32][]object{}
-		var secure []object
+		secure := map[int32][]object{}
 		for _, s := range m[ip] {
 			if s.transport != "" {
 				if s.rules[0].backends[0].name == invalidBackend {
 					continue
 				}
-				if err := add(xds.ListenerType, s.transportListener(ip), &listener.Listener{}); err != nil {
+				if len(s.sni) > 0 {
+					chain := tcpChain(s.rules[0].backends[0].name)
+					chain["filter_chain_match"] = object{"server_names": s.sni}
+					secure[s.port] = append(secure[s.port], chain)
+				} else if err := add(xds.ListenerType, s.transportListener(ip), &listener.Listener{}); err != nil {
 					return nil, err
 				}
 			} else {
@@ -241,7 +246,7 @@ func (m machine) snapshot(node string) (*cache.Snapshot, error) {
 					if len(s.key) == 0 {
 						continue
 					}
-					secure = append(secure, secureChain(s))
+					secure[443] = append(secure[443], secureChain(s))
 					keys[s.secret] = s
 				}
 			}
@@ -262,8 +267,12 @@ func (m machine) snapshot(node string) (*cache.Snapshot, error) {
 				return nil, err
 			}
 		}
-		if len(secure) > 0 {
-			if err := add(xds.ListenerType, object{"name": ip + "/https", "address": socket(ip, 443), "filter_chains": secure,
+		for _, port := range slices.Sorted(maps.Keys(secure)) {
+			name := ip + "/https"
+			if port != 443 {
+				name = fmt.Sprintf("%s/tls/%d", ip, port)
+			}
+			if err := add(xds.ListenerType, object{"name": name, "address": socket(ip, port), "filter_chains": secure[port],
 				"listener_filters": []object{{"name": "envoy.filters.listener.tls_inspector", "typed_config": object{"@type": typePrefix + "filters.listener.tls_inspector.v3.TlsInspector"}}}}, &listener.Listener{}); err != nil {
 				return nil, err
 			}
