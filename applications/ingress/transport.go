@@ -75,10 +75,9 @@ func (p *pass) transport(resource schema.GroupVersionResource, topology map[stri
 			continue
 		}
 		s := site{transport: string(protocol), port: a.port}
-		dns := a.item.GetAnnotations()["ingress.chomage.dev/dns"]
 		if resource == tlsRoutes {
 			s.sni = spec.Hostnames
-			if dns != "" && dns != "true" && dns != "false" {
+			if dns, ok := a.item.GetAnnotations()["ingress.chomage.dev/dns"]; ok && dns != "true" && dns != "false" {
 				a.rejected = "UnsupportedValue"
 				continue
 			}
@@ -86,7 +85,7 @@ func (p *pass) transport(resource schema.GroupVersionResource, topology map[stri
 				if slices.Contains(s.sni[:i], host) {
 					a.rejected = "HostnameConflict"
 				}
-				if existing := claims[host]; len(existing) > 0 && existing[0].edge != a.edge {
+				if existing := claims[host]; len(existing) > 0 && !existing[0].sharesDNS(a) {
 					a.rejected = "HostnameConflict"
 				}
 			}
@@ -100,12 +99,6 @@ func (p *pass) transport(resource schema.GroupVersionResource, topology map[stri
 		}
 		if a.rejected != "" {
 			continue
-		}
-		for _, host := range s.sni {
-			claims[host] = append(claims[host], a)
-			if dns != "false" {
-				a.dnsIssue = cmp.Or(a.dnsIssue, p.publishDNS(host, a.edge))
-			}
 		}
 		source := a.item.GetNamespace()
 		target := string(ptr.Deref(ref.Namespace, gw.Namespace(source)))
@@ -130,6 +123,12 @@ func (p *pass) transport(resource schema.GroupVersionResource, topology map[stri
 			b = backend{name: invalidBackend}
 		}
 		s.rules = []rule{{backends: []backend{b}}}
+		for _, host := range s.sni {
+			claims[host] = append(claims[host], a)
+			if a.dns() {
+				a.dnsIssue = cmp.Or(a.dnsIssue, p.publishDNS(host, a.edge, s.rules))
+			}
+		}
 		for _, addr := range addresses {
 			nodes[addr.node][addr.ip] = append(nodes[addr.node][addr.ip], s)
 		}

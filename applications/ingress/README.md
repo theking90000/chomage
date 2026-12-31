@@ -114,6 +114,12 @@ are rejected. Ingress requests DNS by default. Set the annotation
 `ingress.chomage.dev/dns: "false"` for external DNS. The backend handles
 the handshake and supplies the certificate.
 
+HTTPRoute and TLSRoute declarations for the same hostname must agree on
+the Edge and DNS automation across ports. HTTP claims are evaluated first.
+Ingress requests DNS only for a resolved, authorized backend or an HTTP
+redirect. A valid route can keep a shared binding when another route loses
+its grant. Removing a binding does not delete records at the DNS provider.
+
 ## Share a hostname
 
 HTTPRoutes in any namespace can serve the same hostname when they select

@@ -145,7 +145,16 @@ func reservedTCP(port int32) bool {
 }
 
 func (a *attachment) https() bool { return a.route.Annotations["ingress.chomage.dev/https"] != "false" }
-func (a *attachment) dns() bool   { return a.route.Annotations["ingress.chomage.dev/dns"] != "false" }
+func (a *attachment) dns() bool {
+	if a.resource == tlsRoutes {
+		return a.item.GetAnnotations()["ingress.chomage.dev/dns"] != "false"
+	}
+	return a.route.Annotations["ingress.chomage.dev/dns"] != "false"
+}
+
+func (a *attachment) sharesDNS(other *attachment) bool {
+	return a.edge == other.edge && a.dns() == other.dns()
+}
 
 // The first accepted route sets the Edge and publication policy for a hostname.
 // Admit all names of a route together so a rejected route reserves nothing.
@@ -170,7 +179,7 @@ func groupHosts(attachments []*attachment) map[string][]*attachment {
 			}
 			if members := groups[string(host)]; len(members) > 0 {
 				first := members[0]
-				if first.edge != a.edge || first.port != a.port || first.dns() != a.dns() || first.https() != a.https() {
+				if !first.sharesDNS(a) || first.port != a.port || first.https() != a.https() {
 					a.rejected = "HostnameConflict"
 					break
 				}
@@ -211,7 +220,14 @@ func (p *pass) resolveRules(a *attachment) error {
 	return nil
 }
 
-func (p *pass) publishDNS(host, edge string) string {
+// Publish only if at least one selected rule has a usable reference.
+// An HTTP redirect is self-contained and has no backend.
+func (p *pass) publishDNS(host, edge string, rules []rule) string {
+	if !slices.ContainsFunc(rules, func(r rule) bool {
+		return len(r.backends) == 0 || slices.ContainsFunc(r.backends, func(b backend) bool { return b.name != invalidBackend })
+	}) {
+		return "BackendUnavailable"
+	}
 	binding, err := p.ensure(bindings, "DNSBinding", hostnameID(host), object{"name": host, "edge": edge})
 	if err != nil {
 		if transientAPIError(err) {
@@ -256,7 +272,7 @@ func (p *pass) resolveHost(host string, members []*attachment) (site, error) {
 	}
 	var dnsIssue, tlsIssue string
 	if first.dns() {
-		dnsIssue = p.publishDNS(host, first.edge)
+		dnsIssue = p.publishDNS(host, first.edge, s.rules)
 	}
 	if s.tls {
 		if err := p.certificate(&s); err != nil {
