@@ -43,9 +43,6 @@ func (p *pass) referenceGrants() *grantIndex {
 
 func (idx *grantIndex) add(grant *gw.ReferenceGrant) {
 	for _, from := range grant.Spec.From {
-		if from.Group != group {
-			continue
-		}
 		for _, to := range grant.Spec.To {
 			if to.Group != "" {
 				continue
@@ -59,9 +56,9 @@ func (idx *grantIndex) add(grant *gw.ReferenceGrant) {
 				}
 			}
 			switch {
-			case from.Kind == "HTTPRoute" && to.Kind == "Service":
+			case from.Group == group && from.Kind == "HTTPRoute" && to.Kind == "Service":
 				idx.services[serviceRef{string(from.Namespace), grant.Namespace, name}] = true
-			case from.Kind == "Gateway" && from.Namespace == ns && to.Kind == "Secret":
+			case from.Group == "" && from.Kind == "ServiceAccount" && from.Namespace == ns && to.Kind == "Secret":
 				idx.secrets[secretRef{grant.Namespace, string(name)}] = true
 			}
 		}

@@ -57,7 +57,7 @@ func TestSharedCertificateLifecycle(t *testing.T) {
 	create(edges, "Edge", "", "public", object{"spec": object{"members": []any{object{"machine": "node"}}}, "status": object{"members": []any{observation("node", "192.0.2.1")}}})
 	create(services, "Service", "apps", "web", object{"spec": object{"ports": []any{object{"port": int64(80), "protocol": "TCP"}}}})
 	route := func(host string) {
-		create(routes, "HTTPRoute", "apps", host, object{"spec": object{"parentRefs": []any{object{"namespace": ns, "name": "public"}}, "hostnames": []any{host}, "rules": []any{object{"backendRefs": []any{object{"name": "web", "port": int64(80)}}}}}})
+		create(routes, "HTTPRoute", "apps", host, object{"spec": object{"parentRefs": []any{object{"kind": "Edge", "group": "edge.chomage.dev", "name": "public"}}, "hostnames": []any{host}, "rules": []any{object{"backendRefs": []any{object{"name": "web", "port": int64(80)}}}}}})
 	}
 	route(first)
 	run()
@@ -107,26 +107,12 @@ func TestSharedCertificateLifecycle(t *testing.T) {
 	outage("CertificateListUnavailable", "list", "certificates", unavailable)
 	outage("ReferenceGrantUnavailable", "list", "referencegrants", unavailable)
 	ready(ns, "wildcard", wildcard)
-	outage("GatewayConflict", "update", "gateways", apierrors.NewConflict(gateways.GroupResource(), "public", errors.New("concurrent update")))
-	outage("GatewayUnavailable", "update", "gateways", unavailable)
 	run()
 	snapshot, err = r.cache.GetSnapshot("node")
 	check(t, err)
 	keys := snapshot.GetResources(xds.SecretType)
 	if len(keys) != 1 || keys[ns+"/shared"] == nil {
 		t.Fatal("expected a single shared key")
-	}
-	gateway, err := c.Resource(gateways).Namespace(ns).Get(ctx, "public", meta.GetOptions{})
-	check(t, err)
-	listeners, _, _ := u.NestedSlice(gateway.Object, "spec", "listeners")
-	if len(listeners) != 3 {
-		t.Fatal("missing HTTPS listeners")
-	}
-	for _, raw := range listeners[1:] {
-		refs, _, _ := u.NestedSlice(raw.(object), "tls", "certificateRefs")
-		if refs[0].(object)["name"] != "shared" {
-			t.Fatal("incorrect Gateway reference")
-		}
 	}
 	auto(first, true)
 	r.acks.streams = map[*streamState]bool{{node: "node", versions: map[string]string{xds.ListenerType: snapshot.GetVersion(xds.ListenerType), xds.ClusterType: snapshot.GetVersion(xds.ClusterType), xds.SecretType: snapshot.GetVersion(xds.SecretType)}}: true}
@@ -148,8 +134,8 @@ func TestCertificateAuthorizationAndPrecedence(t *testing.T) {
 		check(t, err)
 	}
 	choose := func(host string) (secretRef, error) {
-		p := pass{class: gatewayClass(), reconciler: &reconciler{client: c}, Context: ctx, wanted: map[schema.GroupVersionResource]map[string]bool{}}
-		p.tlsIndex = p.discoverCertificates(&u.UnstructuredList{})
+		p := pass{role: ingressRole(), reconciler: &reconciler{client: c}, Context: ctx, wanted: map[schema.GroupVersionResource]map[string]bool{}}
+		p.tlsIndex = p.discoverCertificates()
 		err := p.certificate(&site{host: host})
 		return p.tlsIndex.selected[host], err
 	}
@@ -165,7 +151,7 @@ func TestCertificateAuthorizationAndPrecedence(t *testing.T) {
 		}
 	}
 	grant := &u.Unstructured{Object: object{"apiVersion": group + "/v1", "kind": "ReferenceGrant", "metadata": object{"namespace": "other", "name": "share"}, "spec": object{
-		"from": []any{object{"group": group, "kind": "Gateway", "namespace": ns}},
+		"from": []any{object{"group": "", "kind": "ServiceAccount", "namespace": ns}},
 		"to":   []any{object{"group": "", "kind": "Secret", "name": "exact"}},
 	}}}
 	api := c.Resource(grants).Namespace("other")

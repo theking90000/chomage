@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	cache "github.com/envoyproxy/go-control-plane/pkg/cache/v3"
+	xds "github.com/envoyproxy/go-control-plane/pkg/resource/v3"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	u "k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -12,6 +13,20 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	kt "k8s.io/client-go/testing"
 )
+
+func acknowledge(t *testing.T, r *reconciler, nodes ...string) {
+	t.Helper()
+	r.acks.streams = map[*streamState]bool{}
+	for _, node := range nodes {
+		snap, err := r.cache.GetSnapshot(node)
+		check(t, err)
+		versions := map[string]string{}
+		for _, kind := range []string{xds.ListenerType, xds.ClusterType, xds.SecretType} {
+			versions[kind] = snap.GetVersion(kind)
+		}
+		r.acks.streams[&streamState{node: node, versions: versions}] = true
+	}
+}
 
 func TestSharedMachineFirewallCleanup(t *testing.T) {
 	ctx := t.Context()
@@ -21,7 +36,7 @@ func TestSharedMachineFirewallCleanup(t *testing.T) {
 	run := func(m machine) error {
 		nodes := map[string]machine{"office": m}
 		check(t, r.publish(ctx, nodes))
-		p := pass{reconciler: r, Context: ctx, class: gatewayClass(), wanted: map[schema.GroupVersionResource]map[string]bool{}}
+		p := pass{reconciler: r, Context: ctx, role: ingressRole(), wanted: map[schema.GroupVersionResource]map[string]bool{}}
 		if len(r.firewallSources) == 0 {
 			_, err := r.Reconcile(ctx)
 			return err
@@ -46,17 +61,39 @@ func TestSharedMachineFirewallCleanup(t *testing.T) {
 	verify()
 	r.firewallSources = []any{"10.0.0.0/8"}
 	check(t, run(m))
+	verify()
+	acknowledge(t, r, "office")
+	check(t, run(m))
 	verify(int64(80), int64(443))
+	// An ACK for the previous version cannot authorize the new port.
 	delete(m, "192.0.2.2")
+	m["192.0.2.1"] = append(m["192.0.2.1"], site{host: "new.example.org", port: 8080})
 	check(t, run(m))
 	verify(int64(80))
+	// Disconnect, then withdraw the last previously authorized port.
+	acknowledge(t, r)
+	r.firewallSources = []any{"0.0.0.0/0"}
+	check(t, run(m))
+	verify(int64(80))
+	current, err := api.Get(ctx, "ingress-office", meta.GetOptions{})
+	check(t, err)
+	sources, _, _ := u.NestedSlice(current.Object, "spec", "sources")
+	if !reflect.DeepEqual(sources, []any{"10.0.0.0/8"}) {
+		t.Fatal("widened access before ACK", sources)
+	}
+	m["192.0.2.1"] = m["192.0.2.1"][1:]
+	check(t, run(m))
+	verify()
+	acknowledge(t, r, "office")
+	check(t, run(m))
+	verify(int64(8080))
 	r.firewallSources = nil
 	check(t, run(m))
 	verify()
 
 	// Even a matching label cannot authorize adoption or deletion.
 	manual := &u.Unstructured{Object: object{"apiVersion": firewallRules.GroupVersion().String(), "kind": "FirewallRule", "metadata": object{"name": "ingress-office", "labels": object{owner: "true"}}, "spec": object{"ports": []any{int64(8080)}}}}
-	_, err := api.Create(ctx, manual, meta.CreateOptions{})
+	_, err = api.Create(ctx, manual, meta.CreateOptions{})
 	check(t, err)
 	r.firewallSources = []any{"0.0.0.0/0"}
 	if err := run(m); err == nil {

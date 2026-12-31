@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -54,6 +55,7 @@ type rule struct {
 }
 
 type site struct {
+	port      int32 // HTTP port, defaults to 80
 	secret    string
 	host      string
 	rules     []rule
@@ -221,9 +223,11 @@ func (m machine) snapshot(node string) (*cache.Snapshot, error) {
 	clusters := map[string]backend{}
 	keys := map[string]site{}
 	for _, ip := range slices.Sorted(maps.Keys(m)) {
-		var hosts, secure []object
+		hosts := map[int32][]object{}
+		var secure []object
 		for _, s := range m[ip] {
-			hosts = append(hosts, virtualHost(s, s.tls))
+			port := cmp.Or(s.port, 80)
+			hosts[port] = append(hosts[port], virtualHost(s, s.tls))
 			if s.tls {
 				if len(s.key) == 0 {
 					continue
@@ -239,8 +243,14 @@ func (m machine) snapshot(node string) (*cache.Snapshot, error) {
 				}
 			}
 		}
-		if err := add(xds.ListenerType, object{"name": ip + "/http", "address": socket(ip, 80), "filter_chains": []object{chain(hosts)}}, &listener.Listener{}); err != nil {
-			return nil, err
+		for _, port := range slices.Sorted(maps.Keys(hosts)) {
+			name := ip + "/http"
+			if port != 80 {
+				name += fmt.Sprint("/", port)
+			}
+			if err := add(xds.ListenerType, object{"name": name, "address": socket(ip, port), "filter_chains": []object{chain(hosts[port])}}, &listener.Listener{}); err != nil {
+				return nil, err
+			}
 		}
 		if len(secure) > 0 {
 			if err := add(xds.ListenerType, object{"name": ip + "/https", "address": socket(ip, 443), "filter_chains": secure,

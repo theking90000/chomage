@@ -1,4 +1,4 @@
-// Ingress reconciles Edge-backed Gateways and serves per-machine Envoy snapshots.
+// Ingress resolves Edge routes into per-machine Envoy snapshots.
 package main
 
 import (
@@ -40,8 +40,7 @@ func resource(group, name string) schema.GroupVersionResource {
 var (
 	firewallRules = resource("networking.chomage.dev", "firewallrules")
 	edges         = resource("edge.chomage.dev", "edges")
-	classes       = resource(group, "gatewayclasses")
-	gateways      = resource(group, "gateways")
+	roles         = resource("rbac.authorization.k8s.io", "clusterroles")
 	routes        = resource(group, "httproutes")
 	bindings      = resource("dns.chomage.dev", "dnsbindings")
 	certificates  = resource("certs.chomage.dev", "certificates")
@@ -158,7 +157,7 @@ func main() {
 	}()
 	cfg := controller.Config{Interval: 10 * time.Second, Timeout: 2 * time.Minute, Watches: []controller.Watch{
 		{Resource: edges}, {Resource: routes, GenerationOnly: true}, {Resource: services}, {Resource: endpoints},
-		{Resource: bindings}, {Resource: certificates}, {Resource: grants}, {Resource: gateways, Namespace: ns, GenerationOnly: true},
+		{Resource: bindings}, {Resource: certificates}, {Resource: grants},
 	}}
 	if len(sources) > 0 {
 		cfg.Watches = append(cfg.Watches, controller.Watch{Resource: firewallRules, GenerationOnly: true})

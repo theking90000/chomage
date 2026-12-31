@@ -1,7 +1,7 @@
 # Ingress
 
 Run `chomage add ingress` once per cluster. The package supplies the
-GatewayClass, Gateway, ReferenceGrant and HTTPRoute definitions from the standard
+ReferenceGrant and HTTPRoute definitions from the standard
 [Gateway API v1.6.2 bundle](https://github.com/kubernetes-sigs/gateway-api/tree/v1.6.2/config/crd/standard),
 a controller and one Envoy per Linux node. Helm keeps existing CRDs.
 Check compatibility before installing alongside another Gateway implementation.
@@ -9,8 +9,10 @@ Check compatibility before installing alongside another Gateway implementation.
 Edge, DNS and Certs are independent packages. The controller retries failed
 watches and reads the inventory again every ten seconds. Readiness checks
 the xDS port. A missing Edge API blocks reconciliation without preventing
-installation or withdrawing the last snapshot. Each Edge gets a Gateway
-of the same name in `chomage-ingress`, using GatewayClass `chomage`.
+installation or withdrawing the last snapshot. Routes select one cluster-scoped Edge by group, kind and name. Omit the
+parent namespace. Migrate Gateway parents before switching controllers.
+Helm retains previously installed CRDs. Removing the old GatewayClass can
+garbage collect its managed resources before they are recreated.
 
 ## Talos firewall
 
@@ -18,7 +20,11 @@ By default, Ingress uses `firewallSources: ["0.0.0.0/0"]` to allow public
 HTTP and, when configured, HTTPS on all IPv4 addresses of each serving
 machine. Set `spec.values.firewallSources` on the Ingress Package to
 narrower IPv4 CIDRs for private access or `[]` to withdraw automatic
-rules. The operator owns Talos access and cleanup. See the
+rules. Ingress waits for Envoy on each machine to acknowledge the current
+snapshot before opening new ports or widening source access. Pending or
+disconnected proxies keep only existing ports still requested. Withdrawals
+do not wait for acknowledgement. Reserve each port on all machine addresses,
+since Envoy may listen on only a subset. The operator owns Talos access and cleanup. See the
 [setup and verification guide](../../docs/applications/ingress/README.md#allow-traffic-on-talos).
 
 ## Expose a Service
@@ -33,8 +39,9 @@ metadata:
   namespace: apps
 spec:
   parentRefs:
-    - name: internet
-      namespace: chomage-ingress
+    - group: edge.chomage.dev
+      kind: Edge
+      name: internet
   hostnames: [www.example.com]
   rules:
     - backendRefs:
@@ -43,16 +50,15 @@ spec:
 ```
 
 Ingress requests a DNSBinding following the Edge for each hostname and
-looks for a covering Chomage Certificate. Port 80 redirects to HTTPS. Port 443 requires a current
+looks for a covering Chomage Certificate. The HTTP port (parentRefs.port, default 80) redirects to HTTPS. Port 443 requires a current
 Certificate and a matching TLS Secret. For external DNS, set the HTTPRoute
 annotation `ingress.chomage.dev/dns: "false"`. Automatic HTTPS still needs
 DNS-01 through Certs. For HTTP only, set `ingress.chomage.dev/https: "false"`.
 
-This implementation supports one whole Gateway per route, explicit hostnames
+This implementation supports one Edge per route, explicit hostnames
 (including leftmost wildcards), HTTP request matches and weighted
 TCP Service references with numeric Service ports. A Service in another
-namespace requires a ReferenceGrant in that namespace. Each Gateway
-reserves one HTTP listener and supports up to 63 distinct HTTPS hostnames.
+namespace requires a ReferenceGrant in that namespace. An idle Edge opens no ports.
 Unsupported matches or filters prevent backend routing.
 If a backend cannot be resolved, its share of traffic receives HTTP 500.
 Other backends keep their weights and unrelated paths continue routing.
@@ -68,9 +74,7 @@ For example, two routes can match `/git/prod` and `/git/dev` on
 share one DNSBinding, certificate selection and HTTPS listener. Each route
 keeps its own filters, backend permissions and ResolvedRefs condition.
 
-The oldest valid route sets the Edge, DNS and HTTPS settings. Gateway
-replacement preserves the existing DNS request. An unavailable Gateway
-or missing Edge does not transfer the claim to another route.
+The oldest valid route sets the Edge, DNS and HTTPS settings and HTTP port. A missing Edge keeps its claim.
 A conflicting route gets `Accepted=False` with reason
 `HostnameConflict` for the whole route, including any other hostnames.
 Ingress evaluates matches across all compatible routes. Exact paths win,
@@ -115,14 +119,14 @@ authorized certificate can continue serving while the preferred one issues.
 
 Only uncovered names get an automatic Certificate. If the HTTPRoute arrives
 first, issuance may already have started. Ingress retires the automatic
-request after the Gateway switches and its proxies acknowledge the new
+request once the proxies acknowledge the new
 configuration. Removing the shared declaration restores automatic requests
 and can interrupt HTTPS during issuance. Each participating node receives
 the shared private key, including nodes on different Edges.
 
-### Authorize the Gateway
+### Authorize Ingress
 
-Create both permissions in `security`. The ReferenceGrant permits the Gateway reference. The Role
+Create both permissions in `security`. The ReferenceGrant allows ServiceAccounts from the Ingress namespace. The Role
 and binding allow the controller to read just the named Secret. Install the
 permissions and Certificate before the routes to avoid initial issuance.
 
@@ -132,7 +136,7 @@ kind: ReferenceGrant
 metadata: {name: apps, namespace: security}
 spec:
   from:
-    - {group: gateway.networking.k8s.io, kind: Gateway, namespace: chomage-ingress}
+    - {group: "", kind: ServiceAccount, namespace: chomage-ingress}
   to:
     - {group: "", kind: Secret, name: apps-tls}
 ---
@@ -155,7 +159,7 @@ subjects:
 
 ## Operations
 
-Reserve TCP 80 and 443 on the selected addresses. Only the Envoy container
+Reserve the selected HTTP ports and TCP 443 on the selected addresses. Only the Envoy container
 runs as UID 0 with all capabilities dropped except `NET_BIND_SERVICE`.
 The controller runs as a non-root user. After Envoy rejects a configuration,
 the controller waits five seconds before retrying on that stream.
@@ -178,16 +182,12 @@ certificate on upgrade. Rotate the xds-server Secret and roll both
 workloads with the updated trust bundle before its ten-year expiry.
 
 ```sh
-kubectl -n chomage-ingress get gateway internet -o yaml
+kubectl get edge internet -o yaml
 kubectl -n apps get httproute web -o yaml
 kubectl -n chomage-ingress logs deployment/ingress
 ```
 
-Gateway status shows at most 16 addresses. The `AddressesTruncated` condition
-indicates that additional addresses are available on the Edge. Ingress
-programs and checks every resolved member.
-
-Gateway Programmed tracks configuration acknowledgements from connected
+Route Programmed tracks configuration acknowledgements from connected
 proxies on resolved members. Check HTTPRoute Accepted, ResolvedRefs,
 DNSReady and TLSReady separately. Missing optional APIs affect the
 corresponding route conditions. Removing one route preserves the hostname
@@ -198,8 +198,8 @@ and any retained TLS Secrets before reusing an address or removing Ingress.
 
 ## Removal
 
-Helm removes the `chomage` GatewayClass on uninstall. Kubernetes garbage
-collects its Gateways, DNSBindings, automatic Certificates and managed FirewallRules. Helm retains
+Helm removes the `chomage-ingress` ClusterRole on uninstall. Kubernetes garbage
+collects its DNSBindings, automatic Certificates and managed FirewallRules. Helm retains
 the `chomage-ingress` namespace to protect independent resources. Review
 retained Secrets and the privileged namespace before deleting it.
 

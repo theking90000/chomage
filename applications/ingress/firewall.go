@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net/netip"
 	"slices"
 	"strings"
@@ -65,7 +66,7 @@ func (p *pass) syncFirewallSources() error {
 	var failures error
 	for i := range list.Items {
 		rule := &list.Items[i]
-		if rule.GetDeletionTimestamp() != nil || rule.GetLabels()[owner] != "true" || !meta.IsControlledBy(rule, p.class) {
+		if rule.GetDeletionTimestamp() != nil || rule.GetLabels()[owner] != "true" || !meta.IsControlledBy(rule, p.role) {
 			continue
 		}
 		sources, _, err := u.NestedSlice(rule.Object, "spec", "sources")
@@ -85,11 +86,45 @@ func (p *pass) syncFirewallSources() error {
 	return failures
 }
 
+// During pruning, keep only the intersection with each owned rule. Update
+// in place so a pending snapshot can neither create a rule nor widen sources.
+func (p *pass) restrictPending(item *u.Unstructured) (bool, error) {
+	node, _, _ := u.NestedString(item.Object, "spec", "machine")
+	protocol, _, _ := u.NestedString(item.Object, "spec", "protocol")
+	desired := p.pendingPorts[node]
+	if protocol != "tcp" || len(desired) == 0 {
+		return false, nil
+	}
+	ports, _, err := u.NestedSlice(item.Object, "spec", "ports")
+	if err != nil {
+		return false, err
+	}
+	keep := slices.DeleteFunc(ports, func(v any) bool {
+		port, ok := v.(int64)
+		return !ok || !desired[uint32(port)]
+	})
+	if len(keep) == 0 {
+		return false, nil
+	}
+	if len(keep) == len(ports) {
+		return true, nil
+	}
+	if err := u.SetNestedSlice(item.Object, keep, "spec", "ports"); err != nil {
+		return false, err
+	}
+	if _, err := p.api(firewallRules).Update(p, item, meta.UpdateOptions{}); err != nil {
+		return false, err
+	}
+	p.changed = true
+	return true, nil
+}
+
 // Use the published snapshot so shared Edges, redirects and pending TLS
 // certificates all follow the same listener decisions as Envoy.
 func (p *pass) firewall(nodes map[string]machine) error {
 	var failures error
 
+	p.pendingPorts = map[string]map[uint32]bool{}
 	for node, m := range nodes {
 		name := firewallName(node)
 		if len(m) == 0 || p.wanted[firewallRules][name] {
@@ -110,11 +145,13 @@ func (p *pass) firewall(nodes map[string]machine) error {
 				open[socket.GetPortValue()] = true
 			}
 		}
+		if !p.programmed(node) {
+			p.pendingPorts[node] = open
+			continue
+		}
 		var ports []any
-		for _, port := range []uint32{80, 443} {
-			if open[port] {
-				ports = append(ports, int64(port))
-			}
+		for _, port := range slices.Sorted(maps.Keys(open)) {
+			ports = append(ports, int64(port))
 		}
 		if len(ports) == 0 {
 			continue

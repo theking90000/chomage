@@ -19,18 +19,18 @@ const owner = "ingress.chomage.dev/managed"
 type pass struct {
 	*reconciler
 	context.Context
-	class       *u.Unstructured
+	role        *u.Unstructured
 	tlsIndex    *certificateIndex
 	permissions *grantIndex
 	changed     bool
 	retry       error // Non-routing API errors reported after publishing the snapshot.
 	wanted      map[schema.GroupVersionResource]map[string]bool
 
-	retainBindings map[string]object // Expected specs while Gateways are unavailable.
+	pendingPorts map[string]map[uint32]bool // Desired ports on machines awaiting Envoy ACKs.
 }
 
 func (p *pass) api(g schema.GroupVersionResource) dynamic.ResourceInterface {
-	if g == gateways || g == certificates || g == secrets {
+	if g == certificates || g == secrets {
 		return p.client.Resource(g).Namespace(ns)
 	}
 	return p.client.Resource(g)
@@ -41,7 +41,7 @@ func (p *pass) ensure(g schema.GroupVersionResource, kind, name string, spec obj
 		p.wanted[g] = map[string]bool{}
 	}
 	p.wanted[g][name] = true
-	ref := meta.NewControllerRef(p.class, classes.GroupVersion().WithKind("GatewayClass"))
+	ref := meta.NewControllerRef(p.role, roles.GroupVersion().WithKind("ClusterRole"))
 	ref.BlockOwnerDeletion = nil
 	api := p.api(g)
 	current, err := api.Get(p, name, meta.GetOptions{})
@@ -50,7 +50,7 @@ func (p *pass) ensure(g schema.GroupVersionResource, kind, name string, spec obj
 		desired.SetName(name)
 		desired.SetOwnerReferences([]meta.OwnerReference{*ref})
 		desired.SetLabels(map[string]string{owner: "true"})
-		if g == certificates || g == gateways {
+		if g == certificates {
 			desired.SetNamespace(ns)
 		}
 		created, err := api.Create(p, desired, meta.CreateOptions{})
@@ -68,7 +68,7 @@ func (p *pass) ensure(g schema.GroupVersionResource, kind, name string, spec obj
 	if g != firewallRules && len(current.GetOwnerReferences()) == 0 {
 		// Upgrade previously label-only resources without replacing their UIDs.
 		current.SetOwnerReferences([]meta.OwnerReference{*ref})
-	} else if !meta.IsControlledBy(current, p.class) {
+	} else if !meta.IsControlledBy(current, p.role) {
 		return nil, fmt.Errorf("%s/%s belongs to another owner", kind, name)
 	} else if reflect.DeepEqual(current.Object["spec"], spec) {
 		return current, nil
@@ -91,11 +91,15 @@ func (p *pass) prune(g schema.GroupVersionResource) error {
 		return err
 	}
 	for _, item := range list.Items {
-		if !meta.IsControlledBy(&item, p.class) || item.GetLabels()[owner] != "true" || p.wanted[g][item.GetName()] || item.GetDeletionTimestamp() != nil {
+		if !meta.IsControlledBy(&item, p.role) || item.GetLabels()[owner] != "true" || p.wanted[g][item.GetName()] || item.GetDeletionTimestamp() != nil {
 			continue
 		}
-		if g == bindings {
-			if spec, ok := p.retainBindings[item.GetName()]; ok && reflect.DeepEqual(item.Object["spec"], spec) {
+		if g == firewallRules && len(p.pendingPorts) > 0 {
+			keep, err := p.restrictPending(&item)
+			if err != nil {
+				return err
+			}
+			if keep {
 				continue
 			}
 		}
@@ -136,11 +140,6 @@ func conditions(item *u.Unstructured, previous []any, kind, reason string, ok bo
 	return object{"type": kind, "status": state, "reason": reason, "message": reason, "observedGeneration": item.GetGeneration(), "lastTransitionTime": stamp}
 }
 
-func accepted(item *u.Unstructured) object {
-	old, _, _ := u.NestedSlice(item.Object, "status", "conditions")
-	return object{"conditions": []any{conditions(item, old, "Accepted", "Accepted", true)}}
-}
-
 func hostnameID(host string) string {
 	return fmt.Sprintf("ingress-%x", sha256.Sum256([]byte(host)))[:40]
 }
@@ -149,24 +148,4 @@ func current(obj *u.Unstructured, reason string) bool {
 	gen, _, _ := u.NestedInt64(obj.Object, "status", "observedGeneration")
 	actual, _, _ := u.NestedString(obj.Object, "status", "reason")
 	return obj.GetGeneration() == gen && actual == reason
-}
-
-func gatewaySpec(hosts []string, refs map[string]secretRef) object {
-	allowed := object{"namespaces": object{"from": "All"}, "kinds": []any{object{"group": group, "kind": "HTTPRoute"}}}
-	listeners := []any{object{"name": "http", "protocol": "HTTP", "port": int64(80), "allowedRoutes": allowed}}
-	for _, h := range hosts {
-		name := hostnameID(h)
-		ref := refs[h]
-		if ref.name == "" {
-			continue
-		}
-		target := object{"group": "", "kind": "Secret", "name": ref.name}
-		if ref.namespace != ns {
-			target["namespace"] = ref.namespace
-		}
-		listeners = append(listeners, object{"name": name, "hostname": h, "protocol": "HTTPS", "port": int64(443), "allowedRoutes": allowed, "tls": object{
-			"mode": "Terminate", "certificateRefs": []any{target},
-		}})
-	}
-	return object{"gatewayClassName": "chomage", "listeners": listeners}
 }
