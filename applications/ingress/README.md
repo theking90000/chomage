@@ -1,7 +1,7 @@
 # Ingress
 
 Run `chomage add ingress` once per cluster. The package supplies the
-ReferenceGrant and HTTPRoute definitions from the standard
+ReferenceGrant, HTTPRoute, TCPRoute and UDPRoute definitions from the standard
 [Gateway API v1.6.2 bundle](https://github.com/kubernetes-sigs/gateway-api/tree/v1.6.2/config/crd/standard),
 a controller and one Envoy per Linux node. Helm keeps existing CRDs.
 Check compatibility before installing alongside another Gateway implementation.
@@ -17,7 +17,7 @@ garbage collect its managed resources before they are recreated.
 ## Talos firewall
 
 By default, Ingress uses `firewallSources: ["0.0.0.0/0"]` to allow public
-HTTP and, when configured, HTTPS on all IPv4 addresses of each serving
+access to the selected listener ports on all IPv4 addresses of each serving
 machine. Set `spec.values.firewallSources` on the Ingress Package to
 narrower IPv4 CIDRs for private access or `[]` to withdraw automatic
 rules. Ingress waits for Envoy on each machine to acknowledge the current
@@ -64,6 +64,34 @@ If a backend cannot be resolved, its share of traffic receives HTTP 500.
 Other backends keep their weights and unrelated paths continue routing.
 Use Service `internalTrafficPolicy: Local` to restrict forwarding to ready
 endpoints on the receiving node. Schedule the workload independently.
+
+## Expose a TCP or UDP Service
+
+Install the bundled v1 CRDs before upgrading an existing release. Helm
+skips CRD installation during upgrades. A missing route API only disables
+that route kind. Temporary list failures preserve the last snapshot.
+Revoking a Service grant also restricts firewall rules during Edge outages. Grant route write access only to
+trusted operators. An automatic firewall rule exposes a port on every
+IPv4 address of the machine, even where another process is listening.
+
+```yaml
+apiVersion: gateway.networking.k8s.io/v1
+kind: TCPRoute
+metadata: {name: database, namespace: apps}
+spec:
+  parentRefs:
+    - {group: edge.chomage.dev, kind: Edge, name: office, port: 15432}
+  rules:
+    - backendRefs: [{name: database, port: 5432}]
+```
+
+Use UDPRoute for a UDP Service. Specify one Edge port and one numeric
+Service backend. A cross-namespace ReferenceGrant must match the route
+kind. TCP and UDP can share a number. Reserve TCP 2379, 2380, 6443,
+10250, 50000, 50001 and UDP 4789 for the host. HTTP and HTTPS have
+priority. For competing claims on the same socket the oldest route wins,
+then namespace/name. A conflict on any member rejects the whole route.
+Check Accepted, ResolvedRefs and Programmed on the route.
 
 ## Share a hostname
 

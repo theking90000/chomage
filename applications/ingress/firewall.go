@@ -57,66 +57,103 @@ func sourcesCovered(current, desired []any) bool {
 	return true
 }
 
-func (p *pass) syncFirewallSources() error {
+// Revocation can withdraw listeners before Edge discovery. Restrict owned
+// rules from that snapshot even when the rest of the pass cannot run.
+func (p *pass) narrowFirewall() error {
 	api := p.api(firewallRules)
 	list, err := api.List(p, meta.ListOptions{LabelSelector: owner + "=true"})
 	if err != nil {
 		return err
 	}
 	var failures error
+	known := map[string]protocolPorts{}
 	for i := range list.Items {
 		rule := &list.Items[i]
 		if rule.GetDeletionTimestamp() != nil || rule.GetLabels()[owner] != "true" || !meta.IsControlledBy(rule, p.role) {
 			continue
 		}
-		sources, _, err := u.NestedSlice(rule.Object, "spec", "sources")
-		if err != nil || slices.Equal(sources, p.firewallSources) || !sourcesCovered(sources, p.firewallSources) {
-			continue
+		node, _, _ := u.NestedString(rule.Object, "spec", "machine")
+		// A fresh controller has no evidence about this node's listeners yet.
+		if _, ok := p.previous[node]; ok && known[node] == nil {
+			open, err := p.publishedPorts(node)
+			if err != nil {
+				failures = errors.Join(failures, err)
+				continue
+			}
+			known[node] = open
 		}
-		if err := u.SetNestedSlice(rule.Object, p.firewallSources, "spec", "sources"); err != nil {
-			failures = errors.Join(failures, err)
-			continue
+		keep, err := p.narrowRule(rule, known[node])
+		if err == nil && !keep {
+			err = p.remove(api, rule)
 		}
-		if _, err := api.Update(p, rule, meta.UpdateOptions{}); err != nil {
-			failures = errors.Join(failures, err)
-			continue
-		}
-		p.changed = true
+		failures = errors.Join(failures, err)
 	}
 	return failures
 }
 
-// During pruning, keep only the intersection with each owned rule. Update
-// in place so a pending snapshot can neither create a rule nor widen sources.
-func (p *pass) restrictPending(item *u.Unstructured) (bool, error) {
-	node, _, _ := u.NestedString(item.Object, "spec", "machine")
-	protocol, _, _ := u.NestedString(item.Object, "spec", "protocol")
-	desired := p.pendingPorts[node]
-	if protocol != "tcp" || len(desired) == 0 {
-		return false, nil
+type protocolPorts map[string]map[uint32]bool
+
+// A nil port inventory permits only source restrictions. An empty inventory
+// confirms the last listener was removed. Return false to delete the rule.
+func (p *pass) narrowRule(item *u.Unstructured, open protocolPorts) (bool, error) {
+	changed := false
+	if open != nil {
+		protocol, _, _ := u.NestedString(item.Object, "spec", "protocol")
+		desired := open[protocol]
+		ports, _, err := u.NestedSlice(item.Object, "spec", "ports")
+		if err != nil {
+			return false, err
+		}
+		keep := slices.DeleteFunc(ports, func(v any) bool {
+			port, ok := v.(int64)
+			return !ok || !desired[uint32(port)]
+		})
+		if len(keep) == 0 {
+			return false, nil
+		}
+		if len(keep) != len(ports) {
+			if err := u.SetNestedSlice(item.Object, keep, "spec", "ports"); err != nil {
+				return false, err
+			}
+			changed = true
+		}
 	}
-	ports, _, err := u.NestedSlice(item.Object, "spec", "ports")
+	sources, _, err := u.NestedSlice(item.Object, "spec", "sources")
 	if err != nil {
 		return false, err
 	}
-	keep := slices.DeleteFunc(ports, func(v any) bool {
-		port, ok := v.(int64)
-		return !ok || !desired[uint32(port)]
-	})
-	if len(keep) == 0 {
-		return false, nil
+	if !slices.Equal(sources, p.firewallSources) && sourcesCovered(sources, p.firewallSources) {
+		if err := u.SetNestedSlice(item.Object, p.firewallSources, "spec", "sources"); err != nil {
+			return false, err
+		}
+		changed = true
 	}
-	if len(keep) == len(ports) {
-		return true, nil
+	if changed {
+		if _, err := p.api(firewallRules).Update(p, item, meta.UpdateOptions{}); err != nil {
+			return false, err
+		}
+		p.changed = true
 	}
-	if err := u.SetNestedSlice(item.Object, keep, "spec", "ports"); err != nil {
-		return false, err
-	}
-	if _, err := p.api(firewallRules).Update(p, item, meta.UpdateOptions{}); err != nil {
-		return false, err
-	}
-	p.changed = true
 	return true, nil
+}
+
+func (p *pass) publishedPorts(node string) (protocolPorts, error) {
+	snapshot, err := p.cache.GetSnapshot(node)
+	if err != nil {
+		return nil, err
+	}
+	open := protocolPorts{"tcp": {}, "udp": {}}
+	for _, res := range snapshot.GetResources(xds.ListenerType) {
+		socket := res.(*listener.Listener).GetAddress().GetSocketAddress()
+		ip, err := netip.ParseAddr(socket.GetAddress())
+		if err != nil {
+			return nil, err
+		}
+		if ip.Is4() {
+			open[strings.ToLower(socket.GetProtocol().String())][socket.GetPortValue()] = true
+		}
+	}
+	return open, nil
 }
 
 // Use the published snapshot so shared Edges, redirects and pending TLS
@@ -124,45 +161,33 @@ func (p *pass) restrictPending(item *u.Unstructured) (bool, error) {
 func (p *pass) firewall(nodes map[string]machine) error {
 	var failures error
 
-	p.pendingPorts = map[string]map[uint32]bool{}
+	p.pendingPorts = map[string]protocolPorts{}
 	for node, m := range nodes {
 		name := firewallName(node)
 		if len(m) == 0 || p.wanted[firewallRules][name] {
 			continue
 		}
-		snapshot, err := p.cache.GetSnapshot(node)
+		open, err := p.publishedPorts(node)
 		if err != nil {
 			return err
-		}
-		open := map[uint32]bool{}
-		for _, res := range snapshot.GetResources(xds.ListenerType) {
-			socket := res.(*listener.Listener).GetAddress().GetSocketAddress()
-			ip, err := netip.ParseAddr(socket.GetAddress())
-			if err != nil {
-				return err
-			}
-			if ip.Is4() {
-				open[socket.GetPortValue()] = true
-			}
 		}
 		if !p.programmed(node) {
 			p.pendingPorts[node] = open
 			continue
 		}
-		var ports []any
-		for _, port := range slices.Sorted(maps.Keys(open)) {
-			ports = append(ports, int64(port))
-		}
-		if len(ports) == 0 {
-			continue
-		}
-		_, err = p.ensure(firewallRules, "FirewallRule", name, object{
-			"machine": node, "protocol": "tcp", "ports": ports, "sources": p.firewallSources,
-		})
-		if err != nil {
-			// ensure records the name before writing. A conflict on one
-			// machine must not leave a withdrawn port open on another.
-			failures = errors.Join(failures, err)
+		for _, protocol := range []string{"tcp", "udp"} {
+			for i, chunk := range slices.Collect(slices.Chunk(slices.Sorted(maps.Keys(open[protocol])), 256)) {
+				ruleName := name
+				if protocol != "tcp" || i > 0 {
+					ruleName = hostnameID(fmt.Sprintf("%s/%s/%d", node, protocol, i))
+				}
+				ports := make([]any, len(chunk))
+				for j, port := range chunk {
+					ports[j] = int64(port)
+				}
+				_, err := p.ensure(firewallRules, "FirewallRule", ruleName, object{"machine": node, "protocol": protocol, "ports": ports, "sources": p.firewallSources})
+				failures = errors.Join(failures, err)
+			}
 		}
 	}
 	return errors.Join(failures, p.prune(firewallRules))

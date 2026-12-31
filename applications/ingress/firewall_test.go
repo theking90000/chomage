@@ -132,3 +132,37 @@ func TestFirewallSources(t *testing.T) {
 		}
 	}
 }
+
+func TestPendingFirewallBatches(t *testing.T) {
+	ctx := t.Context()
+	r := &reconciler{client: client(), cache: cache.NewSnapshotCache(false, cache.IDHash{}, nil), firewallSources: []any{"10.0.0.0/8"}}
+	const ip = "192.0.2.1"
+	nodes := map[string]machine{"office": {ip: nil}}
+	for port := int32(20000); port <= 20256; port++ {
+		nodes["office"][ip] = append(nodes["office"][ip], site{host: "web.example.org", port: port})
+	}
+	run := func() {
+		t.Helper()
+		p := r.newPass(ctx)
+		p.role = ingressRole()
+		check(t, p.firewall(nodes))
+	}
+	check(t, r.publish(ctx, nodes))
+	acknowledge(t, r, "office")
+	run()
+	// Keep the last TCP port from the second batch. The first one is now
+	// requested only over UDP, which needs its own acknowledgement.
+	nodes["office"][ip] = []site{{host: "web.example.org", port: 20256},
+		{transport: "UDP", port: 20000, rules: []rule{{backends: []backend{{name: "echo"}}}}}}
+	check(t, r.publish(ctx, nodes))
+	run()
+	rules, err := r.client.Resource(firewallRules).List(ctx, meta.ListOptions{})
+	check(t, err)
+	if len(rules.Items) != 1 {
+		t.Fatal(rules.Items)
+	}
+	spec := rules.Items[0].Object["spec"].(object)
+	if spec["protocol"] != "tcp" || !reflect.DeepEqual(spec["ports"], []any{int64(20256)}) {
+		t.Fatal(spec)
+	}
+}

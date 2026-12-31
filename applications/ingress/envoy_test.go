@@ -36,7 +36,7 @@ import (
 	gw "sigs.k8s.io/gateway-api/apis/v1"
 )
 
-// This optional smoke test needs Helm, Envoy and free loopback ports 80/443.
+// This optional smoke test needs Helm, Envoy and free loopback ports 80/443 and 18081 (TCP and UDP).
 func TestEnvoy(t *testing.T) {
 	bin := os.Getenv("ENVOY_BIN")
 	if bin == "" {
@@ -142,6 +142,20 @@ func TestEnvoy(t *testing.T) {
 		{path: "/", filters: []gw.HTTPRouteFilter{{Type: gw.HTTPRouteFilterRequestRedirect, RequestRedirect: &gw.HTTPRequestRedirectFilter{Path: &gw.HTTPPathModifier{Type: gw.FullPathHTTPPathModifier, ReplaceFullPath: ptr.To("/new")}}}}},
 	}}
 	m["127.0.0.1"] = append(m["127.0.0.1"], second, wildcard)
+	echo, err := net.ListenPacket("udp", "127.0.0.1:0")
+	check(t, err)
+	defer echo.Close()
+	go func() {
+		buf := make([]byte, 64)
+		n, addr, err := echo.ReadFrom(buf)
+		if err == nil {
+			echo.WriteTo(buf[:n], addr)
+		}
+	}()
+	udp := backend{name: "echo", targets: []object{{"endpoint": object{"address": socket("127.0.0.1", int32(echo.LocalAddr().(*net.UDPAddr).Port))}}}}
+	m["127.0.0.1"] = append(m["127.0.0.1"],
+		site{transport: "TCP", port: 18081, rules: []rule{{backends: []backend{b}}}},
+		site{transport: "UDP", port: 18081, rules: []rule{{backends: []backend{udp}}}})
 	snapshot, err := m.snapshot("test")
 	check(t, err)
 	check(t, snapshots.SetSnapshot(t.Context(), "test", snapshot))
@@ -211,6 +225,26 @@ func TestEnvoy(t *testing.T) {
 				if !r.programmed("test") {
 					time.Sleep(100 * time.Millisecond)
 					continue
+				}
+				tcp, err := httpClient.Get("http://127.0.0.1:18081/")
+				check(t, err)
+				tcpBody, err := io.ReadAll(tcp.Body)
+				tcp.Body.Close()
+				check(t, err)
+				if string(tcpBody) != "routed" {
+					t.Fatal("TCP forwarding failed")
+				}
+				datagram, err := net.Dial("udp", "127.0.0.1:18081")
+				check(t, err)
+				defer datagram.Close()
+				check(t, datagram.SetDeadline(time.Now().Add(2*time.Second)))
+				_, err = datagram.Write([]byte("ping"))
+				check(t, err)
+				buf := make([]byte, 64)
+				n, err := datagram.Read(buf)
+				check(t, err)
+				if string(buf[:n]) != "ping" {
+					t.Fatal("UDP forwarding failed")
 				}
 				statusFor := func(path string) int {
 					req, err := http.NewRequest("GET", "https://127.0.0.1"+path, nil)
@@ -354,7 +388,7 @@ func TestEnvoy(t *testing.T) {
 
 func TestRetryInterruptedWithdrawal(t *testing.T) {
 	r := &reconciler{client: client(), cache: cache.NewSnapshotCache(false, cache.IDHash{}, nil)}
-	b := backend{name: "shared/web/80", grant: &serviceRef{"apps", "shared", "web"}}
+	b := backend{name: "shared/web/80", grant: &serviceRef{"HTTPRoute", "apps", "shared", "web"}}
 	m := machine{"127.0.0.1": {{host: "app.example.com", rules: []rule{{path: "/", backends: []backend{b}, weights: []int32{1}}}}}}
 	check(t, r.publish(t.Context(), map[string]machine{"node": m}))
 	old, err := r.cache.GetSnapshot("node")

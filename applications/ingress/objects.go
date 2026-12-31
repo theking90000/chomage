@@ -26,7 +26,7 @@ type pass struct {
 	retry       error // Non-routing API errors reported after publishing the snapshot.
 	wanted      map[schema.GroupVersionResource]map[string]bool
 
-	pendingPorts map[string]map[uint32]bool // Desired ports on machines awaiting Envoy ACKs.
+	pendingPorts map[string]protocolPorts // Desired ports on machines awaiting Envoy ACKs.
 }
 
 func (p *pass) api(g schema.GroupVersionResource) dynamic.ResourceInterface {
@@ -95,20 +95,30 @@ func (p *pass) prune(g schema.GroupVersionResource) error {
 			continue
 		}
 		if g == firewallRules && len(p.pendingPorts) > 0 {
-			keep, err := p.restrictPending(&item)
-			if err != nil {
-				return err
-			}
-			if keep {
-				continue
+			node, _, _ := u.NestedString(item.Object, "spec", "machine")
+			if open, ok := p.pendingPorts[node]; ok {
+				keep, err := p.narrowRule(&item, open)
+				if err != nil {
+					return err
+				}
+				if keep {
+					continue
+				}
 			}
 		}
-		uid, version := item.GetUID(), item.GetResourceVersion()
-		if err := api.Delete(p, item.GetName(), meta.DeleteOptions{Preconditions: &meta.Preconditions{UID: &uid, ResourceVersion: &version}}); err != nil {
+		if err := p.remove(api, &item); err != nil {
 			return err
 		}
-		p.changed = true
 	}
+	return nil
+}
+
+func (p *pass) remove(api dynamic.ResourceInterface, item *u.Unstructured) error {
+	uid, version := item.GetUID(), item.GetResourceVersion()
+	if err := api.Delete(p, item.GetName(), meta.DeleteOptions{Preconditions: &meta.Preconditions{UID: &uid, ResourceVersion: &version}}); err != nil {
+		return err
+	}
+	p.changed = true
 	return nil
 }
 

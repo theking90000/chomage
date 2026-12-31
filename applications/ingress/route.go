@@ -59,11 +59,12 @@ func addresses(edge *u.Unstructured, now time.Time) []address {
 }
 
 type serviceRef struct {
+	kind           gw.Kind
 	source, target string
 	name           gw.ObjectName
 }
 
-var errRefNotPermitted = errors.New("HTTPRoute Service reference not permitted")
+var errRefNotPermitted = errors.New("route Service reference not permitted")
 
 // Only the target namespace can authorize the reference. Check before
 // looking up the Service or its endpoints, so denial reveals neither.
@@ -75,13 +76,13 @@ func (p *pass) authorizeService(ref serviceRef) error {
 	if idx.err != nil {
 		return idx.err
 	}
-	if idx.services[ref] || idx.services[serviceRef{source: ref.source, target: ref.target}] {
+	if idx.services[ref] || idx.services[serviceRef{kind: ref.kind, source: ref.source, target: ref.target}] {
 		return nil
 	}
 	return fmt.Errorf("%w: %s/%s", errRefNotPermitted, ref.target, ref.name)
 }
 
-func (r *reconciler) backend(ctx context.Context, namespace string, ref gw.HTTPBackendRef) (backend, error) {
+func (r *reconciler) backend(ctx context.Context, namespace string, ref gw.BackendRef, protocol core.Protocol) (backend, error) {
 	name := string(ref.Name)
 	svc, err := r.client.Resource(services).Namespace(namespace).Get(ctx, name, meta.GetOptions{})
 	if err != nil {
@@ -91,15 +92,18 @@ func (r *reconciler) backend(ctx context.Context, namespace string, ref gw.HTTPB
 	if err = convert.FromUnstructured(svc.Object, &service); err != nil {
 		return backend{}, err
 	}
-	port := slices.IndexFunc(service.Spec.Ports, func(p core.ServicePort) bool { return p.Port == int32(*ref.Port) && p.Protocol == core.ProtocolTCP })
+	port := slices.IndexFunc(service.Spec.Ports, func(p core.ServicePort) bool { return p.Port == int32(*ref.Port) && p.Protocol == protocol })
 	if port < 0 || service.Spec.Type == core.ServiceTypeExternalName {
-		return backend{}, fmt.Errorf("missing TCP Service port %s/%s:%d", namespace, name, *ref.Port)
+		return backend{}, fmt.Errorf("missing %s Service port %s/%s:%d", protocol, namespace, name, *ref.Port)
 	}
 	list, err := r.client.Resource(endpoints).Namespace(namespace).List(ctx, meta.ListOptions{LabelSelector: discovery.LabelServiceName + "=" + name})
 	if err != nil {
 		return backend{}, err
 	}
 	b := backend{name: fmt.Sprintf("%s/%s/%d", namespace, name, *ref.Port)}
+	if protocol == core.ProtocolUDP {
+		b.name += "/udp"
+	}
 	if ptr.Deref(service.Spec.InternalTrafficPolicy, core.ServiceInternalTrafficPolicyCluster) == core.ServiceInternalTrafficPolicyLocal {
 		b.local = map[string][]object{}
 	}
@@ -110,7 +114,7 @@ func (r *reconciler) backend(ctx context.Context, namespace string, ref gw.HTTPB
 			return b, err
 		}
 		for _, p := range slice.Ports {
-			if p.Port == nil || ptr.Deref(p.Protocol, core.ProtocolTCP) != core.ProtocolTCP || ptr.Deref(p.Name, "") != service.Spec.Ports[port].Name {
+			if p.Port == nil || ptr.Deref(p.Protocol, core.ProtocolTCP) != protocol || ptr.Deref(p.Name, "") != service.Spec.Ports[port].Name {
 				continue
 			}
 			for _, ep := range slice.Endpoints {
@@ -351,11 +355,11 @@ func (p *pass) rules(route *gw.HTTPRoute) ([]rule, error) {
 		for _, ref := range spec.BackendRefs {
 			weight := ptr.Deref(ref.Weight, 1)
 			target := string(ptr.Deref(ref.Namespace, gw.Namespace(route.Namespace)))
-			key := serviceRef{route.Namespace, target, ref.Name}
+			key := serviceRef{"HTTPRoute", route.Namespace, target, ref.Name}
 			err := p.authorizeService(key)
 			var b backend
 			if err == nil && weight > 0 {
-				b, err = p.backend(p, target, ref)
+				b, err = p.backend(p, target, ref.BackendRef, core.ProtocolTCP)
 				if err == nil && target != route.Namespace {
 					b.grant = &key
 				}

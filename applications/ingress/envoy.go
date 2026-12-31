@@ -55,6 +55,7 @@ type rule struct {
 }
 
 type site struct {
+	transport string
 	port      int32 // HTTP port, defaults to 80
 	secret    string
 	host      string
@@ -226,14 +227,23 @@ func (m machine) snapshot(node string) (*cache.Snapshot, error) {
 		hosts := map[int32][]object{}
 		var secure []object
 		for _, s := range m[ip] {
-			port := cmp.Or(s.port, 80)
-			hosts[port] = append(hosts[port], virtualHost(s, s.tls))
-			if s.tls {
-				if len(s.key) == 0 {
+			if s.transport != "" {
+				if s.rules[0].backends[0].name == invalidBackend {
 					continue
 				}
-				secure = append(secure, secureChain(s))
-				keys[s.secret] = s
+				if err := add(xds.ListenerType, s.transportListener(ip), &listener.Listener{}); err != nil {
+					return nil, err
+				}
+			} else {
+				port := cmp.Or(s.port, 80)
+				hosts[port] = append(hosts[port], virtualHost(s, s.tls))
+				if s.tls {
+					if len(s.key) == 0 {
+						continue
+					}
+					secure = append(secure, secureChain(s))
+					keys[s.secret] = s
+				}
 			}
 			for _, r := range s.rules {
 				for _, b := range r.backends {
