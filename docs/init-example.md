@@ -6,6 +6,8 @@ Run CLI helpers at the repository root with tracked changes committed or stashed
 
 ## Sync from Git
 
+The operator can run without Git synchronization, but when you declare a `GitSync`, it configures Flux to fetch the specified branch and apply its manifests to the cluster.
+
 For continuous updates, `chomage add operator` can configure the operator and branch synchronization together. Choose a published chart tag, enable Flux synchronization and select a private repository and branch. Use `chomage git sync` to configure or repair read access later.
 
 - With an authenticated `gh` installation, the interactive CLI can offer to create a private GitHub repository, register the deploy key and push after review.
