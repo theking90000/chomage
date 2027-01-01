@@ -37,4 +37,4 @@ only when the node, address and port match.
   16 addresses. Ingress still configures every resolved member. See the
   Edge for the complete list.
 
-[API definition](../../../applications/ingress/chart/crds/gateway.networking.k8s.io_gateways.yaml)
+[API definition](https://github.com/kubernetes-sigs/gateway-api/blob/v1.6.2/config/crd/standard/gateway.networking.k8s.io_gateways.yaml)

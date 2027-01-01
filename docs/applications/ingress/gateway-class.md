@@ -20,4 +20,4 @@ Ingress uses the class as the Kubernetes owner of generated Gateways,
 DNSBindings and automatic Certificates. Deleting the class can remove
 all of those resources.
 
-[API definition](../../../applications/ingress/chart/crds/gateway.networking.k8s.io_gatewayclasses.yaml)
+[API definition](https://github.com/kubernetes-sigs/gateway-api/blob/v1.6.2/config/crd/standard/gateway.networking.k8s.io_gatewayclasses.yaml)
