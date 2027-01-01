@@ -13,17 +13,18 @@ type integration struct {
 
 // Integrations check their prerequisites in the checkout, independent of run order.
 var integrations = map[string]integration{
-	"auto-updater":   {Add: addAutoUpdater, Doctor: doctorAutoUpdater},
-	"backup":         {Add: addBackup, Doctor: doctorBackup},
-	"certs":          {Add: addCerts, Doctor: doctorCerts},
-	"dns":            {Add: addDNS, Doctor: doctorDNS},
-	"edge":           {Add: addEdge, Doctor: doctorEdge},
-	"ingress":        {Add: addIngress, Doctor: doctorIngress},
-	"metrics-server": {Add: addMetricsServer, Doctor: doctorMetricsServer},
-	"storage":        {Add: addStorage, Doctor: doctorStorage},
-	"operator":       {NeedsIdentity: true, Add: addOperator, Doctor: doctorOperator},
-	"git-editor":     {NeedsIdentity: true, Add: addGitEditor, Doctor: doctorGitEditor},
-	"git-watch":      {Add: addGitWatch, Doctor: doctorGitWatch},
+	"auto-updater":     {Add: addAutoUpdater, Doctor: doctorAutoUpdater},
+	"backup":           {Add: addBackup, Doctor: doctorBackup},
+	"certs":            {Add: addCerts, Doctor: doctorCerts},
+	"dns":              {Add: addDNS, Doctor: doctorDNS},
+	"edge":             {Add: addEdge, Doctor: doctorEdge},
+	"ingress":          {Add: addIngress, Doctor: doctorIngress},
+	"metrics-server":   {Add: addMetricsServer, Doctor: doctorMetricsServer},
+	"storage":          {Add: addStorage, Doctor: doctorStorage},
+	"portable-storage": {Add: addPortableStorage, Doctor: doctorPortableStorage},
+	"operator":         {NeedsIdentity: true, Add: addOperator, Doctor: doctorOperator},
+	"git-editor":       {NeedsIdentity: true, Add: addGitEditor, Doctor: doctorGitEditor},
+	"git-watch":        {Add: addGitWatch, Doctor: doctorGitWatch},
 }
 
 func integrationNames() []string { return slices.Sorted(maps.Keys(integrations)) }

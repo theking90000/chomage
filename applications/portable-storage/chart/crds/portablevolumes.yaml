@@ -1,0 +1,53 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: portablevolumes.storage.chomage.dev
+spec:
+  group: storage.chomage.dev
+  scope: Cluster
+  names:
+    kind: PortableVolume
+    plural: portablevolumes
+    singular: portablevolume
+  versions:
+    - name: v1
+      served: true
+      storage: true
+      additionalPrinterColumns:
+        - {name: Phase, type: string, jsonPath: .status.phase}
+        - {name: Machine, type: string, jsonPath: .status.placement.node}
+        - {name: Generation, type: integer, jsonPath: .status.placement.generation}
+        - {name: Reason, type: string, jsonPath: .status.reason}
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec, status]
+          properties:
+            spec:
+              type: object
+              required: [class, namespace, claim, uid, bytes, repositoryID, policy]
+              x-kubernetes-validations:
+                - rule: self == oldSelf
+                  message: Volume identity and recovery policy are immutable.
+              properties:
+                class: {type: string}
+                namespace: {type: string, pattern: '^[a-z0-9-]+$'}
+                claim: {type: string}
+                uid: {type: string}
+                bytes: {type: integer, format: int64, minimum: 1}
+                repositoryID: {type: string, pattern: '^[0-9a-f]{64}$'}
+                policy: {type: object, x-kubernetes-preserve-unknown-fields: true}
+            status:
+              type: object
+              required: [phase, placement]
+              x-kubernetes-preserve-unknown-fields: true
+              properties:
+                phase:
+                  type: string
+                  enum: [Detached, Reserved, Attaching, Attached, Idle, Detaching]
+                placement:
+                  type: object
+                  required: [generation]
+                  x-kubernetes-preserve-unknown-fields: true
+                  properties:
+                    generation: {type: integer, format: int64, minimum: 0}

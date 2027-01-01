@@ -1,0 +1,167 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: chomage-portable
+  labels:
+    pod-security.kubernetes.io/enforce: privileged
+{{- range $role := list "node" "controller" "scheduler" }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  namespace: chomage-portable
+  name: {{ $role }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: chomage:portable:{{ $role }}
+rules:
+  - apiGroups: [storage.chomage.dev]
+    resources: [portablevolumes]
+    verbs: [get, list, watch, update{{ if eq $role "scheduler" }}, create{{ end }}]
+  - apiGroups: [storage.chomage.dev]
+    resources: [storagepools]
+    verbs: [get, list, watch{{ if ne $role "node" }}, update{{ end }}]
+  - apiGroups: [backup.chomage.dev]
+    resources: [backuprepositories]
+    verbs: [get, list, watch]
+{{- if ne $role "node" }}
+  - apiGroups: [storage.chomage.dev]
+    resources: [portablestorageclasses]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [nodes, pods, persistentvolumeclaims, persistentvolumes]
+    verbs: [get, list, watch]
+  - apiGroups: [storage.k8s.io]
+    resources: [storageclasses, csinodes, csidrivers, volumeattachments, volumeattributesclasses]
+    verbs: [get, list, watch]
+{{- end }}
+{{- if eq $role "controller" }}
+  - apiGroups: [storage.chomage.dev]
+    resources: [portablestorageclasses/status]
+    verbs: [update]
+  - apiGroups: [storage.k8s.io]
+    resources: [storageclasses]
+    verbs: [create]
+  - apiGroups: [storage.k8s.io]
+    resources: [volumeattachments]
+    verbs: [delete]
+  - apiGroups: [storage.k8s.io]
+    resources: [volumeattachments, volumeattachments/status]
+    verbs: [patch, update]
+  - apiGroups: [""]
+    resources: [persistentvolumes]
+    verbs: [create, update, patch, delete]
+  - apiGroups: [""]
+    resources: [persistentvolumeclaims]
+    verbs: [update, patch]
+  - apiGroups: [""]
+    resources: [events]
+    verbs: [create, update, patch, list, watch]
+{{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: chomage:portable:{{ $role }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: chomage:portable:{{ $role }}
+subjects:
+  - {kind: ServiceAccount, namespace: chomage-portable, name: {{ $role }}}
+{{- end }}
+{{- range $role := list "kube-scheduler" "volume-scheduler" }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: chomage:portable:{{ $role }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:{{ $role }}
+subjects:
+  - {kind: ServiceAccount, namespace: chomage-portable, name: scheduler}
+{{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  namespace: chomage-portable
+  name: portable-repository
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [capacity]
+    verbs: [patch]
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get]
+  - apiGroups: [backup.chomage.dev]
+    resources: [backups, restores]
+    verbs: [get, create]
+  - apiGroups: [backup.chomage.dev]
+    resources: [backups/status, restores/status]
+    verbs: [update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  namespace: chomage-portable
+  name: portable-repository
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: portable-repository
+subjects:
+  - {kind: ServiceAccount, namespace: chomage-portable, name: node}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  namespace: chomage-portable
+  name: repository-delivery
+rules:
+  - apiGroups: [backup.chomage.dev]
+    resources: [backups, restores]
+    verbs: [get, list, delete]
+  - apiGroups: [backup.chomage.dev]
+    resources: [backups/status, restores/status]
+    verbs: [update]
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get, create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  namespace: chomage-portable
+  name: repository-delivery
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: repository-delivery
+subjects:
+  - {kind: ServiceAccount, namespace: chomage-portable, name: controller}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {namespace: chomage-portable, name: capacity}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {namespace: chomage-portable, name: capacity-reader}
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [capacity]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {namespace: chomage-portable, name: capacity-reader}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: capacity-reader}
+subjects:
+  - {kind: ServiceAccount, namespace: chomage-portable, name: scheduler}
