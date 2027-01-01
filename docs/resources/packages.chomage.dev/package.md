@@ -49,6 +49,7 @@ The Package selects the chart. The published chart pins its container image.
 | --- | --- | --- |
 | Operator | `charts/operator` | `images/operator` |
 | [Git Editor](../../applications/git-editor.md) | `charts/git-editor` | `images/git-editor` |
+| [Single sign-on](../../applications/sso/README.md) | `charts/sso` | `images/sso` |
 | [Metrics Server](../../applications/metrics-server.md) | `charts/metrics-server` | Upstream `registry.k8s.io/metrics-server/metrics-server` |
 | [Metrics](../../applications/metrics.md) | `charts/metrics` | Upstream `quay.io/prometheus/prometheus` |
 
