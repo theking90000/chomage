@@ -3,5 +3,10 @@ image: quay.io/prometheus/prometheus@sha256:6f3b8b7ead4fb2d146b89503b5d244ee51df
 namespaces: []
 retentionTime: 15d
 retentionSize: 2GB
-# Existing claim in chomage-metrics. Empty uses ephemeral storage.
+# Required. Choose a filesystem StorageClass suitable for Prometheus.
+storageClassName: ""
+storageSize: 5Gi
+# Defaults to <release>-data in chomage-metrics.
+claimName: ""
+# Mount a pre-provisioned claim instead of creating one.
 existingClaim: ""

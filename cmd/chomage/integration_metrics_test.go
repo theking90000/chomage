@@ -16,11 +16,18 @@ func TestMetricsIntegrations(t *testing.T) {
 			_, err = git(nil, "commit", "--allow-empty", "-m", "Initial")
 			check(t, err)
 			registry := testRegistry(t)
-			invoke(t, "add "+chart, "1", "chomage", registry, "main", "n")
-			s := invoke(t, "add "+chart, "2", "chomage", registry, "main", "y")
+			answers := []string{"chomage", registry, "main"}
+			if chart == "metrics" {
+				answers = append(answers, "local-ssd")
+			}
+			invoke(t, "add "+chart, "1", append(answers, "n")...)
+			s := invoke(t, "add "+chart, "2", append(answers, "y")...)
 			pkg, err := s.Get(id("packages", "Package", chart))
 			check(t, err)
 			want := spec{"chart": chart, "repositoryRef": spec{"name": "chomage"}, "digest": testDigest}
+			if chart == "metrics" {
+				want["values"] = spec{"storageClassName": "local-ssd"}
+			}
 			if !reflect.DeepEqual(pkg.Spec(), want) {
 				t.Fatal(pkg.Spec())
 			}
@@ -30,5 +37,13 @@ func TestMetricsIntegrations(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+func TestMetricsRequiresStorageClass(t *testing.T) {
+	for _, name := range []string{"", "Invalid Class", "a..b"} {
+		if validateMetricsStorage(spec{"storageClassName": name}) == nil {
+			t.Errorf("accepted %q", name)
+		}
 	}
 }

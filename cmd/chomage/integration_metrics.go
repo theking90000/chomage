@@ -6,6 +6,7 @@ import (
 	"regexp"
 
 	"github.com/theking90000/chomage/packages/git/editor"
+	"k8s.io/apimachinery/pkg/util/validation"
 )
 
 func metricsIntegration(chart, hint string) integration {
@@ -27,6 +28,13 @@ func addMetrics(w *wizard, chart, hint string) error {
 	if err != nil {
 		return err
 	}
+	if chart == "metrics" {
+		values := spec{"storageClassName": w.ask("Prometheus storage class name", "")}
+		if err := validateMetricsStorage(values); err != nil {
+			return err
+		}
+		fields["values"] = values
+	}
 	fmt.Fprintln(w.out, hint)
 	return w.add(key, fields)
 }
@@ -44,6 +52,12 @@ func doctorMetrics(w *wizard, chart string) error {
 	if fields["chart"] != chart || !regexp.MustCompile("^sha256:[a-f0-9]{64}$").MatchString(digest) {
 		return fmt.Errorf("expected Package/%[1]s to pin the %[1]s chart by SHA-256 digest", chart)
 	}
+	if chart == "metrics" {
+		values, _ := fields["values"].(spec)
+		if err := validateMetricsStorage(values); err != nil {
+			return err
+		}
+	}
 	ref, _ := fields["repositoryRef"].(spec)
 	name, _ := ref["name"].(string)
 	if name == "" {
@@ -51,6 +65,14 @@ func doctorMetrics(w *wizard, chart string) error {
 	}
 	if _, err := w.Get(id("packages", "Repository", name)); err != nil {
 		return fmt.Errorf("check Repository/%s: %w", name, err)
+	}
+	return nil
+}
+
+func validateMetricsStorage(values spec) error {
+	name, _ := values["storageClassName"].(string)
+	if len(validation.IsDNS1123Subdomain(name)) != 0 {
+		return errors.New("Package/metrics requires a valid StorageClass name in spec.values.storageClassName")
 	}
 	return nil
 }

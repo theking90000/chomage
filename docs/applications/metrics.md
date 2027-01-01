@@ -6,7 +6,12 @@ installation. Discovery follows pod changes through the Kubernetes API.
 [Metrics Server](metrics-server.md) independently supplies CPU and memory
 measurements for autoscaling.
 
-## Install and verify
+## Install
+
+Choose a filesystem StorageClass such as [local storage](storage/README.md).
+Enter its name when prompted. The CLI saves it in `spec.values.storageClassName`.
+The chart creates a ReadWriteOnce PVC in `chomage-metrics` and mounts it
+at `/prometheus`.
 
 ```sh
 chomage add metrics
@@ -23,24 +28,9 @@ spec:
   repositoryRef: {name: official}
   chart: metrics
   digest: "sha256:<64 hexadecimal characters>"
+  values:
+    storageClassName: local-ssd
 ```
-
-After syncing, forward the internal Service to your workstation.
-
-```sh
-kubectl -n chomage-metrics port-forward svc/prometheus 9090:9090
-```
-
-Open [Targets](http://localhost:9090/targets) and query
-`up{job="kubernetes-pods"}` in the Prometheus UI. A value of 1 means the
-last scrape succeeded. For 0, inspect the target error and check the network
-path, TLS certificate and response format. For missing targets, check the
-live pod annotations, declared ports, namespace selection and discovery logs
-with `kubectl -n chomage-metrics logs deploy/prometheus`.
-
-The HTTP API at `http://prometheus.chomage-metrics.svc:9090` has no login.
-Restrict network access to trusted clients. Anyone with access can read
-collected metrics, target metadata and configuration.
 
 ## Publish a target
 
@@ -78,17 +68,26 @@ Configure these fields under `Package.spec.values`.
 | `namespaces` | `[]` | Watch all namespaces. Supply a list of existing trusted namespaces to scope both discovery and RBAC. |
 | `retentionTime` | `15d` | Maximum age of stored blocks |
 | `retentionSize` | `2GB` | Size threshold for deleting old blocks. Leave extra room for the write-ahead log and active data. |
-| `existingClaim` | `""` | Use an existing writable filesystem PVC in `chomage-metrics` to keep history across pod replacements |
+| `storageClassName` | Required | StorageClass to request for the PVC |
+| `storageSize` | `5Gi` | Capacity to request, including room for active data and the write-ahead log |
+| `claimName` | `<release>-data` | Override the generated PVC name |
+| `existingClaim` | `""` | Mount an existing PVC in `chomage-metrics` instead of creating one |
 | `image` | Prometheus v3.17.0 by digest | Server image |
 
 The service account can list and watch full pod objects in scope. Anyone
 who can create pods there can publish metrics and consume monitoring
 resources. Restrict the list on shared clusters.
 
-By default, replacing the pod deletes its history, including on configuration
-upgrades. For persistence, provision a dedicated [local volume](storage/README.md)
-writable by UID/GID 65534. Set `existingClaim` before collecting data you want
-to keep. Switching volumes does not migrate history.
+The default release `metrics` uses `metrics-data`. Pod replacements reuse
+the same claim. The filesystem must be writable by UID/GID 65534.
+Changing the name selects different storage and does not migrate data.
+To change the StorageClass, provision a new claim with a different name.
 
-Remove the Package and sync to stop collection. The namespace and any
-independently managed claim remain. No application changes are required.
+When upgrading, set `storageClassName` before applying the new chart.
+History in an old ephemeral volume is lost when the pod is replaced.
+To continue using an existing PVC, keep `existingClaim`, leave `claimName`
+empty and enter the existing class. The chart does not resize or change
+the class of an externally managed claim.
+
+Removing the Package stops collection. Helm keeps the namespace and
+the PVC. Delete the claim separately only when its history is no longer needed.

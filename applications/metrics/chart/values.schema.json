@@ -1,7 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft-07/schema#",
   "type": "object",
-  "required": ["namespaces", "retentionTime", "retentionSize", "existingClaim", "image"],
+  "required": ["namespaces", "retentionTime", "retentionSize", "existingClaim", "storageClassName", "storageSize", "claimName", "image"],
+  "definitions": {
+    "optionalName": {
+      "type": "string",
+      "maxLength": 253,
+      "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$"
+    }
+  },
   "properties": {
     "namespaces": {
       "type": "array",
@@ -14,7 +21,10 @@
     },
     "retentionTime": {"type": "string", "pattern": "^[1-9][0-9]*(ms|s|m|h|d|w|y)$"},
     "retentionSize": {"type": "string", "pattern": "^[1-9][0-9]*(B|KB|MB|GB|TB|PB|EB)$"},
-    "existingClaim": {"type": "string"},
+    "storageClassName": {"$ref": "#/definitions/optionalName"},
+    "storageSize": {"type": "string", "pattern": "^[1-9][0-9]*([KMGTPE]i|[kMGTPE])?$"},
+    "claimName": {"$ref": "#/definitions/optionalName"},
+    "existingClaim": {"$ref": "#/definitions/optionalName"},
     "image": {"type": "string", "pattern": "^.+@sha256:[a-f0-9]{64}$"}
   }
 }
