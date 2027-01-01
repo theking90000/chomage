@@ -3,7 +3,7 @@
 Connect a [BackupRepository](backup-repository.md), then create one
 [Backup](backup.md) per recovery point and one [Restore](restore.md)
 per recovery attempt.
-Each ordinary PVC request runs once. For recurring snapshots, your automation must create a new Backup name each time. Retention determines what to keep. This version supports Restic
+Each ordinary PVC request runs once. For recurring snapshots, use [Backup Scheduler](../backup-scheduler/README.md). Retention determines what to keep. This version supports Restic
 repositories on S3-compatible storage over HTTPS and filesystem volumes.
 
 Before sharing credentials, [configure the cluster identity and operator](../../init-example.md#sync-from-git).

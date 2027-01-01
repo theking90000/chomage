@@ -9,14 +9,14 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 )
 
-func metricsIntegration(chart, hint string) integration {
+func chartIntegration(chart, hint string) integration {
 	return integration{
-		Add:    func(w *wizard) error { return addMetrics(w, chart, hint) },
-		Doctor: func(w *wizard) error { return doctorMetrics(w, chart) },
+		Add:    func(w *wizard) error { return addChartPackage(w, chart, hint) },
+		Doctor: func(w *wizard) error { return doctorChartPackage(w, chart) },
 	}
 }
 
-func addMetrics(w *wizard, chart, hint string) error {
+func addChartPackage(w *wizard, chart, hint string) error {
 	key := id("packages", "Package", chart)
 	if _, err := w.Get(key); err == nil {
 		return fmt.Errorf("Package/%s already exists", chart)
@@ -39,7 +39,7 @@ func addMetrics(w *wizard, chart, hint string) error {
 	return w.add(key, fields)
 }
 
-func doctorMetrics(w *wizard, chart string) error {
+func doctorChartPackage(w *wizard, chart string) error {
 	pkg, err := w.Get(id("packages", "Package", chart))
 	if errors.Is(err, editor.ErrNotFound) {
 		return nil
