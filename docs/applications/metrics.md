@@ -44,8 +44,8 @@ collected metrics, target metadata and configuration.
 
 ## Publish a target
 
-Put annotations on the pod template. This example shows the
-[Portable Storage](portable-storage/README.md) controller's metrics port.
+Put annotations on the pod template. This example advertises an application
+that serves metrics on TCP port 9808.
 
 ```yaml
 spec:
@@ -56,7 +56,7 @@ spec:
         prometheus.io/port: "9808"
     spec:
       containers:
-        - name: driver
+        - name: app
           ports:
             - name: metrics
               containerPort: 9808
