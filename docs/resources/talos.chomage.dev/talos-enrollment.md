@@ -1,6 +1,6 @@
 # TalosEnrollment
 
-TalosEnrollment binds one [Machine](../chomage.dev/machine.md) to a Talos role and a WireGuard member. It declares the installation and ongoing configuration that the enrollment agent reconciles on that host.
+TalosEnrollment binds one [Machine](../chomage.dev/machine.md) to a Talos role and a WireGuard member. It declares the installation and ongoing configuration that Chomage reconciles on that host.
 
 ```yaml
 apiVersion: talos.chomage.dev/v1
@@ -16,11 +16,14 @@ spec:
 
 ## spec
 
+`talos.chomage.dev/v1` · Cluster scope · `talosenrollments`
+
 | Field | Type | Contract |
 | --- | --- | --- |
-| `machine` | `string` | Required. Machine name. Selects the provisioning target and installed hostname. |
-| `configuration` | `string` | Required. [TalosConfiguration](talos-configuration.md) name. Selects the cluster, role and components. |
-| `network.member` | `string` | Required. [NetworkMember](../networking.chomage.dev/network-member.md) name. Selects the host's WireGuard address, key and peers. |
+| `machine` | string | Machine name. Selects the provisioning target and installed hostname. Required · min length `1` · max length `253` |
+| `configuration` | string | [TalosConfiguration](talos-configuration.md) name. Selects the cluster, role and components. Required · min length `1` · max length `253` |
+| `network` | object | Management network assignment. Required |
+| `network.member` | string | [NetworkMember](../networking.chomage.dev/network-member.md) name. Selects the host's WireGuard address, key and peers. Required · min length `1` · max length `253` |
 
 ## Exclusive claims
 
@@ -37,7 +40,7 @@ The selected member must be distinct from [Cluster.spec.accessFrom](../chomage.d
 
 ## Installation
 
-Supply SSH access through the Machine for initial provisioning. **Installing Talos permanently erases the system disk and requires explicit approval.** The agent manages the installed system through the Talos API over WireGuard.
+Supply SSH access through the Machine for initial provisioning. **Installing Talos permanently erases the system disk and requires explicit approval.** Chomage manages the installed system through the Talos API over WireGuard.
 
 ## GRUB installation and restart
 

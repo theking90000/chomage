@@ -13,9 +13,11 @@ spec:
 
 ## spec
 
+`networking.chomage.dev/v1` · Cluster scope · `networks`
+
 | Field | Type | Contract |
 | --- | --- | --- |
-| `subnet` | `string` | Required. Canonical RFC 1918 IPv4 CIDR with a prefix length of at most 30. |
+| `subnet` | string | Canonical RFC 1918 IPv4 CIDR with a prefix length of at most 30. Required · min length `1` · max length `18` |
 
 ## Address allocation
 

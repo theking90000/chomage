@@ -70,12 +70,6 @@ subjects:
 
 ## Verify access
 
-```sh
-kubectl -n security get referencegrant apps -o yaml
-kubectl -n security get certificates.certs.chomage.dev apps -o yaml
-kubectl -n apps get httproute web -o yaml
-```
-
 Check that the Certificate is ready and the [HTTPRoute](http-route.md) reports `TLSReady=True`. Revoking
 the grant makes the shared Secret ineligible. Ingress can request an
 automatic replacement if the route still requires HTTPS.

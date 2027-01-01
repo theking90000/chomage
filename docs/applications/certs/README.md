@@ -4,19 +4,15 @@ Certs issues and renews TLS certificates across DNS zones.
 Applications read a Kubernetes TLS Secret in their namespace. DNS-01 works
 without Edge, Ingress or an open HTTP port.
 
-## Install
+## Installation
 
-Declare one `Package/certs` per cluster. Run `chomage add certs` to
-choose the chart and ACME account, then review and push the commit.
-The Package installs and manages cert-manager, the issuer, the Certs
-controller and the DNS-01 solver. A cluster with an existing independent
-cert-manager installation needs a migration before enabling this Package.
+```sh
+chomage add certs
+```
 
-## Package values
+Use the [official repository and chart digest](../README.md#declare-a-package-in-yaml) for the YAML alternative.
 
-The default server is Let's Encrypt production. Test with staging first.
-
-```yaml
+```yaml package
 apiVersion: packages.chomage.dev/v1
 kind: Package
 metadata:
@@ -27,8 +23,13 @@ spec:
   digest: "sha256:<64 hexadecimal characters>"
   values:
     email: admin@example.com
-    server: https://acme-staging-v02.api.letsencrypt.org/directory
 ```
+
+Certs includes cert-manager. Migrate an existing independent installation before enabling this Package. Use one installation per cluster.
+
+## Package values
+
+Set `spec.values.email` to the ACME account contact. The default `server` is the production Let's Encrypt directory. For testing, use `https://acme-staging-v02.api.letsencrypt.org/directory`.
 
 Omit `server` for production. The chart selects a separate ACME account
 Secret per directory. Changing the server does not force existing certificates
@@ -42,30 +43,9 @@ Certs creates a [DNSBinding](../dns/dns-binding.md) for each DNS-01 challenge.
 [DNS](../dns/README.md) selects the zone and publishes the TXT value.
 cert-manager checks propagation before requesting ACME validation.
 
-## Access and troubleshooting
+## Access
 
-Use a trusted cluster. Restrict permission to request Certificates or use
-the ClusterIssuer to principals allowed to obtain certificates for **all**
-managed zones. Restrict write access to DNSBindings and the solver API.
-The controller
-can create and update cert-manager Certificates across namespaces. Only
-the solver needs DNSBinding write access. Neither needs provider credentials
-or API access to read Secrets.
-
-The Package includes cert-manager. To check the installation, run
-
-```sh
-kubectl -n cert-manager get deployments
-kubectl get apiservice v1alpha1.acme.chomage.dev
-kubectl get clusterissuer chomage-certs
-```
-
-For a missing solver, check the APIService conditions, control plane access
-to the solver on TCP 8443, CA injection and the solver Deployment. For an
-unready issuer, inspect `kubectl describe clusterissuer chomage-certs`.
-For pending validation, inspect cert-manager Challenges and the generated
-[DNSBindings](../dns/dns-binding.md). Check public TXT visibility with
-`dig +short TXT _acme-challenge.example.com`.
+Limit requests to principals trusted to obtain certificates for **all** managed zones. Restrict changes to DNSBindings and access to the issuer.
 
 The solver deletes its temporary DNSBinding after validation.
 [DNS retains published records](../dns/dns-binding.md#ownership) when a

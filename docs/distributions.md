@@ -1,49 +1,23 @@
-# Distributions
+# Reconciliation
 
-A distribution combines Chomage packages for a particular job. Use **chomage-k8s** to manage your infrastructure from your computer. You can also install **chomage-operator** to take care of Chomage and Flux inside a Kubernetes cluster.
-
-## Prepare a repository
-
-Use the standalone [chomage CLI](setup.md) to create one cluster repository and add machines with interactive prompts. Each confirmed operation creates a local Git commit.
+A local commit, publication to a remote branch and a change to the running cluster are separate events. The configuration determines which events follow automatically.
 
 ## From your computer
 
-With **chomage-k8s**, you can start with existing machines and a description of your setup. You can prepare the first server, connect machines across sites and bring them together in a cluster.
+`chomage-k8s` reads a selected commit and reconciles the machines, private network and cluster. It also installs [Flux](resources/packages.chomage.dev/package.md#flux), publishes Repository and Package declarations and can start [GitSync](resources/git.chomage.dev/git-sync.md) with its referenced encrypted Credential.
 
-```text
-           chomage-k8s
-                |
-     +----------+----------+
-     |          |          |
-  Machines   Network    Cluster
-```
-
-This distribution reads a saved version of your setup from a local Git repository. You choose the version and when to apply it. Chomage checks the installation, makes the changes it can and reports anything that still needs attention.
+Use this path for initial provisioning and changes to machine enrollment. A local run finishes once its checks settle. It does not continuously watch your branch or submit arbitrary application manifests.
 
 ## Inside Kubernetes
 
-The [Package](resources/packages.chomage.dev/package.md) resource lets you choose which build of **chomage-operator** to install. It runs continuously and maintains its own installation, the resource types Chomage uses in Kubernetes and [Flux](resources/packages.chomage.dev/package.md#flux).
+The optional `chomage-operator` runs continuously. It maintains Chomage and Flux, provides access to shared credentials and applies declared firewall and storage settings to machines. [GitSync](init-example.md#sync-from-git) gives Flux a branch to follow.
 
-```text
-       Kubernetes cluster
-    +------------------------+
-    |    chomage-operator    |
-    |       |                |
-    |       +-- Chomage      |
-    |       +-- Flux         |
-    +------------------------+
-```
+| Change | When it takes effect |
+| --- | --- |
+| Edit an uncommitted file | Neither the workstation nor Flux sees it yet. |
+| Commit a new machine | Run `chomage-k8s` and approve installation. |
+| Publish an application declaration on the tracked branch | Flux applies it when the required API is available. |
+| A node address changes | Installed Edge and DNS applications can update a record without a commit. |
+| Turn off your computer | Running workloads, installed applications and branch synchronization continue in the cluster. |
 
-A [GitSync](resources/git.chomage.dev/git-sync.md) tells Flux to follow a branch and apply the repository root.
-
-**chomage-operator** expands each [FirewallPolicy](resources/networking.chomage.dev/firewall-policy.md) into one rule per selected node. Only **chomage-operator** reconciles [FirewallRule](resources/networking.chomage.dev/firewall-rule.md) resources. It uses the Talos API to allow traffic on individual machines. **chomage-k8s** maintains the rules required for cluster access during enrollment. If the operator stops, Talos keeps the rules already applied.
-
-The operator also reconciles [StoragePool](resources/storage.chomage.dev/storage-pool.md) mounts. Firewall and storage changes share the `chomage-talos` Lease in `chomage-system` so only one operator updates Talos configuration at a time. The workstation distribution registers the StoragePool definition locally and leaves mounting to the operator.
-
-The leader watches FirewallPolicy, FirewallRule and StoragePool changes, Machine creation and deletion, and changes to node and pod membership, labels and addresses. It also checks every 30 seconds to detect changes outside Kubernetes, such as a disconnected disk.
-
-When upgrading from a version that uses a different Lease name, stop all old operator replicas before starting the new version. Otherwise both versions can update Talos configuration concurrently.
-
-## Using both
-
-For example, you might delegate maintenance of Flux to the operator while keeping control of machine installations. When you need another server, use **chomage-k8s** to enroll it. The operator continues to look after its part of the cluster.
+A successful sync means the declarations were applied. Each resource can still be waiting for its own requirements. Where available, compare `status.observedGeneration` with `metadata.generation` before relying on reported readiness.

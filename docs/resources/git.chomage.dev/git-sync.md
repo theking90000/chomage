@@ -20,12 +20,14 @@ spec:
 
 ## spec
 
-| Field | Contract |
-| --- | --- |
-| `url` | Required SSH URL with the `ssh://` scheme. |
-| `branch` | Required branch name to follow. |
-| `interval` | Positive duration such as `30s` or `5m` for fetching, applying and retrying failed applications. |
-| `credentials` | Optional [Credential](../credentials.chomage.dev/credential.md) name. Omitting it leaves Flux without an SSH Secret. Most SSH servers require authentication. |
+`git.chomage.dev/v1` · Cluster scope · `gitsyncs`
+
+| Field | Type | Contract |
+| --- | --- | --- |
+| `url` | string | SSH URL with the `ssh://` scheme. Required · pattern `^ssh://([^@/:[:space:]]+@)?(\[[0-9a-fA-F:]+\]\|[^@/:[:space:]]+)(:[0-9]+)?/[^[:space:]]+$` |
+| `branch` | string | Branch name to follow. Required · pattern `^[^[:space:]]+$` |
+| `interval` | string | Positive duration such as `30s` or `5m` for fetching, applying and retrying failed applications. Required · pattern `^([0-9]+(\.[0-9]+)?(ms\|s\|m\|h))+$` |
+| `credentials` | string | [Credential](../credentials.chomage.dev/credential.md) name. Omitting it leaves Flux without an SSH Secret. Most SSH servers require authentication. Optional · min length `1` · max length `253` |
 
 ## SSH access
 
@@ -51,11 +53,6 @@ Check that `Package.spec.values.identity.credential` selects the right age key a
 ## Progress and retries
 
 The operator creates a Flux GitRepository and Kustomization named `prod-sync` in `flux-system`. Check their conditions to see the fetched revision and any apply errors.
-
-```sh
-kubectl -n flux-system describe gitrepository prod-sync
-kubectl -n flux-system describe kustomization prod-sync
-```
 
 If a manifest needs a CRD that is missing, the application can fail. Flux retries at the configured interval while Chomage continues reconciling other resources. Ensure the missing CRD can be installed independently. Flux does not wait for workload health or force replacements.
 

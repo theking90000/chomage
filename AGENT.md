@@ -6,6 +6,11 @@ a time. Give both goals equal weight in every design decision.
 
 See [Engineering workflow](.github/engineering-workflow.md) for task scope,
 proportionate verification and review against the agreed design.
+Before adding, editing or reviewing product documentation, follow the
+[product documentation guide](.github/documentation.md). It covers the
+README, website, application pages, resource references and reader reviews.
+Keep proposed work in the [internal roadmap](.github/roadmap.md).
+
 Start design work with [composition](.github/design/README.md). In an
 architectural review, assume every previous design choice and every line
 of code could be wrong. Derive what is needed from the outcome and test
@@ -294,8 +299,8 @@ Discuss design choices with the user before recording decisions. During
 design exploration, wait for an explicit request before implementing a
 component or choosing its directory layout. Keep internal design
 notes in `.github`, including [Base design questions](.github/base.md).
-The README, website and docs are preserved for a later rewrite. They do
-not define the new design. Write in English.
+Write in English. Verify documented behavior against the public contract
+and the implementation. Existing prose alone cannot settle a design choice.
 
 Use short descriptive branch names without the `codex/` prefix. Open pull
 requests ready for review, never as drafts.

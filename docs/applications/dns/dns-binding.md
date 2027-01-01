@@ -66,7 +66,7 @@ write can be lost. Check provider history if verification fails.
 
 ## Check publication
 
-Run `kubectl get dnsbinding website -o yaml`. Check that
+Check that
 `status.observedGeneration` matches `metadata.generation` and
 `status.reason` is `Published`. Inspect `status.domain` and `status.records`
 for the last verified zone and contributions. Use `dig +short www.example.com A`
@@ -79,3 +79,34 @@ its type. For `AmbiguousRecordSet`, inspect provider aliases and routing
 policies. DNS leaves those sets alone.
 
 [API definition](../../../applications/dns/chart/crds/dnsbindings.yaml)
+
+## DNSBinding field reference
+
+`dns.chomage.dev/v1` · Cluster scope · `dnsbindings`
+
+Paths below are relative to `spec`. Required fields inside optional objects apply when the object is present.
+
+| Field | Type | Presence and constraints |
+| --- | --- | --- |
+| `name` | string | Required · max length `253` · pattern `^(\*\.)?([a-zA-Z0-9_-]{1,63}\.)*[a-zA-Z0-9_-]{1,63}\.?$` |
+| `ttl` | integer | Optional · min `1` · max `2147483647` |
+| `edge` | string | Optional · max length `253` · pattern `^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$` |
+| `record` | object | Optional |
+| `record.type` | string | Required · `A`, `AAAA`, `TXT`, `CNAME`, `MX`, `SRV`, `NS` |
+| `record.value` | string | Required · min length `1` |
+
+Reported fields under `status`.
+
+| Field | Type | Constraints |
+| --- | --- | --- |
+| `reason` | string | — |
+| `domain` | string | — |
+| `domainUID` | string | — |
+| `domainGeneration` | integer | format `int64` |
+| `name` | string | — |
+| `observedGeneration` | integer | format `int64` |
+| `records` | object[] | — |
+| `records[].type` | string | — |
+| `records[].value` | string | — |
+| `records[].machine` | string | — |
+| `records[].owned` | boolean | — |

@@ -5,7 +5,7 @@ Chomage Ingress now attaches routes directly to a cluster-scoped
 Older manifests that specify only a parent name and namespace still
 select a Gateway by default.
 
-Before upgrading, find the Edge with `kubectl get edges.edge.chomage.dev`.
+Before upgrading, find the Edge by its declared name.
 For a route that used Gateway `chomage-ingress/internet`, replace the
 entire parent list under `spec` with the following fields.
 

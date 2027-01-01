@@ -7,44 +7,15 @@
   </a>
 </h1>
 
-<p align="center">
-  <a name="start"></a>
-  <a href="docs/README.md">Documentation</a> ·
-  <a href="docs/roadmap.md">Roadmap</a> ·
-  <a href="docs/resources/talos.chomage.dev/talos-enrollment.md">Installation guide</a> ·
-  <a href="docs/setup.md">CLI</a> ·
-  <a href="docs/resources/README.md">YAML reference</a> ·
-  <a href="docs/packages.md">Components</a> ·
-  <a href="LICENSE">Apache 2.0</a> ·
-  <a href="https://chomage.dev/">chomage.dev</a>
-</p>
+Chomage provides declarative infrastructure management with Kubernetes. A private Git repository describes machines, WireGuard networks, cluster settings and applications. Chomage reconciles that configuration from your workstation and can continue applying changes inside the cluster.
 
-<h3 align="center">Your entire infrastructure in one private Git repository</h3>
+## Your stack, in sync
 
-Chomage is a multi-agent system that continuously reconciles your infrastructure with the state defined in your repository. The same declarative model governs machine enrollment, secure networking and the lifecycle of your applications.
+[Getting started](docs/setup.md) introduces the two workstation commands. `chomage` prepares and commits configuration. `chomage-k8s` applies a selected commit, including Talos Linux installation on [supported machines](docs/machines.md).
 
-## [Chomage components](docs/packages.md)
+- [How it works](docs/packages.md) explains how declarations fit together.
+- [Infrastructure](docs/README.md) covers machines, networking and administrative access.
+- [Applications](docs/applications/README.md) extend the cluster with routing, DNS, storage, backup and automation.
+- [Resource API](docs/resources/README.md) and [CLI reference](docs/commands.md) document the available configuration and commands.
 
-<img align="right" width="32%" src="docs/images/diorama.webp" alt="A home network linked to rented servers in Paris and Berlin.">
-
-- **[Talos Linux](docs/resources/talos.chomage.dev/talos-enrollment.md)** as the Kubernetes OS.
-- **[WireGuard](docs/resources/networking.chomage.dev/network.md)** to securely connect machines across sites.
-- **[Chomage controllers](https://github.com/theking90000/chomage/blob/300a158e2b1867d0486b99550f97833b9a6e7cd7/docs/applications/README.md)** to continuously reconcile Applications, Permissions and Networks.
-- **[Chomage CLI](docs/setup.md)** to prepare a cluster repository interactively.
-- **[Age encryption](docs/resources/credentials.chomage.dev/credential.md)** to protect credentials in Git.
-- **[Flux](docs/resources/packages.chomage.dev/package.md#flux)** to apply declarations from Git and manage releases with Helm.
-
-## Chomage Features
-
-- **[Agnostic Git support](docs/distributions.md#from-your-computer)** Declare your infrastructure with any Git hosting provider, from GitHub to any SSH system.
-- **[Offline access recovery](docs/resources/credentials.chomage.dev/identity.md)** All the state needed to recover the infra is self-contained in the repository, optionally encrypted with a master password.
-- **[Deploy your application](https://github.com/theking90000/chomage/blob/300a158e2b1867d0486b99550f97833b9a6e7cd7/docs/resources/core/application.md)** Configure OCI registries and deploy any Helm application.
-- **[Full-featured app integration](https://github.com/theking90000/chomage/blob/300a158e2b1867d0486b99550f97833b9a6e7cd7/docs/resources/core/application.md#spec)** Dashboard integrations, managed application states, storage and metrics.
-- **[Automatic updates](https://github.com/theking90000/chomage/blob/300a158e2b1867d0486b99550f97833b9a6e7cd7/docs/resources/updater/update-policy.md)** Automatically update your infrastructure as soon as updates are available.
-- **[Access control](https://github.com/theking90000/chomage/blob/300a158e2b1867d0486b99550f97833b9a6e7cd7/docs/resources/core/kubernetes-access.md)** Grant Kubernetes permissions across the cluster or within specific namespaces.
-
-## In other words, Chomage is…
-
-- **Guided by the [GitOps](https://opengitops.dev/) philosophy**, with a declarative, versioned model that is automatically pulled and continuously reconciled.
-- **Built by composing existing tools**, with the aim of letting new behavior emerge from their interactions.
-- **Contributing a [unified declarative model](docs/resources/README.md)** for the components of your infrastructure.
+[Documentation](https://chomage.dev/docs) · [Contributing](.github/engineering-workflow.md) · [Apache 2.0](LICENSE)

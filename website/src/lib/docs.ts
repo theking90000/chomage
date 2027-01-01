@@ -27,18 +27,20 @@ function application(name: string) {
 }
 
 const groups = {
-  "The system": [
-    "docs/README.md",
-    "docs/packages.md",
-    "docs/distributions.md",
-    "docs/setup.md",
+  Chomage: ["docs/README.md", "docs/setup.md", "docs/packages.md"],
+  Infrastructure: [
+    "docs/machines.md",
+    "docs/networking.md",
+    "docs/storage.md",
+    "docs/credentials.md",
+  ],
+  Management: [
     "docs/init-example.md",
-    "docs/roadmap.md",
+    "docs/distributions.md",
+    "docs/access.md",
   ],
   Applications: [
     "docs/applications/README.md",
-    "docs/applications/git-editor.md",
-    "docs/applications/auto-updater.md",
     application("edge"),
     application("dns"),
     application("certs"),
@@ -47,9 +49,12 @@ const groups = {
     application("portable-storage"),
     application("remote-storage"),
     application("backup"),
-    "docs/applications/git-watch.md",
+    application("git-watch"),
+    "docs/applications/git-editor.md",
+    "docs/applications/auto-updater.md",
     "docs/applications/metrics-server.md",
   ],
+  Reference: ["docs/commands.md"],
   "Resource API": [
     "docs/resources/README.md",
     ...readdirSync(path.join(root, "docs/resources"), {
@@ -115,6 +120,26 @@ export function readPage(page: Page) {
     if (node.tagName === "a" && typeof node.properties.href === "string")
       node.properties.href = resolveLink(page, node.properties.href);
   });
+  // Keep the declarative alternative available without interrupting the CLI example.
+  for (const [i, node] of tree.children.entries()) {
+    if (node.type !== "element" || node.tagName !== "pre") continue;
+    const code = node.children[0];
+    if (code?.type !== "element" || code.data?.meta !== "package") continue;
+    tree.children[i] = {
+      type: "element",
+      tagName: "details",
+      properties: {},
+      children: [
+        {
+          type: "element",
+          tagName: "summary",
+          properties: {},
+          children: [{ type: "text", value: "Package declaration" }],
+        },
+        node,
+      ],
+    };
+  }
   return { tree, data: file.data };
 }
 export const highlight = unified().use(rehypeCode, {

@@ -1,70 +1,22 @@
 # Resource API
 
-Each resource describes one part of your installation. Use the same name to refer to it wherever you need it.
+Each declaration has an API version, kind and name. Namespaced resources also belong to a namespace. A reference selects an object by its declared identity, independently of the filename. See [How it works](../packages.md) for an example.
 
-[Edge](../applications/edge/edge.md) groups selected node addresses for consumers such as DNS.
+## Application resources
 
-[Domain](../applications/dns/domain.md) selects an existing DNS zone and its provider.
-[DNSBinding](../applications/dns/dns-binding.md) publishes one value or follows an Edge.
-[Certificate](../applications/certs/certificate.md) requests a TLS Secret in its namespace.
+Install the corresponding [application](../applications/README.md) to use its resources. The links below open the reference alongside the application that provides the behavior.
 
-[Ingress](../applications/ingress/README.md) uses Gateway API routes with an Edge parent.
-
-- [HTTPRoute](../applications/ingress/http-route.md) maps hostnames and paths to Services.
-- [ReferenceGrant](../applications/ingress/reference-grant.md) authorizes cross-namespace Service and Secret references.
-
-[Storage](../applications/storage/README.md) publishes local persistent volumes.
-
-- [LocalStorageClass](../applications/storage/local-storage-class.md) offers a StoragePool through a Kubernetes StorageClass.
-- [RcloneRemote](../applications/remote-storage/rclone-remote.md) requests the rclone configuration for a named remote.
-- [RemoteStorageClass](../applications/remote-storage/remote-storage-class.md) publishes a shared or per-claim path through CSI.
-
-[Portable Storage](../applications/portable-storage/README.md) keeps the PVC and PV identity across placements.
-
-- [PortableStorageClass](../applications/portable-storage/portable-storage-class.md) selects pools and a backup policy.
-- [PortableVolume](../applications/portable-storage/portable-volume.md) tracks placement, recovery and local copies.
-
-[Backup](../applications/backup/README.md) provides a cluster-wide repository and two namespaced operations.
-
-- [BackupRepository](../applications/backup/backup-repository.md) connects to a Restic repository and can initialize it if missing.
-- [Backup](../applications/backup/backup.md) takes one snapshot of a filesystem volume.
-- [Restore](../applications/backup/restore.md) recovers a snapshot into an empty PVC.
-
-## One server
-
-In the examples, `node01` is a server at home. Its [enrollment](talos.chomage.dev/talos-enrollment.md) brings together three choices.
-
-```text
-              node01
-                 |
-     +-----------+-----------+
-     |           |           |
-  Machine     Network       Role
-              member
-     |           |           |
-   node01      node01     control
-```
-
-- [Machine](chomage.dev/machine.md) identifies the server and supplies its SSH connection details.
-- [NetworkMember](networking.chomage.dev/network-member.md) gives it a private address on the network `prod-net`.
-- [TalosConfiguration](talos.chomage.dev/talos-configuration.md) assigns it a control-plane role in the cluster `prod`.
-
-The machine and network member both use the name `node01`. The enrollment links them explicitly, so you can also give them different names.
-
-## Shared settings
-
-A second server, `node02`, joins the same network and cluster as a worker. It needs its own address and key. Both servers use the Kubernetes settings named `prod-services`.
-
-```text
-   node01                      node02
-     |                           |
-  control                      worker
-     |                           |
-     +---- prod-services --------+
-           Kubernetes settings
-```
-
-Changing the Kubernetes version in `prod-services` affects both servers. Changing the SSH address on `node01` affects only that machine.
+| API group | Application | Resources |
+| --- | --- | --- |
+| `edge.chomage.dev` | [Address tracking](../applications/edge/README.md) | [Edge](../applications/edge/edge.md) |
+| `dns.chomage.dev` | [DNS](../applications/dns/README.md) | [Domain](../applications/dns/domain.md), [DNSBinding](../applications/dns/dns-binding.md) |
+| `certs.chomage.dev` | [Certs](../applications/certs/README.md) | [Certificate](../applications/certs/certificate.md) |
+| `gateway.networking.k8s.io` | [Ingress](../applications/ingress/README.md) | [HTTPRoute](../applications/ingress/http-route.md), [TCPRoute](../applications/ingress/tcp-route.md), [UDPRoute](../applications/ingress/udp-route.md), [TLSRoute](../applications/ingress/tls-route.md), [ReferenceGrant](../applications/ingress/reference-grant.md) |
+| `git.chomage.dev` | [Push notifications](../applications/git-watch/README.md) | [GitWatch](../applications/git-watch/git-watch.md) |
+| `storage.chomage.dev` | [Storage](../applications/storage/README.md) | [LocalStorageClass](../applications/storage/local-storage-class.md) |
+| `storage.chomage.dev` | [Portable Storage](../applications/portable-storage/README.md) | [PortableStorageClass](../applications/portable-storage/portable-storage-class.md), [PortableVolume](../applications/portable-storage/portable-volume.md) |
+| `storage.chomage.dev` | [Remote Storage](../applications/remote-storage/README.md) | [RcloneRemote](../applications/remote-storage/rclone-remote.md), [RemoteStorageClass](../applications/remote-storage/remote-storage-class.md) |
+| `backup.chomage.dev` | [Backup](../applications/backup/README.md) | [BackupRepository](../applications/backup/backup-repository.md), [Backup](../applications/backup/backup.md), [Restore](../applications/backup/restore.md) |
 
 ## API groups
 

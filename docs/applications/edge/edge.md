@@ -50,9 +50,36 @@ Use an entry only when the machine is still declared, its generation equals
 than 90 seconds old and not in the future. Schedule expiry even without
 watch events. An offline node can leave an old entry behind. A live node
 withdraws its own entry when removed. A change to any member invalidates
-all earlier generations until the agents refresh.
+all earlier generations until fresh observations arrive.
 
 `NoMatch`, `Ambiguous` and `InvalidSelector` carry no usable address.
 A failed inventory read leaves the last observation to expire.
 
 [API definition](../../../applications/edge/chart/crds/edges.yaml)
+
+## Edge field reference
+
+`edge.chomage.dev/v1` · Cluster scope · `edges`
+
+Paths below are relative to `spec`. Required fields inside optional objects apply when the object is present.
+
+| Field | Type | Presence and constraints |
+| --- | --- | --- |
+| `members` | object[] | Required · max items `256` |
+| `members[].machine` | string | Required · max length `253` · pattern `^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$` |
+| `members[].interface` | string | Optional · min length `1` |
+| `members[].family` | string | Optional · `IPv4`, `IPv6` |
+| `members[].address` | string | Optional · max length `45` |
+| `members[].subnet` | string | Optional · max length `49` |
+
+Reported fields under `status`.
+
+| Field | Type | Constraints |
+| --- | --- | --- |
+| `members` | object[] | — |
+| `members[].machine` | string | — |
+| `members[].interface` | string | — |
+| `members[].address` | string | — |
+| `members[].reason` | string | `Resolved`, `NoMatch`, `Ambiguous`, `InvalidSelector` |
+| `members[].observedAt` | string | format `date-time` |
+| `members[].observedGeneration` | integer | format `int64` |

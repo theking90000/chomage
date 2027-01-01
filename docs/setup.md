@@ -1,22 +1,25 @@
-# Set up your first cluster with chomage
+# Getting started
 
-Use `chomage` to describe your cluster in Git. Each change creates a local
-commit. You decide when to apply it to your servers with `chomage-k8s`.
+The `chomage` command prepares a Git repository for one cluster. You can inspect the resulting configuration without connecting to a server. The separate `chomage-k8s` command applies a committed configuration to real machines.
 
-## Install the CLI
+## Install the tools
 
-You need Git with your name and email configured, and Go 1.27.
+Use Git with your author name and email configured. Place matching `chomage` and `chomage-k8s` executables on your `PATH`. Check [GitHub Releases](https://github.com/theking90000/chomage/releases) for availability. There is currently no published binary release. Until binaries are published, see the [project build instructions](../.github/workstation-tools.md) or inspect the [sample declarations](packages.md) without installing anything.
+
+Check that both commands are available before creating a repository.
 
 ```sh
-mkdir -p "$HOME/.local/bin"
-git clone https://github.com/theking90000/chomage.git
-(cd chomage && go build -o "$HOME/.local/bin/chomage" ./cmd/chomage)
-export PATH="$HOME/.local/bin:$PATH"
+chomage --help
+chomage-k8s -h
 ```
 
-## Create a repository
+The first lists repository commands and integrations. The second lists the workstation options.
 
-Use a separate directory for each cluster.
+## Describe a cluster
+
+The local example needs no machine. If you include one, use a [supported Debian 13 KVM guest](machines.md). The first machine runs the control plane, which manages the cluster, and can also run applications. **Applying an installation erases the guest’s system disk.**
+
+Start in a new directory outside any existing Git checkout.
 
 ```sh
 mkdir prod
@@ -24,50 +27,32 @@ cd prod
 chomage init
 ```
 
-The wizard creates a Git repository for one cluster. Your passphrase
-unlocks the SSH and network keys stored in it.
+Accept `prod` as the cluster name and `personal` as the identity. Save the passphrase separately. It unlocks the private keys in the repository.
 
-The default private network is `10.68.0.0/24`. Choose another subnet if it
-overlaps a network you use.
+```text
+WireGuard subnet [10.68.0.0/24]
+Add the first control plane now? [Y/n]
+Declare the in-cluster operator? [y/N]
+```
 
-You can [add your first server during setup](init-example.md) or skip it
-until you have SSH access. The operator is optional. It lets the cluster
-[apply updates from Git](init-example.md#sync-from-git) while your computer is offline.
+Compare the suggested subnet with your LAN and VPN routes. If you already use addresses in `10.68.0.0/24`, choose a different unused [private range](networking.md). Answer **no** to both questions for a local example. Confirm the proposed commit and decline any publication prompts.
 
-## Add a server
+```sh
+git show --stat
+git ls-files
+```
 
-Run `chomage machine add` in the cluster repository. Choose **control plane**
-for the first server or **worker** to add capacity.
-
-For SSH, either provide an existing unencrypted private key or generate a
-new pair. If you generate one, add the displayed public key to the SSH
-user’s `~/.ssh/authorized_keys` on the server.
-
-The WireGuard endpoint is the IPv4 address and UDP port other machines
-use to reach this server. Chomage saves the server settings and encrypted
-keys together in a file named after the host, such as `node01.yaml`.
+You should see `cluster.yaml`, `identities.yaml` and `network.yaml`. The last file describes the private network and the workstation that will manage the cluster. No server has changed. You can stop here or [explore the declarations](packages.md).
 
 ## Apply your changes
 
-Run [chomage-k8s](distributions.md#from-your-computer) on your computer.
-It compares your servers with the Git commit you select, applies the
-changes it can and reports what still needs your attention.
+For a real installation, first check the [machine requirements](machines.md). From the repository root, run `chomage machine add`, **answer yes to Control plane**, supply the server's SSH details and reachable WireGuard endpoint, and confirm the commit. If you included the first control plane during initialization, skip this command.
 
-**Installing Talos erases the target disk.** Verify the server and its
-SSH fingerprint before approving installation.
+**Installing Talos replaces the operating system and erases the system disk.** Back up the machine first. Review the commit, verify the SSH fingerprint independently and check the disk shown before approving installation.
 
-## Other commands
+```sh
+git show --stat
+chomage-k8s
+```
 
-Run these from the repository root with no pending Git changes.
-
-| To… | Run |
-| --- | --- |
-| Declare a [StoragePool](resources/storage.chomage.dev/storage-pool.md) on system storage or an existing partition | `chomage storage pool add` |
-| Declare the [Storage application](applications/storage/README.md) | `chomage add storage` |
-| Create [LocalStorageClass](applications/storage/local-storage-class.md) on a writable pool | `chomage storage class add` |
-| Install [Portable Storage](applications/portable-storage/README.md) | `chomage add portable-storage` |
-| Create a [PortableStorageClass](applications/portable-storage/portable-storage-class.md) | `chomage storage portable-class add` |
-| Install [Remote Storage](applications/remote-storage/README.md), connect an [RcloneRemote](applications/remote-storage/rclone-remote.md) and publish a [RemoteStorageClass](applications/remote-storage/remote-storage-class.md) | `chomage add remote-storage` |
-| Encrypt a file of up to 128 KiB and save it in Git | `chomage credential add` |
-| Protect new credentials with a separate passphrase | `chomage identity create` |
-| Add the operator and optionally [sync from Git](init-example.md#sync-from-git) | `chomage operator add` |
+The command reads the current commit. Enter your identity passphrase when asked. `Converged` means the workstation completed its checks for that revision. To check management access, [activate the workstation profile](access.md) and connect to the Kubernetes API with the exported kubeconfig. You can also [export Talos credentials](access.md#export-a-talos-configuration) or [enable continuous updates](init-example.md#sync-from-git).

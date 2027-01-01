@@ -5,12 +5,6 @@ The portable scheduler creates one cluster-scoped record named
 class policy and repository ID. Use a normal filesystem ReadWriteOnce PVC
 and set `schedulerName: portable` on its consumers.
 
-```sh
-pv=$(kubectl -n default get pvc library -o jsonpath='{.spec.volumeName}')
-kubectl get portablevolume "$pv" -o yaml
-kubectl -n chomage-portable get backups,restores -l "portable.storage.chomage.dev/volume=$pv"
-```
-
 Before first scheduling the PVC can be Pending with no record yet.
 Once bound, the PVC stays bound across changes of placement.
 
@@ -36,3 +30,41 @@ to restore into a new claim. Keep the driver running during
 [retirement](README.md#operations).
 
 [API definition](../../../applications/portable-storage/chart/crds/portablevolumes.yaml)
+
+## Placement and recovery
+
+The scheduler creates this resource with both spec and status. An ordinary claim needs no hand-written PortableVolume. The policy records the class settings at allocation. The placement generation distinguishes successive writers, even when a volume returns to the same machine.
+
+| Observation | Interpretation |
+| --- | --- |
+| `placement.node`, `pool`, `poolUID` | Machine and specific pool instance selected for this generation. |
+| `reservations`, `staged`, `mounts` | Consumers and mounts that can prevent release. |
+| `idleSince`, `unreachableSince` | Start of the detach grace period or failure timer. |
+| `lastBackup`, `completed` | Snapshot reference and completion information. |
+| `cache`, `quarantine` | Retained copies. Isolate a previous writer before resolving a quarantine. |
+| `waitingForDetach`, `stalePods`, `recoveryBlockers` | Outstanding checks before another placement. |
+| `conditions`, `reason` | Current recovery and cache eviction constraints. |
+
+## PortableVolume field reference
+
+`storage.chomage.dev/v1` · Cluster scope · `portablevolumes`
+
+Paths below are relative to `spec`. Required fields inside optional objects apply when the object is present.
+
+| Field | Type | Presence and constraints |
+| --- | --- | --- |
+| `class` | string | Required |
+| `namespace` | string | Required · pattern `^[a-z0-9-]+$` |
+| `claim` | string | Required |
+| `uid` | string | Required |
+| `bytes` | integer | Required · min `1` · format `int64` |
+| `repositoryID` | string | Required · pattern `^[0-9a-f]{64}$` |
+| `policy` | object | Required |
+
+Reported fields under `status` for the system-managed record.
+
+| Field | Type | Constraints |
+| --- | --- | --- |
+| `phase` | string | `Detached`, `Reserved`, `Attaching`, `Attached`, `Idle`, `Detaching` |
+| `placement` | object | — |
+| `placement.generation` | integer | min `0` · format `int64` |

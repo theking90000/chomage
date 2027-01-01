@@ -24,11 +24,6 @@ Storage uses the pool's current Ready condition, machine, mount path and
 capacity. It derives allowed topology from the Node's unique
 `kubernetes.io/hostname` label. Check both resources before using the class.
 
-```sh
-kubectl wait --for=condition=Ready localstorageclass/local-ssd --timeout=2m
-kubectl get storageclass local-ssd -o yaml
-```
-
 A class owned by someone else or with incompatible settings reports
 `ClassConflict`. Resolve the conflict before using the name. A missing,
 read-only or unavailable pool blocks new provisioning.
@@ -95,12 +90,9 @@ can select existing data anywhere in the pool. The annotation grants no
 namespace isolation. Enforce access through cluster policy before allowing
 other users to create or edit claims.
 
-## Troubleshooting and retention
+## Retention and disk safety
 
-Inspect `kubectl describe pvc <name>`, `kubectl -n chomage-storage get jobs`
-and `kubectl -n chomage-system logs deployment/storage`. Correct a failed
-directory check and delete its failed Job to retry. Storage removes workers
-after publication or cancellation. StoragePool verifies the physical mount.
+StoragePool verifies the physical mount.
 A drive disappearing after the check can expose the underlying filesystem.
 Stop consumers before disconnecting a drive.
 
@@ -114,3 +106,26 @@ until worker cleanup and pool hold removal finish. Removing the pool first
 leaves it waiting for its consumers.
 
 [API definition](../../../applications/storage/chart/crds/localstorageclasses.yaml)
+
+## LocalStorageClass field reference
+
+`storage.chomage.dev/v1` · Cluster scope · `localstorageclasses`
+
+Paths below are relative to `spec`. Required fields inside optional objects apply when the object is present.
+
+| Field | Type | Presence and constraints |
+| --- | --- | --- |
+| `pool` | string | Required · max length `63` · pattern `^[a-z0-9]([-a-z0-9]*[a-z0-9])?$` |
+| `basePath` | string | Optional · max length `1024` · pattern `^[^/\x00]+(/[^/\x00]+)*$` |
+
+Reported fields under `status`.
+
+| Field | Type | Constraints |
+| --- | --- | --- |
+| `conditions` | object[] | — |
+| `conditions[].type` | string | `Ready` |
+| `conditions[].status` | string | `True`, `False`, `Unknown` |
+| `conditions[].reason` | string | — |
+| `conditions[].message` | string | — |
+| `conditions[].observedGeneration` | integer | format `int64` |
+| `conditions[].lastTransitionTime` | string | format `date-time` |

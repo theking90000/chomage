@@ -1,7 +1,7 @@
 # Backup and Restore progress
 
 The [worker](../applications/backup/worker.go) emits sanitized JSON to
-stdout every 10 seconds. Operators can [follow the logs](../docs/applications/backup/README.md#follow-progress)
+stdout every 10 seconds. Operators can follow the logs and [interpret the result](../docs/applications/backup/README.md#read-the-result)
 without enabling controller polling or intermediate status writes. The
 controller uses the Job outcome and container termination report to set
 final status. A progress reading of 100% can precede verification.

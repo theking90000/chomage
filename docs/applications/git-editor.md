@@ -6,6 +6,30 @@ review a diff and commit changes to the branch selected by a
 memory and stores no drafts. After a push, Flux picks up the new commit on
 its next sync.
 
+## Installation
+
+```sh
+chomage add git-editor
+```
+
+Use the [official repository and chart digest](README.md#declare-a-package-in-yaml) for the YAML alternative.
+
+```yaml package
+apiVersion: packages.chomage.dev/v1
+kind: Package
+metadata:
+  name: git-editor
+spec:
+  repositoryRef: {name: official}
+  chart: git-editor
+  digest: "sha256:<64 hexadecimal characters>"
+  values:
+    gitSync: prod-sync
+    credential: prod-write
+```
+
+Select the GitSync and a separate credential with push access. The required values are `spec.values.gitSync` and `spec.values.credential`.
+
 ## Access and prerequisites
 
 **Every client that can reach the HTTP API can read the repository's
@@ -28,39 +52,6 @@ control which clients can call the editor.
   `credentials.chomage.dev/ssh`. The editor rereads the mounted file on each
   request. Revoke retired keys at the Git provider.
 
-## Install
-
-Use the [official Repository](../resources/packages.chomage.dev/package.md).
-Resolve the chart tag and substitute the returned digest in the Package.
-
-```sh
-oras resolve ghcr.io/theking90000/chomage/charts/git-editor:main
-```
-
-```yaml
-apiVersion: packages.chomage.dev/v1
-kind: Package
-metadata:
-  name: git-editor
-spec:
-  repositoryRef:
-    name: official
-  chart: git-editor
-  digest: sha256:<chart-manifest-digest>
-  values:
-    gitSync: prod-sync
-    credential: prod-write
-```
-
-Commit the Package alongside the other declarations. Check the
-[installation status](README.md#install-an-application) and wait for the
-Deployment to become ready.
-
-```sh
-kubectl -n chomage-system rollout status deployment/git-editor
-kubectl -n chomage-system get service git-editor
-```
-
 ## Connect from a Pod
 
 The chart creates a ClusterIP Service on port 80. Kubernetes allocates the
@@ -68,10 +59,6 @@ address and keeps DNS up to date. For the example above, a Pod in
 `chomage-system` can use `http://git-editor`. From another namespace use
 `http://git-editor.chomage-system.svc`. The Service forwards traffic to
 port 8080 on the editor Pod. No Ingress is installed.
-
-For an optional workstation session, run
-`kubectl -n chomage-system port-forward service/git-editor 8080:80` and use
-`http://127.0.0.1:8080` as the API address.
 
 ## HTTP API
 

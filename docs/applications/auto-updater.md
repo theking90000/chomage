@@ -5,47 +5,35 @@ Auto Updater keeps the OCI **chart digest** of each opted-in
 registry tag or a SemVer constraint. The chart determines which container
 images run. Packages without a policy keep their pins.
 
-## Install
+Configure [Git Editor](git-editor.md) for the branch GitSync watches. Restrict its network access to trusted clients. Auto Updater needs Flux image reflection and write access through Git Editor.
 
-1. Upgrade the Chomage operator to a release that includes Flux's
-   `image-reflector-controller`. Check with
-   `kubectl -n flux-system get deployment image-reflector-controller`.
-2. Configure [Git Editor](git-editor.md) for the branch GitSync watches.
-   Restrict network access to trusted clients, including Auto Updater.
-   Anyone who can reach Git Editor can read and publish edits. Auto Updater
-   uses its HTTP API without a Git key.
-3. From your infrastructure checkout, run `chomage add auto-updater`.
-   Choose the chart repository and tag, then enter a policy name, selector
-   and interval. Repeat for other policies. Review the local commit and push.
-   Use `chomage doctor` to check policy references.
+## Installation
 
-The equivalent declaration below assumes an existing Repository named
-`official`. Replace the placeholder with the published chart manifest digest.
+```sh
+chomage add auto-updater
+```
 
-```yaml
+Use the [official repository and chart digest](README.md#declare-a-package-in-yaml) for the YAML alternative.
+
+```yaml package
 apiVersion: packages.chomage.dev/v1
 kind: Package
 metadata:
   name: auto-updater
 spec:
-  repositoryRef:
-    name: official
+  repositoryRef: {name: official}
   chart: auto-updater
   digest: "sha256:<64 hexadecimal characters>"
   values:
-    editorURL: http://git-editor
     policies:
       rolling:
         tag: main
         interval: 1h
-      stable:
-        semver: "^1.0.0"
-        interval: 12h
 ```
 
-Install one updater in `chomage-system`. The default editor URL assumes the
-standard Git Editor Service in the same namespace. Store policies directly
-in this Package's Git declaration so the updater can verify them before writing.
+## Package values
+
+`spec.values.editorURL` defaults to `http://git-editor`. Each entry in `policies` defines a named selection rule. For example, a registry with version tags can use `stable: {semver: "^1.0.0", interval: 12h}`.
 
 ## Opt in
 
@@ -71,19 +59,6 @@ minute using hours, minutes or seconds. Choose exactly one selector.
 **Selection can roll back a package.** A moved tag, a narrower range or a
 removed release can select an older digest. Remove the annotation before
 making a manual pin permanent.
-
-## Verify and troubleshoot
-
-```sh
-kubectl -n chomage-system get imagerepositories,imagepolicies
-kubectl -n chomage-system logs deployment/auto-updater
-kubectl get package git-editor -o yaml
-```
-
-Look for `update-<package UID>` in both Flux lists. Check the Ready conditions
-and the ImagePolicy's `status.latestRef`. For private charts, check the
-Repository's registry credentials in `chomage-system`. The updater references
-the pull Secret without reading its contents.
 
 The updater checks Flux every minute. When the digest changes it rechecks the
 Package, Repository and policy at one Git revision, then submits a digest-only

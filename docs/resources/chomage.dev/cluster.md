@@ -17,13 +17,15 @@ spec:
 
 ## spec
 
+`chomage.dev/v1` · Cluster scope · `clusters`
+
 | Field | Type | Contract |
 | --- | --- | --- |
-| `id` | `string` | Required. Talos cluster identifier. |
-| `accessFrom` | `string` | Required. Name of the [NetworkMember](../networking.chomage.dev/network-member.md) used for Talos and Kubernetes API access. |
-| `secret` | `string` | Required. [Credential](../credentials.chomage.dev/credential.md) name for the Talos cluster secret. |
-| `trustdToken` | `string` | Required. Credential name for the Talos trustd token. |
-| `talosCA` | `string` | Required. Credential name for the Talos CA certificate and signing key. |
+| `accessFrom` | string | Name of the [NetworkMember](../networking.chomage.dev/network-member.md) used for Talos and Kubernetes API access. Required · min length `1` · max length `253` |
+| `id` | string | Talos cluster identifier. Required · min length `1` |
+| `secret` | string | [Credential](../credentials.chomage.dev/credential.md) name for the Talos cluster secret. Required · min length `1` · max length `253` |
+| `trustdToken` | string | Credential name for the Talos trustd token. Required · min length `1` · max length `253` |
+| `talosCA` | string | Credential name for the Talos CA certificate and signing key. Required · min length `1` · max length `253` |
 
 ## Management access
 
@@ -39,6 +41,6 @@ The management member must share a network with the enrolled machines. No [Talos
 
 ## Control plane scale-down
 
-Chomage does not yet support scaling down the control plane. Support is planned. Removing a control plane node from Git does not remove its etcd membership and can block reconciliation.
+Scaling down the control plane is unsupported. Removing a control plane node from Git does not remove its etcd membership and can block reconciliation.
 
 [API definition](../../../packages/talos/crds/clusters.yaml)

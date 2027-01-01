@@ -27,7 +27,7 @@ with a letter, digit or underscore and may also contain dots and hyphens
 can provide S3 configuration. Supply the original INI bytes, without an
 rclone configuration password or a surrounding JSON object.
 
-Run `kubectl describe rcloneremote cloud`. The operator populates
+The operator populates
 `configData` in Secret `rclone-<remote UID>` in `chomage-remote-storage`.
 Ready means the file was delivered, the selected section has a type and
 no conflicting section was detected. Provider access is tested at mount
@@ -71,3 +71,27 @@ replaced. Check the controller logs and Secret permissions.
 Deleting the remote removes its
 owned Secret. Recreating it gives a new UID and cannot restore the original
 PV Secret references. Keep the original remote until its volumes are retired.
+
+## RcloneRemote field reference
+
+`storage.chomage.dev/v1` · Cluster scope · `rcloneremotes`
+
+Paths below are relative to `spec`. Required fields inside optional objects apply when the object is present.
+
+| Field | Type | Presence and constraints |
+| --- | --- | --- |
+| `credentialRef` | object | Required |
+| `credentialRef.name` | string | Required · min length `1` · max length `253` · pattern `^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$` |
+| `remote` | string | Required · max length `128` · pattern `^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$` |
+
+Reported fields under `status`.
+
+| Field | Type | Constraints |
+| --- | --- | --- |
+| `conditions` | object[] | — |
+| `conditions[].type` | string | `Ready` |
+| `conditions[].status` | string | `True`, `False`, `Unknown` |
+| `conditions[].reason` | string | — |
+| `conditions[].message` | string | — |
+| `conditions[].observedGeneration` | integer | format `int64` |
+| `conditions[].lastTransitionTime` | string | format `date-time` |

@@ -2,7 +2,7 @@
 
 A BackupRepository connects [Backup](backup.md) and [Restore](restore.md)
 requests across all namespaces to a Restic repository.
-[Install Backup](README.md#install) once per cluster. Keep the repository
+[Install Backup](README.md#installation) once per cluster. Keep the repository
 password and access keys available outside the cluster.
 
 Run `chomage add backup` to [connect a repository](README.md#connect-a-repository).
@@ -42,7 +42,7 @@ check and in each namespace that uses this repository. Requests use the
 annotation `credentials.chomage.dev/repository`. Read the
 [trust and permissions](README.md#trust-and-permissions) before sharing
 a repository.
-The Secret reconciler supplies `data.repository`.
+The operator supplies `data.repository`.
 
 ## Initialization
 
@@ -65,14 +65,14 @@ The repository condition reflects the last verification Job.
 Deleting and recreating the declaration or rebuilding the cluster can
 discard status. To prevent initialization in a fresh cluster, copy the
 verified ID into `spec.repositoryID` in Git and remove `initialize: true`
-in the same commit. Read the ID with this command.
-
-```sh
-kubectl get backuprepositories.backup.chomage.dev primary -o jsonpath='{.status.repositoryID}'
-```
+in the same commit. Use the full value of `status.repositoryID`.
 
 Snapshot IDs identify individual backups. A pinned ID cannot be changed
 or removed from the same declaration.
+
+## Rotate access
+
+Replace the encrypted payload of the existing Credential under the same name. Preserve the Restic password unless you also changed it at the repository. Encrypt for the operator and your recovery identity. A change to the delivered Secret triggers another verification. Confirm the same repository ID and a fresh successful check before revoking the old access keys.
 
 ## Upgrade an existing installation
 
@@ -88,11 +88,6 @@ to trigger a fresh check.
 
 Wait for the `Ready` condition before submitting work. If the wait times
 out, inspect the condition's `reason` and `message`.
-
-```sh
-kubectl wait --for=condition=Ready backuprepositories.backup.chomage.dev/primary --timeout=2m
-kubectl get backuprepositories.backup.chomage.dev primary -o yaml
-```
 
 The controller runs an internal Job to check access with `restic cat config`.
 A successful check records the repository ID alongside the `Ready` condition.
@@ -111,7 +106,7 @@ status:
 
 | Ready | Reason | Meaning or next step |
 | --- | --- | --- |
-| `Unknown` | `WaitingForCredential` | Check the Credential name and Secret reconciler if delivery stalls. |
+| `Unknown` | `WaitingForCredential` | Check the Credential name and operator access if delivery stalls. |
 | `Unknown` | `VerifyingAccess` | The controller is waiting for the access check to finish. |
 | `Unknown` | `AwaitingJobCompletion` | Restic verified the repository. Kubernetes has yet to mark the Job complete. |
 | `False` | `MissingReport` | No verified report is available for this Job. [Check the installed definition](#upgrade-an-existing-installation) and retry. |
@@ -127,14 +122,8 @@ status:
 New Backup and Restore Jobs wait for `Ready=True` with `observedGeneration`
 matching `metadata.generation`. A change to the requested Secret in
 `chomage-system` or pinning the repository ID triggers another check.
-The controller uses one Job name per repository. When inputs change during
-the first check, it retires an unstarted Job immediately. If Restic is already
-running, it waits for the result and saves any verified ID. The replacement
-starts only after the old Job and its Pods disappear.
 
-The controller saves `status.verifiedJobUID` with the verified ID. If the Pod
-disappears, only that exact Job can use the saved report. The Job must
-complete with current inputs before new operations can start.
+`status.verifiedJobUID` identifies the verification that supplied the ID. A previous report cannot establish readiness after the inputs change.
 `lastTransitionTime` changes only when the condition switches between
 `True`, `False` and `Unknown`.
 
@@ -142,3 +131,31 @@ After fixing a failed check, rotate the credential to trigger verification. Dele
 The external repository and its snapshots remain available.
 
 [API definition](../../../applications/backup/chart/crds/backuprepositories.yaml)
+
+## BackupRepository field reference
+
+`backup.chomage.dev/v1` · Cluster scope · `backuprepositories`
+
+Paths below are relative to `spec`. Required fields inside optional objects apply when the object is present.
+
+| Field | Type | Presence and constraints |
+| --- | --- | --- |
+| `url` | string | Required · max length `2048` · pattern `^s3:https://[^/@?# ]+/[^?# ]+$` |
+| `initialize` | boolean | Optional · default `false` |
+| `repositoryID` | string | Optional · pattern `^[0-9a-f]{64}$` |
+| `credentialRef` | object | Required |
+| `credentialRef.name` | string | Required · min length `1` · max length `253` · pattern `^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$` |
+
+Reported fields under `status`.
+
+| Field | Type | Constraints |
+| --- | --- | --- |
+| `repositoryID` | string | pattern `^[0-9a-f]{64}$` |
+| `verifiedJobUID` | string | — |
+| `conditions` | object[] | max items `1` |
+| `conditions[].type` | string | `Ready` |
+| `conditions[].status` | string | `True`, `False`, `Unknown` |
+| `conditions[].reason` | string | — |
+| `conditions[].message` | string | — |
+| `conditions[].observedGeneration` | integer | min `0` · format `int64` |
+| `conditions[].lastTransitionTime` | string | format `date-time` |

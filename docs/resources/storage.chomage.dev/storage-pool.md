@@ -43,7 +43,6 @@ Use an authenticated Talos client to inspect the node. Replace the example
 IP with its address.
 
 ```sh
-kubectl get nodes -o wide
 talosctl -n 10.68.0.3 get discoveredvolumes -o yaml
 ```
 
@@ -89,17 +88,6 @@ because a pool changes machine configuration.
 
 ## Verify the mount
 
-```sh
-kubectl get storagepools
-kubectl wait --for=condition=Ready storagepool/beacon-data --timeout=2m
-kubectl get storagepool beacon-data -o yaml
-talosctl -n 10.68.0.3 get mountstatus u-beacon-data -o yaml
-
-# For the existing partition example
-kubectl get storagepool beacon-media -o yaml
-talosctl -n 10.68.0.3 get mountstatus e-beacon-media -o yaml
-```
-
 The operator uses its existing Talos ServiceAccount. It records
 `status.hardwareUUID` and `status.filesystemUUID` before applying a
 `UserVolumeConfig` (system) or `ExistingVolumeConfig` (existing) without rebooting. It checks the resulting
@@ -124,26 +112,11 @@ drive. Status alone cannot protect in-flight writes against physical removal.
 
 ## Share a pool between provisioners
 
-Consumers reserve a pool-relative directory with an annotation named
-`<owner>/path-<id>`. The owner is `storage.chomage.dev` or a subdomain
-of it. Each provisioner uses its own owner and removes only its own keys.
-The [reservation package](../../../packages/storagepool/reservation/paths.go)
-checks every owner's reservations for equal, parent and child paths.
-An unrelated annotation or a sibling directory does not conflict.
-
-Read the pool again after any version conflict. Write the path reservation
-and consumer finalizer together before preparing data. Release both only
-after the directory is no longer in use.
+A reservation covers a directory and its descendants. Local and Portable Storage can share a pool when their reserved paths are separate. A parent directory overlaps every reservation below it. Use distinct sibling directories and keep the portable subtree private.
 
 ## Remove a pool
 
-Before using the mount, each consumer must add its own
-`storage.chomage.dev/consumer-<UID>` finalizer to the pool. Once deletion
-starts, Kubernetes rejects new finalizers. The operator reports `PoolInUse`
-and keeps the mount and its path until every consumer releases its
-finalizer. During this drain, the path supports cleanup and does not
-indicate readiness for new allocations. Let the
-consumer controllers finish cleanup before stopping them.
+During deletion the pool reports `PoolInUse` until consumers release it. Its mount remains available for cleanup. Keep the applications running to release their volumes.
 
 Stop consumers, then remove the StoragePool declaration while the original
 machine is reachable. The controller removes its matching Talos document
@@ -157,3 +130,34 @@ system pool leaves the shared `EPHEMERAL` filesystem mounted. Keep the
 operator running until deletion completes.
 
 [API definition](../../../packages/storagepool/crds/storagepools.yaml)
+
+## StoragePool field reference
+
+`storage.chomage.dev/v1` · Cluster scope · `storagepools`
+
+Paths below are relative to `spec`. Required fields inside optional objects apply when the object is present.
+
+| Field | Type | Presence and constraints |
+| --- | --- | --- |
+| `machine` | string | Required · max length `253` · pattern `^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$` |
+| `system` | object | Optional · max keys `0` |
+| `existing` | object | Optional |
+| `existing.partitionUUID` | string | Required · pattern `^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$` |
+| `readOnly` | boolean | Optional · default `false` |
+
+Reported fields under `status`.
+
+| Field | Type | Constraints |
+| --- | --- | --- |
+| `hardwareUUID` | string | — |
+| `filesystemUUID` | string | — |
+| `filesystem` | string | — |
+| `capacity` | string | — |
+| `mountPath` | string | — |
+| `conditions` | object[] | — |
+| `conditions[].type` | string | `Ready` |
+| `conditions[].status` | string | `True`, `False`, `Unknown` |
+| `conditions[].reason` | string | — |
+| `conditions[].message` | string | — |
+| `conditions[].observedGeneration` | integer | format `int64` |
+| `conditions[].lastTransitionTime` | string | format `date-time` |

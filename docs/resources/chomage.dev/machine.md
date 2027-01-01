@@ -17,13 +17,17 @@ spec:
 
 ## spec
 
+`chomage.dev/v1` · Cluster scope · `machines`
+
 | Field | Type | Contract |
 | --- | --- | --- |
-| `provisioning.ssh.address` | `string` | Required for SSH provisioning. Host address reachable by the enrolling agent. |
-| `provisioning.ssh.key` | `string` | Required for SSH provisioning. [Credential](../credentials.chomage.dev/credential.md) name for the SSH private key. The account must authorize its public key. |
-| `provisioning.ssh.port` | `integer` | SSH port, 1–65535. Defaults to `22`. |
-| `provisioning.ssh.user` | `string` | SSH account. Defaults to `root`. |
-| `provisioning.ssh.hostKey` | `string` | Pinned OpenSSH Ed25519 host public key without options or comments. |
+| `provisioning` | object | SSH settings for initial installation. Optional |
+| `provisioning.ssh` | object | Required when `provisioning` is present |
+| `provisioning.ssh.address` | string | Host address reachable by the workstation. Required for SSH · min length `1` · max length `253` |
+| `provisioning.ssh.port` | integer | SSH port. Optional · default `22` · min `1` · max `65535` |
+| `provisioning.ssh.user` | string | SSH account. Debian inspection accepts `root` or `debian` with noninteractive sudo. Optional · default `root` · min length `1` · max length `64` |
+| `provisioning.ssh.key` | string | [Credential](../credentials.chomage.dev/credential.md) name for the SSH private key. The account must authorize its public key. Required for SSH · min length `1` · max length `253` |
+| `provisioning.ssh.hostKey` | string | Pinned OpenSSH Ed25519 host public key without options or comments. Optional · min length `1` · max length `8192` |
 
 ## Access by phase
 

@@ -66,7 +66,7 @@ single matching zone for Route 53 and Cloudflare and checks OVH zone access.
 
 ### Other providers
 
-DNS uses the [ExternalDNS v0.23.0 factory](https://github.com/kubernetes-sigs/external-dns/blob/v0.23.0/provider/factory/provider.go).
+Provider names follow ExternalDNS v0.23.0.
 Other provider integrations are experimental. Supply SDK variables and
 ExternalDNS options such as `EXTERNAL_DNS_OVH_ENDPOINT` in the same map.
 Providers requiring additional files or a webhook need those dependencies
@@ -74,7 +74,7 @@ available separately. Test in a disposable zone first. The in-memory test provid
 
 ## Check the zone
 
-Run `kubectl get domain.dns.chomage.dev example.com -o yaml`. Look for
+Look for
 `status.reason: Ready` and a `status.observedGeneration` matching
 `metadata.generation`. Check [each binding](dns-binding.md) separately.
 A ready zone can still have conflicting bindings.
@@ -82,7 +82,25 @@ A ready zone can still have conflicting bindings.
 For `InvalidProvider`, check the ExternalDNS provider name. For
 `CredentialUnavailable`, check the Credential name and confirm that
 the operator can decrypt it. For `ZoneUnavailable`, check the zone
-name, filters and list permissions. See [troubleshooting](README.md#verify-and-troubleshoot)
+name, filters and list permissions. See [access and rotation](README.md#access-and-rotation)
 for provider read and write failures.
 
 [API definition](../../../applications/dns/chart/crds/domains.yaml)
+
+## Domain field reference
+
+`dns.chomage.dev/v1` · Cluster scope · `domains`
+
+Paths below are relative to `spec`. Required fields inside optional objects apply when the object is present.
+
+| Field | Type | Presence and constraints |
+| --- | --- | --- |
+| `provider` | string | Required · min length `1` |
+| `credentials` | string | Required · max length `253` · pattern `^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$` |
+
+Reported fields under `status`.
+
+| Field | Type | Constraints |
+| --- | --- | --- |
+| `reason` | string | — |
+| `observedGeneration` | integer | format `int64` |

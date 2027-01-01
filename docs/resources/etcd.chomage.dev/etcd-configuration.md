@@ -13,9 +13,11 @@ spec:
 
 ## spec
 
+`etcd.chomage.dev/v1` · Cluster scope · `etcdconfigurations`
+
 | Field | Type | Contract |
 | --- | --- | --- |
-| `ca` | `string` | Required. Name of the [Credential](../credentials.chomage.dev/credential.md) containing the etcd CA certificate and signing key. |
+| `ca` | string | Name of the [Credential](../credentials.chomage.dev/credential.md) containing the etcd CA certificate and signing key. Required · min length `1` · max length `253` |
 
 ## Membership
 

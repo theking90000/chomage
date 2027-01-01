@@ -21,13 +21,7 @@ spec:
 ## Apply and verify
 
 Save the example as `firewall.yaml` and replace `freak1` with your Node name.
-Commit the file to the repository watched by Flux or apply it directly.
-
-```sh
-kubectl get nodes -o wide
-kubectl apply -f firewall.yaml
-kubectl get firewallrule ingress-office -o yaml
-```
+Commit the file to the repository watched by Flux.
 
 FirewallRule is cluster-scoped. The [operator](../packages.chomage.dev/package.md)
 needs Talos API access and a machine with the default ingress action set
@@ -43,10 +37,6 @@ When
 means the operator read back the requested Talos configuration. Check the
 listener and any upstream firewalls separately.
 
-Only the operator holding the `chomage-talos` Lease in `chomage-system`
-reconciles firewall rules and storage pools. A replacement replica may wait for
-the 45-second Lease to expire. Firewall timeouts do not delay Flux reconciliation.
-
 ## Machine identity and removal
 
 Before the first write, the operator records the Talos hardware UUID in
@@ -56,3 +46,25 @@ and no recorded UUID also stays blocked.
 
 Delete the rule while the original machine is reachable. The operator waits for
 Talos to confirm removal of its rule before completing deletion.
+
+## FirewallRule field reference
+
+`networking.chomage.dev/v1` · Cluster scope · `firewallrules`
+
+Paths below are relative to `spec`. Required fields inside optional objects apply when the object is present.
+
+| Field | Type | Presence and constraints |
+| --- | --- | --- |
+| `machine` | string | Required · max length `253` · pattern `^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$` |
+| `protocol` | string | Required · `tcp`, `udp` |
+| `ports` | integer[] | Required · min items `1` · max items `256` · item minimum `1` · item maximum `65535` |
+| `sources` | string[] | Required · min items `1` · max items `256` · item maxLength `49` |
+
+Reported fields under `status`.
+
+| Field | Type | Constraints |
+| --- | --- | --- |
+| `hardwareUUID` | string | — |
+| `observedGeneration` | integer | format `int64` |
+| `ready` | boolean | — |
+| `message` | string | — |

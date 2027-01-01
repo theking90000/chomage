@@ -4,8 +4,7 @@ import { Kicker } from "@/components/Kicker";
 
 export const metadata = {
   title: "Architecture — Chomage",
-  description:
-    "Meet the agents behind your machines, private networks and apps.",
+  description: "How machines, networks and applications share a configuration.",
   alternates: { canonical: "/architecture" },
 };
 export default function Architecture() {
@@ -13,17 +12,17 @@ export default function Architecture() {
     <Story>
       <Intro
         label="Architecture"
-        title="Meet the"
-        accent="team."
-        text="Independent agents work together to look after your servers."
+        title="One shared"
+        accent="configuration."
+        text="Chomage reconciles your servers with the configuration in Git."
         art="studio"
-        points={["Agents", "Your server"]}
+        points={["Git", "Your server"]}
       />
       <Gallery
         id="first"
         number="01"
         label="The workshop"
-        title="Everyone has a job."
+        title="What Chomage manages."
         variant="crew"
         items={[
           ["claw", "Machines", "Keep each server ready."],
@@ -34,7 +33,7 @@ export default function Architecture() {
       <Feature
         number="02"
         label="Cooperation"
-        title="Word gets around."
+        title="A network by name."
         text="Describe a network once. Each server can use its own address on that network."
         scene="switchboard"
         reverse
@@ -62,12 +61,12 @@ export default function Architecture() {
         <div className="wrap">
           <div className="head spread">
             <div>
-              <Kicker number="04">Distributions</Kicker>
-              <h2>Two distributions.</h2>
+              <Kicker number="04">Reconciliation</Kicker>
+              <h2>One configuration.</h2>
             </div>
             <p>
-              One distribution manages your machines and network. The other
-              maintains Chomage and Flux inside Kubernetes.
+              Your computer provisions the machines. The operator keeps Chomage
+              and Flux running inside Kubernetes.
             </p>
           </div>
           <div className="transfer">
