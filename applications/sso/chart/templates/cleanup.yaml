@@ -1,0 +1,60 @@
+# Wait for upstream finalizers before Helm removes the operator and its RBAC.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ .Release.Name }}-cleanup
+  namespace: {{ .Release.Namespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ .Release.Name }}-cleanup
+  namespace: {{ .Release.Namespace }}
+rules:
+  - apiGroups: [pocketid.internal]
+    resources: [pocketidusers]
+    resourceNames: [bootstrap-admin]
+    verbs: [get, delete]
+  - apiGroups: [pocketid.internal]
+    resources: [pocketidclaimmappingpolicies]
+    resourceNames: [chomage-sso-deny]
+    verbs: [get, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ .Release.Name }}-cleanup
+  namespace: {{ .Release.Namespace }}
+subjects:
+  - {kind: ServiceAccount, name: {{ .Release.Name }}-cleanup, namespace: {{ .Release.Namespace }}}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ .Release.Name }}-cleanup}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .Release.Name }}-cleanup
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    helm.sh/hook: pre-delete
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  activeDeadlineSeconds: 240
+  backoffLimit: 2
+  template:
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ .Release.Name }}-cleanup
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: cleanup
+          image: {{ required "set image" .Values.image | quote }}
+          args: [pre-delete]
+          env:
+            - {name: POD_NAMESPACE, value: {{ .Release.Namespace | quote }}}
+            - {name: RELEASE_NAME, value: {{ .Release.Name | quote }}}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}

@@ -102,6 +102,10 @@ Check the expected identity, a nonempty ID, matching generations,
 `ADMIN=true` and `READY=True`. The managed HTTPRoute waits for these
 checks and an enabled account. If the account disappears or a successful
 read shows it no longer meets the checks, Chomage withdraws its route.
+One exception applies to a failed sign-in code renewal. An existing route
+stays available while the same administrator is still active and verified.
+An initial provisioning failure never opens the route.
+
 A temporary API read error leaves the route unchanged. An existing route
 can therefore remain reachable during an outage, while a first installation
 waits for confirmation. Expiration of the login link has no effect on routing.
@@ -146,7 +150,9 @@ If you see `Pending`, repeat only the last `get` command until it prints
 the account check and confirm that `EXPIRES` has advanced before
 [retrieving the link](#retrieve-the-one-time-link). If the request
 stalls, check the PocketIDUser Ready condition and its reason before
-retrying. A new code does not change the encryption Credential.
+retrying. For `LoginCodeError`, check whether another resource owns the
+login Secret. For `RateLimited`, let the operator retry the pending request.
+Keep the existing passkey available throughout recovery. A new code does not change the encryption Credential.
 
 ## Give a group access to one application
 
@@ -220,14 +226,28 @@ storage. Setting `pvcName` alone does not import an existing claim. Verify
 existing accounts and passkeys before reopening the route. Reverting a Git
 commit cannot restore data or re-encrypt it with a different key.
 
-Before [removing the Package](../README.md#remove-an-application), arrange
-another way into dependent applications. Remove grants, clients and groups
-while SSO still runs. For discovered clients, remove the source ConfigMap.
-Wait for the generated client Secrets to disappear and confirm removal
-in Pocket ID before uninstalling. Removing a managed
-group deletes it. Removing an SSOUser leaves the account in Pocket ID.
-The data claim and API definitions survive uninstall. Retained definitions
-alone cannot process declarations or serve logins.
+### Uninstall without losing the administrator
+
+1. Arrange another way into dependent applications. Remove grants and
+   clients while SSO still runs. For discovered clients, remove the source
+   ConfigMap. Wait for the generated Secrets to disappear and confirm
+   removal of the clients in Pocket ID.
+2. Remove managed groups and SSOUser declarations. Deleting a managed
+   group removes its memberships. Removing an SSOUser retains the account.
+3. [Remove the Package](../README.md#remove-an-application). Keep the
+   operator running until the cleanup Job finishes. It requests removal of
+   the fallback policy and the administrator declaration before Helm stops
+   the operator. The administrator, enrolled passkeys and SQLite claim
+   survive an ordinary uninstall.
+
+If cleanup fails, check whether any client still references
+`chomage-sso-deny`, whether Pocket ID is reachable and whether the two
+bootstrap resources belong to this release. The Job stops after four
+minutes and refuses to delete an administrator marked for removal from
+Pocket ID. Resolve the cause and retry the uninstall. **Do not strip
+finalizers or bypass the hook.** The retained API definitions alone cannot
+process declarations. On reinstall, verify the original account before
+[requesting another link](#generate-a-replacement-link).
 
 ## Read resource status
 

@@ -58,6 +58,12 @@ func TestAdminExposure(t *testing.T) {
 	save()
 	check(base.Blocked, false)
 	condition["observedGeneration"] = int64(2)
+	condition["status"] = "False"
+	condition["reason"] = "LoginCodeError"
+	save()
+	check(base.Blocked, false)
+	condition["status"] = "True"
+	delete(condition, "reason")
 	for field, value := range (fields{"isAdmin": false, "disabled": true, "userID": ""}) {
 		old := status[field]
 		status[field] = value
@@ -73,6 +79,22 @@ func TestAdminExposure(t *testing.T) {
 	check(base.Pending, true)
 	check(base.Converged, true)
 	condition["status"] = "False"
+	condition["reason"] = "LoginCodeError"
+	save()
+	check(base.Converged, true)
+	admin.SetAnnotations(map[string]string{"pocketid.internal/generate-login-code": "true"})
+	condition["reason"] = "RateLimited"
+	save()
+	check(base.Converged, true)
+	status["isAdmin"] = false
+	save()
+	check(base.Pending, false)
+	status["isAdmin"] = true
+	condition["status"] = "True"
+	save()
+	check(base.Pending, true)
+	condition["status"] = "False"
+	condition["reason"] = "InstanceNotReady"
 	save()
 	check(base.Pending, false)
 	condition["status"] = "True"

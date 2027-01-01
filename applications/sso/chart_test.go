@@ -63,13 +63,23 @@ func TestSSOChart(t *testing.T) {
 				if s["appUrl"] != "https://sso.example.com" || s["persistence"].(fields)["existingClaim"] != name || ref["key"] != "key" || ref["name"] != "pocket-id-encryption" || hasRoute {
 					t.Fatal(s)
 				}
+			case "PocketIDClaimMappingPolicy":
+				if obj.GetName() != denyName || s["inheritBuiltIn"] != false || len(list(s, "claimMappings")) != 0 {
+					t.Fatal(obj)
+				}
+			case "Job":
+				pod := s["template"].(fields)["spec"].(fields)
+				container := list(pod, "containers")[0].(fields)
+				if obj.GetAnnotations()["helm.sh/hook"] != "pre-delete" || pod["serviceAccountName"] != "sso-cleanup" || list(container, "args")[0] != "pre-delete" || container["image"] != "controller:test" {
+					t.Fatal(obj)
+				}
 			case "PocketIDUser":
 				if obj.GetName() != adminName || s["admin"] != true || s["loginCodeOnCreate"] != true || s["username"].(fields)["value"] != "operator" || s["email"].(fields)["value"] != "ops@example.com" {
 					t.Fatal(s)
 				}
 			}
 		}
-		for kind, n := range map[string]int{"CustomResourceDefinition": 3, "Deployment": 2, "Secret": 1, "PocketIDInstance": 1, "PocketIDUser": 1, "HTTPRoute": 0, "PersistentVolumeClaim": 1} {
+		for kind, n := range map[string]int{"CustomResourceDefinition": 3, "Deployment": 2, "Secret": 1, "PocketIDInstance": 1, "PocketIDUser": 1, "HTTPRoute": 0, "PocketIDClaimMappingPolicy": 1, "Job": 1, "PersistentVolumeClaim": 1} {
 			if counts[kind] != n {
 				t.Fatalf("%s: got %d, expected %d", kind, counts[kind], n)
 			}

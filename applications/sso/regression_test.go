@@ -43,6 +43,10 @@ func TestDiscoveredClientRejection(t *testing.T) {
 		name, doc string
 		failure   error
 	}{
+		{"second document", document + "\n---\n" + document, nil},
+		{"malformed second document", document + "\n---\ninvalid: [", nil},
+		{"empty second document", document + "\n---\n", nil},
+		{"duplicate key", document + "\nsecretName: replaced", nil},
 		{"unknown field", document + "\nunknown: true", nil},
 		{"nested unknown", strings.Replace(document, "name: read", "name: read, unknown: true", 1), nil},
 		{"wrong type", strings.Replace(document, "name: read", "name: read, description: [bad]", 1), nil},
@@ -151,4 +155,53 @@ func TestRevocationDespiteStaleMembership(t *testing.T) {
 	if source == stale["key"] || source != claim("viewers")["key"] || claim("viewers")["value"] != `["read"]` {
 		t.Fatal("old group can still supply write", source, stale)
 	}
+}
+
+func TestRestrictionDetachesFailedPolicy(t *testing.T) {
+	r, api := fixture(t)
+	runPass(t, r)
+	runPass(t, r)
+	ready(t, r, policies, "apps", "reports")
+	runPass(t, r)
+	client := fetch(t, r, applications, "apps", "reports")
+	spec(client)["allowedUserGroups"] = []any{fields{"name": "old"}}
+	if _, err := api.Resource(applications).Namespace("apps").Update(t.Context(), client, meta.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	policy := fetch(t, r, policies, "apps", "reports")
+	list(policy.Object["status"].(fields), "conditions")[0].(fields)["status"] = "False"
+	if _, err := api.Resource(policies).Namespace("apps").UpdateStatus(t.Context(), policy, meta.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	runPass(t, r)
+	locked := spec(fetch(t, r, applications, "apps", "reports"))
+	if !reflect.DeepEqual(locked["allowedUserGroups"], []any{}) || !reflect.DeepEqual(locked["claimMappingPolicyRef"], fields{"name": denyName, "namespace": r.namespace}) {
+		t.Fatal(locked)
+	}
+	ready(t, r, policies, "apps", "reports")
+	runPass(t, r)
+	if !reflect.DeepEqual(spec(fetch(t, r, applications, "apps", "reports"))["claimMappingPolicyRef"], fields{"name": "reports"}) {
+		t.Fatal("did not restore client policy")
+	}
+}
+
+func TestCleanupProtectsAccounts(t *testing.T) {
+	r, api := fixture(t)
+	ctx := t.Context()
+	admins := api.Resource(accounts).Namespace(r.namespace)
+	o := &object{Object: fields{"apiVersion": pocket.String(), "kind": "PocketIDUser", "metadata": fields{"name": adminName, "namespace": r.namespace}}}
+	if _, err := admins.Create(ctx, o, meta.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := cleanup(ctx, api, r.namespace, "sso"); err == nil {
+		t.Fatal("accepted foreign resource")
+	}
+	o.SetAnnotations(map[string]string{"meta.helm.sh/release-name": "sso", "meta.helm.sh/release-namespace": r.namespace, "pocketid.internal/delete-from-pocket-id": "true"})
+	if _, err := admins.Update(ctx, o, meta.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := cleanup(ctx, api, r.namespace, "sso"); err == nil {
+		t.Fatal("accepted provider deletion")
+	}
+	fetch(t, r, accounts, r.namespace, adminName)
 }

@@ -42,7 +42,9 @@ Removing a permission invalidates grants for that permission.
 
 Use this ConfigMap **instead of** the direct declaration if the application
 must install on clusters without SSO. Keep the label, data key and version
-as shown. The rest of the payload follows the same field rules as `spec`.
+as shown. Use exactly one YAML document in `client.yaml`. A second
+document, even an empty or malformed one after `---`, invalidates the
+request. The remaining fields follow the same rules as `spec`.
 
 ```yaml
 apiVersion: v1
@@ -79,6 +81,14 @@ Check [resource status](README.md#read-resource-status). A ready client
 also reports `status.clientId` and `status.issuer` (strings) and
 `status.secretRef.name` (string in the same namespace). `Ready` can
 coexist with zero authorized groups. In that case Pocket ID blocks logins.
+
+If the application policy fails, SSO requests an empty list of allowed
+groups and switches the client to a separate policy with no claim mappings.
+Reserve `chomage-system/chomage-sso-deny` for this purpose. When the
+application policy recovers, the client returns to its configured grants.
+During a provider outage the last applied settings may remain active.
+Confirm revocation in Pocket ID and with a fresh login before assuming
+access has ended.
 
 Read `client_id`, `client_secret` and `issuer_url` from the generated
 [Secret](https://github.com/aclerici38/pocket-id-operator/blob/v1.4.0/docs/guides/pocketidoidcclient.md#credentials-secret).

@@ -19,7 +19,7 @@ var routes = resource{Group: "gateway.networking.k8s.io", Version: "v1", Resourc
 
 // Only the upstream operator can attest that the account actually exists.
 // The one-time link expires independently of the account.
-func (r reconciler) adminReady(o *object) bool {
+func (r reconciler) adminReady(o *object, existing bool) bool {
 	if o == nil || o.GetDeletionTimestamp() != nil || o.GetUID() == "" || o.GetGeneration() < 1 {
 		return false
 	}
@@ -30,7 +30,21 @@ func (r reconciler) adminReady(o *object) bool {
 		str(status, "userID") == "" || status["isAdmin"] != true || status["disabled"] == true {
 		return false
 	}
-	return readiness(o) == "Ready"
+	if readiness(o) == "Ready" {
+		return true
+	}
+	// A failed code renewal does not invalidate a previously verified account.
+	if existing {
+		for _, v := range list(status, "conditions") {
+			c := v.(fields)
+			renewing := o.GetAnnotations()["pocketid.internal/generate-login-code"] == "true"
+			codeFailure := c["reason"] == "LoginCodeError" || (renewing && c["reason"] == "RateLimited")
+			if codeFailure && c["type"] == "Ready" && c["observedGeneration"] == o.GetGeneration() && c["status"] == "False" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 type exposure struct {
@@ -64,7 +78,7 @@ func (e exposure) Reconcile(ctx context.Context) (base.Result, error) {
 			return base.Result{}, fmt.Errorf("read administrator: %s", apierrors.ReasonForError(err))
 		}
 	}
-	if e.edge == "" || !e.adminReady(admin) || route != nil && !meta.IsControlledBy(route, admin) {
+	if e.edge == "" || !e.adminReady(admin, route != nil) || route != nil && !meta.IsControlledBy(route, admin) {
 		if route != nil {
 			uid, rv := route.GetUID(), route.GetResourceVersion()
 			if err := api.Delete(ctx, routeName, meta.DeleteOptions{Preconditions: &meta.Preconditions{UID: &uid, ResourceVersion: &rv}}); err != nil {

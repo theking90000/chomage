@@ -1,0 +1,22 @@
+apiVersion: pocketid.internal/v1alpha1
+kind: PocketIDUser
+metadata:
+  name: bootstrap-admin
+  namespace: {{ .Release.Namespace }}
+spec:
+  username:
+    value: {{ required "set admin.username" (trim .Values.admin.username) | quote }}
+  email:
+    value: {{ required "set admin.email" (trim .Values.admin.email) | quote }}
+  admin: true
+  loginCodeOnCreate: true
+---
+# Independent of application policies. Never inherit the profile wildcard.
+apiVersion: pocketid.internal/v1alpha1
+kind: PocketIDClaimMappingPolicy
+metadata:
+  name: chomage-sso-deny
+  namespace: {{ .Release.Namespace }}
+spec:
+  inheritBuiltIn: false
+  claimMappings: []

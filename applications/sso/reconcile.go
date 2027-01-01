@@ -4,15 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"reflect"
 	"strings"
 
 	"github.com/theking90000/chomage/base"
+	"go.yaml.in/yaml/v4"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	u "k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/client-go/dynamic"
-	"sigs.k8s.io/yaml"
 )
 
 const discovered = "sso.chomage.dev/discovered"
@@ -140,10 +141,11 @@ func (p *pass) discover(maps, requests []*object) (map[string]*object, map[strin
 	for _, cm := range maps {
 		var doc fields
 		raw, _, _ := u.NestedString(cm.Object, "data", "client.yaml")
-		err := yaml.UnmarshalStrict([]byte(raw), &doc)
+		dec := yaml.NewDecoder(strings.NewReader(raw))
+		err := dec.Decode(&doc)
 		version := doc["version"]
 		delete(doc, "version")
-		if err != nil || version != "v1" || !validClient(doc) {
+		if err != nil || version != "v1" || !validClient(doc) || dec.Decode(new(any)) != io.EOF {
 			p.blocked = append(p.blocked, "invalid ConfigMap "+key(cm))
 			continue
 		}
@@ -191,7 +193,11 @@ func (p *pass) restrict(o *object) {
 	if !meta.IsControlledBy(child, o) || child.GetDeletionTimestamp() != nil {
 		return
 	}
-	if !reflect.DeepEqual(spec(child)["allowedUserGroups"], []any{}) {
+	// The operator resolves the policy before applying the allowlist. Do not
+	// make withdrawal depend on the very policy that failed to reconcile.
+	deny := fields{"namespace": p.namespace, "name": denyName}
+	if !reflect.DeepEqual(spec(child)["allowedUserGroups"], []any{}) || !reflect.DeepEqual(spec(child)["claimMappingPolicyRef"], deny) {
+		spec(child)["claimMappingPolicyRef"] = deny
 		spec(child)["allowedUserGroups"] = []any{}
 		_, err = api.Update(p.ctx, child, meta.UpdateOptions{})
 		p.write(o, applications, err)

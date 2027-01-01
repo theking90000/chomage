@@ -36,13 +36,22 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	ns, issuer := os.Getenv("POD_NAMESPACE"), os.Getenv("ISSUER")
-	r := reconciler{api: api, namespace: ns, issuer: issuer, username: os.Getenv("ADMIN_USERNAME"), email: os.Getenv("ADMIN_EMAIL")}
-	if ns == "" || issuer == "" || r.username == "" || r.email == "" {
-		log.Fatal("POD_NAMESPACE, ISSUER, ADMIN_USERNAME and ADMIN_EMAIL are required")
+	ns := os.Getenv("POD_NAMESPACE")
+	if ns == "" {
+		log.Fatal("POD_NAMESPACE is required")
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
+	if len(os.Args) == 2 && os.Args[1] == "pre-delete" {
+		if err := cleanup(ctx, api, ns, os.Getenv("RELEASE_NAME")); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	r := reconciler{api: api, namespace: ns, issuer: os.Getenv("ISSUER"), username: os.Getenv("ADMIN_USERNAME"), email: os.Getenv("ADMIN_EMAIL")}
+	if len(os.Args) != 1 || r.issuer == "" || r.username == "" || r.email == "" {
+		log.Fatal("expected controller configuration or pre-delete")
+	}
 	cfg := controller.Config{Interval: time.Minute, Timeout: 5 * time.Minute, WakeOnReconnect: true, Watches: []controller.Watch{
 		{Resource: configs, LabelSelector: selector}, {Resource: clients, GenerationOnly: true},
 		{Resource: groups, Namespace: ns, GenerationOnly: true}, {Resource: users, Namespace: ns, GenerationOnly: true},

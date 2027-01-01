@@ -31,6 +31,26 @@ helm template sso applications/sso/chart --include-crds -n chomage-system \
   --set image=sso:test,storageClassName=local,credentialsRef.name=sealed-key,ingress.domain=sso.example.com,admin.username=operator,admin.email=ops@example.com
 ```
 
+## Test the upstream integration
+
+On an isolated Linux workstation with Docker, Go, Helm 3.19, OpenSSL,
+curl and the Kubernetes 1.35 envtest binaries (`etcd`, `kube-apiserver`
+and `kubectl`) on PATH, run the script from the repository root.
+
+```sh
+./applications/sso/integration.sh
+```
+
+The script extracts the pinned Pocket ID and operator binaries, starts
+a temporary local API and SQLite database, and uses a private kubeconfig.
+Keep loopback ports 2380, 16443, 17411, 18081 and 22379 free.
+The test checks Pocket ID's own client endpoint during policy rejection
+and recovery. It invokes cleanup with the Job's permissions and reinstalls
+the bootstrap release against the same database. The test API has no
+scheduler or garbage collector. The script removes the two dependent
+Secrets after checking their owner UID. It does not run the Job as a Pod
+or exercise DNS, TLS or passkeys.
+
 On a disposable cluster register two clients with distinct permissions.
 Verify login denial without grants, grant both, and confirm each client
 receives only its own array. Add a manual group with an overlapping
