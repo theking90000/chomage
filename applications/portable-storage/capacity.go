@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
 	"golang.org/x/sys/unix"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 )
 
 const namespace = "chomage-portable"
@@ -22,12 +24,12 @@ type sample struct {
 
 // st_dev groups bind mounts of one filesystem on a node, including Talos
 // system pools. A missing mount must not report the underlying host disk.
-func (s *server) publishCapacity(ctx context.Context, name string) error {
+func (s *server) publishCapacity(ctx context.Context) error {
 	l, err := s.client.Resource(pools).List(ctx, meta.ListOptions{})
 	if err != nil {
 		return err
 	}
-	data := map[string]string{}
+	data := map[string]sample{}
 	for i := range l.Items {
 		p := &l.Items[i]
 		if str(p, "spec", "machine") != s.node || !ready(p) {
@@ -45,36 +47,21 @@ func (s *server) publishCapacity(ctx context.Context, name string) error {
 		if unix.Stat(root, &st) != nil || unix.Statfs(root, &fs) != nil {
 			continue
 		}
-		b, _ := json.Marshal(sample{uint64(st.Dev), int64(fs.Bavail) * fs.Bsize, int64(fs.Blocks) * fs.Bsize, time.Now().Unix()})
-		data[string(p.GetUID())] = string(b)
+		data[string(p.GetUID())] = sample{uint64(st.Dev), int64(fs.Bavail) * fs.Bsize, int64(fs.Blocks) * fs.Bsize, time.Now().Unix()}
 	}
-	api := s.client.Resource(capacities).Namespace(namespace)
-	cm, err := api.Get(ctx, name, meta.GetOptions{})
-	if err != nil {
-		return err
+	// Merge just this node's key. Other nodes can publish concurrently.
+	// A missing pool drops out of the report. Old reports expire on read.
+	if len(data) == 0 {
+		return nil
 	}
-	// Preserve recent cleanup receipts until the controller sees them.
-	old, _ := cm.Object["data"].(fields)
-	for key, value := range old {
-		if !strings.HasPrefix(key, "cache.") {
-			continue
-		}
-		raw, _ := value.(string)
-		var ack cacheResult
-		if json.Unmarshal([]byte(raw), &ack) == nil && time.Now().Unix()-ack.At < 600 {
-			data[key] = raw
-		}
-	}
-	cm.Object["data"] = stringFields(data)
-	_, err = api.Update(ctx, cm, meta.UpdateOptions{})
-	return err
+	return s.reportCapacity(ctx, data)
 }
-func stringFields(data map[string]string) fields {
-	out := fields{}
-	for k, v := range data {
-		out[k] = v
-	}
-	return out
+
+func (s *server) reportCapacity(ctx context.Context, data map[string]sample) error {
+	report, _ := json.Marshal(data)
+	patch, _ := json.Marshal(fields{"data": fields{s.node: string(report)}})
+	_, err := s.client.Resource(capacities).Namespace(namespace).Patch(ctx, "capacity", types.MergePatchType, patch, meta.PatchOptions{})
+	return err
 }
 
 type budget struct {
@@ -83,24 +70,21 @@ type budget struct {
 }
 
 func (s store) inventory(ctx context.Context, now int64) (*budget, error) {
-	list, err := s.client.Resource(capacities).Namespace(namespace).List(ctx, meta.ListOptions{LabelSelector: driver + "/capacity=true"})
+	cm, err := s.client.Resource(capacities).Namespace(namespace).Get(ctx, "capacity", meta.GetOptions{})
 	if err != nil {
 		return nil, err
 	}
 	b := &budget{samples: map[string]sample{}}
-	for i := range list.Items {
-		cm := &list.Items[i]
-		data, _ := cm.Object["data"].(fields)
-		for uid, value := range data {
-			raw, _ := value.(string)
-			var m sample
-			if json.Unmarshal([]byte(raw), &m) == nil && m.Observed <= now && now-m.Observed <= 30 && m.Free >= 0 && m.Total > 0 {
-				// A node may report only its own pool UIDs.
-				mNode := cm.GetAnnotations()[driver+"/node"]
-				if mNode == "" || cm.GetName() != receiverName(mNode) {
-					continue
-				}
-				b.samples[mNode+"/"+uid] = m
+	data, _ := cm.Object["data"].(fields)
+	for node, raw := range data {
+		var report map[string]sample
+		encoded, _ := raw.(string)
+		if json.Unmarshal([]byte(encoded), &report) != nil {
+			continue
+		}
+		for uid, m := range report {
+			if m.Observed <= now && now-m.Observed <= 30 && m.Free >= 0 && m.Total > 0 {
+				b.samples[node+"/"+uid] = m
 			}
 		}
 	}
@@ -122,20 +106,52 @@ func reusable(x state, c copyInfo, now int64) bool {
 	return c.Snapshot != "" && c.Snapshot == x.Backup && c.Until > now
 }
 
-// Account for every physical generation separately. Free blocks already
-// exclude existing data. Subtract pending writes from free space and all
-// generations from nominal capacity. Count an exact cache rename once.
+// Pool holds and filesystem admission count the same physical copies.
+// A rename reuses one existing generation. Only pending writes need free
+// blocks because all other data is already reflected in statfs.
+func (v *volume) demand(target string, includes func(string) bool, now int64) (total, pending int64) {
+	x := v.State
+	var count int64
+	for _, c := range x.Quarantine {
+		if includes(c.UID) {
+			count++
+		}
+	}
+	reuse := false
+	for _, c := range x.Cache {
+		if includes(c.UID) {
+			count++
+		}
+		if c.UID == target && reusable(x, c, now) {
+			reuse = true
+		}
+	}
+	if target != "" && includes(target) && !reuse {
+		count++
+		switch x.Phase {
+		case "Detached", "Reserved", "Attaching":
+			pending = v.Spec.Bytes
+		}
+	}
+	if count > math.MaxInt64/v.Spec.Bytes {
+		return math.MaxInt64, pending
+	}
+	return count * v.Spec.Bytes, pending
+}
+
+func (v *volume) poolBytes(uid, target string, now int64) int64 {
+	total, _ := v.demand(target, func(id string) bool { return id == uid }, now)
+	return total
+}
+
 func (b *budget) fits(node, uid string, requests []*volume, targets []copyInfo, now int64) bool {
 	disk, ok := b.samples[node+"/"+uid]
 	if !ok {
 		return false
 	}
 	free, total := disk.Free, disk.Total
-	same := func(c copyInfo) bool {
-		if c.Node != node || c.UID == "" {
-			return false
-		}
-		m, ok := b.samples[node+"/"+c.UID]
+	same := func(pool string) bool {
+		m, ok := b.samples[node+"/"+pool]
 		return ok && m.Device == disk.Device
 	}
 	for key, m := range b.samples {
@@ -145,34 +161,9 @@ func (b *budget) fits(node, uid string, requests []*volume, targets []copyInfo, 
 		}
 	}
 	charge := func(v *volume, target copyInfo) bool {
-		x := v.State
-		reuse := false
-		for _, c := range x.Quarantine {
-			if same(c) {
-				total -= v.Spec.Bytes
-				if total < 0 {
-					return false
-				}
-			}
-		}
-		for _, c := range x.Cache {
-			if !same(c) {
-				continue
-			}
-			total -= v.Spec.Bytes
-			if total < 0 {
-				return false
-			}
-			if c.UID == target.UID && reusable(x, c, now) {
-				reuse = true
-			}
-		}
-		if same(target) && !reuse {
-			total -= v.Spec.Bytes
-			if x.Phase == "Detached" || x.Phase == "Reserved" || x.Phase == "Attaching" {
-				free -= v.Spec.Bytes
-			}
-		}
+		used, pending := v.demand(target.UID, same, now)
+		total -= used
+		free -= pending
 		return free >= 0 && total >= 0
 	}
 	replaced := map[string]bool{}

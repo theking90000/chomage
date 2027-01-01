@@ -108,4 +108,8 @@ func TestAdmissionAndStaleWriter(t *testing.T) {
 	if err = s.save(ctx, b); !apierrors.IsConflict(err) {
 		t.Fatal("stale placement overwrote winner", err)
 	}
+	b.State.Cache = []copyInfo{{Node: "c", Epoch: 1}}
+	if err = s.retireCache(ctx, b, 0); !apierrors.IsConflict(err) {
+		t.Fatal("stale cache cleanup overwrote winner", err)
+	}
 }

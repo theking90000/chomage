@@ -46,9 +46,13 @@ func testVolume() *volume {
 func testBudget() *budget {
 	return &budget{samples: map[string]sample{"a/a": {1, 10 << 30, 10 << 30, 100}, "b/b": {2, 10 << 30, 10 << 30, 100}}}
 }
-func capacitySample(node string) *object {
-	b, _ := json.Marshal(sample{1, 10 << 30, 10 << 30, time.Now().Unix()})
-	return &object{Object: fields{"apiVersion": "v1", "kind": "ConfigMap", "metadata": fields{"name": receiverName(node), "namespace": namespace, "labels": fields{driver + "/capacity": "true"}, "annotations": fields{driver + "/node": node}}, "data": fields{node: string(b)}}}
+func capacityMap(nodes ...string) *object {
+	data := fields{}
+	for _, node := range nodes {
+		report, _ := json.Marshal(map[string]sample{node: {1, 10 << 30, 10 << 30, time.Now().Unix()}})
+		data[node] = string(report)
+	}
+	return &object{Object: fields{"apiVersion": "v1", "kind": "ConfigMap", "metadata": fields{"name": "capacity", "namespace": namespace}, "data": data}}
 }
 func TestEligibilityAndCache(t *testing.T) {
 	v := testVolume()
@@ -85,7 +89,7 @@ func TestEligibilityAndCache(t *testing.T) {
 	}
 }
 func TestConcurrentFirstConsumers(t *testing.T) {
-	client := fake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{pools: "StoragePoolList", volumes: "PortableVolumeList", capacities: "ConfigMapList"}, testPool("a"), testPool("b"), capacitySample("a"), capacitySample("b"))
+	client := fake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{pools: "StoragePoolList", volumes: "PortableVolumeList", capacities: "ConfigMapList"}, testPool("a"), testPool("b"), capacityMap("a", "b"))
 	pl := plugin{store{client}}
 	ctx := t.Context()
 	var wg sync.WaitGroup

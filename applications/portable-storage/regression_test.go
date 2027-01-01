@@ -107,27 +107,23 @@ func TestCacheRetirementWhileAttachedElsewhere(t *testing.T) {
 		p.SetAnnotations(map[string]string{pathKey(v): relative(v), bytesPrefix + v.Name: "1"})
 		p.SetFinalizers([]string{group + "/consumer-" + v.Name})
 	}
-	s := server{node: "a", store: testStore(t, v, a, b, capacitySample("a"))}
+	s := server{node: "a", store: testStore(t, v, a, b)}
 	// A missing repository must prevent eviction, including during drain.
 	ctx := t.Context()
 	if _, err := s.evict(ctx, v, 101, func(c copyInfo) error { t.Fatal("deleted without recovery proof"); return os.ErrNotExist }); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.cacheResults(ctx, v); err != nil {
+	v, err := s.load(ctx, v.Name)
+	if err != nil || len(v.State.Cache) != 1 || !v.State.Cache[0].Blocked {
+		t.Fatal(v, err)
+	}
+	// After verified removal on A, only A's hold can be released.
+	if err = s.retireCache(ctx, v, 0); err != nil {
 		t.Fatal(err)
 	}
-	if len(v.State.Cache) != 1 || !v.State.EvictionBlocked {
-		t.Fatal(v.State)
-	}
-	// Simulate the versioned acknowledgement from a verified deletion.
-	if err := s.reportCache(ctx, v, v.State.Cache[0], true); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.cacheResults(ctx, v); err != nil {
-		t.Fatal(err)
-	}
-	if v.State.EvictionBlocked || len(v.State.Cache) != 0 {
-		t.Fatal(v.State)
+	v, err = s.load(ctx, v.Name)
+	if err != nil || len(v.State.Cache) != 0 || !v.State.NeedsRelease || v.State.Placement.Node != "b" {
+		t.Fatal(v, err)
 	}
 	if err := s.control(ctx, v, 102); err != nil {
 		t.Fatal(err)

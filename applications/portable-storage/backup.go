@@ -37,14 +37,14 @@ func (s store) requestCredential(ctx context.Context, v *volume) error {
 	if !ready(r) || str(r, "status", "repositoryID") != v.Spec.RepositoryID {
 		return errors.New("repository not verified")
 	}
-	api := s.client.Resource(res("", "secrets")).Namespace("chomage-portable")
+	api := s.client.Resource(res("", "secrets")).Namespace(namespace)
 	name := "repository-" + string(r.GetUID())
 	ref := str(r, "spec", "credentialRef", "name")
 	o, err := api.Get(ctx, name, meta.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		o = &object{Object: fields{"apiVersion": "v1", "kind": "Secret"}}
 		o.SetName(name)
-		o.SetNamespace("chomage-portable")
+		o.SetNamespace(namespace)
 		o.SetAnnotations(map[string]string{"credentials.chomage.dev/repository": ref})
 		o.SetOwnerReferences([]meta.OwnerReference{{APIVersion: r.GetAPIVersion(), Kind: r.GetKind(), Name: r.GetName(), UID: r.GetUID(), Controller: new(true)}})
 		_, err = api.Create(ctx, o, meta.CreateOptions{})
@@ -68,7 +68,7 @@ func (s store) repository(ctx context.Context, v *volume) (repository, error) {
 	if !ready(r) || !config.ValidEndpoint(url) || str(r, "status", "repositoryID") != v.Spec.RepositoryID {
 		return repository{}, errors.New("repository unavailable or replaced")
 	}
-	secret, err := s.client.Resource(res("", "secrets")).Namespace("chomage-portable").Get(ctx, "repository-"+string(r.GetUID()), meta.GetOptions{})
+	secret, err := s.client.Resource(res("", "secrets")).Namespace(namespace).Get(ctx, "repository-"+string(r.GetUID()), meta.GetOptions{})
 	if err != nil || !meta.IsControlledBy(secret, r) || secret.GetAnnotations()["credentials.chomage.dev/repository"] != str(r, "spec", "credentialRef", "name") {
 		return repository{}, errors.New("repository credential unavailable")
 	}
@@ -204,7 +204,7 @@ func (s *server) prepare(ctx context.Context, v *volume, dir string, now int64, 
 	// against the pinned snapshot before allowing publication.
 	reused := false
 	for i, c := range x.Cache {
-		if c.UID != x.Placement.UID || c.Snapshot != x.Backup || c.Until <= now {
+		if c.UID != x.Placement.UID || !reusable(*x, c, now) {
 			continue
 		}
 		old, e := s.directory(ctx, v, c, false)
@@ -285,7 +285,10 @@ func (s *server) work(ctx context.Context, v *volume, now int64) error {
 	}
 	return err
 }
-func (s *server) transfer(ctx context.Context, v *volume, now int64, report *restic.Report, op *operation) error {
+
+// Only mutate the working copy. observedTransfer commits the placement
+// and its reporting receipt in one versioned update.
+func (s *server) transfer(ctx context.Context, v *volume, now int64, report *restic.Report) error {
 	x := &v.State
 	dir, err := s.directory(ctx, v, x.Placement, x.Phase == "Attaching")
 	if err != nil {
@@ -296,13 +299,9 @@ func (s *server) transfer(ctx context.Context, v *volume, now int64, report *res
 			return err
 		}
 		x.Phase = "Attached"
-		if op != nil {
-			x.Receipt = op.result(*report)
-		}
-		x.Reason = ""
-		return s.save(ctx, v)
+		return nil
 	}
-	if x.Phase == "Detaching" && (x.Staged || len(x.Mounts) > 0 || len(x.Reservations) > 0) {
+	if x.Phase == "Detaching" && !x.unused() {
 		return errors.New("writer remains")
 	}
 	r, err := s.repository(ctx, v)
@@ -316,19 +315,14 @@ func (s *server) transfer(ctx context.Context, v *volume, now int64, report *res
 	}
 	now = time.Now().Unix()
 
-	x.Receipt = op.result(*report)
 	x.Backup = id
 	x.Completed = now
-	x.Reason = ""
 	if x.Phase == "Detaching" {
 		c := x.Placement
 		c.Snapshot = id
 		c.Until = now + seconds(v.Spec.Policy.Cache.Retention)
 		x.Cache = append(x.Cache, c)
 		x.release()
-	}
-	if err = s.save(ctx, v); err != nil {
-		return err
 	}
 	return nil
 }
@@ -350,11 +344,11 @@ func (r repository) proveReadable(ctx context.Context, id string) error {
 	return nil
 }
 
-// Retire only old generations. Keep the reservation until physical cleanup
-// succeeds and the versioned cache update is visible to the controller.
+// Removing an already absent directory is safe after a conflicting save.
+// Only a committed removal lets the controller release the pool hold.
 func (s *server) evict(ctx context.Context, v *volume, now int64, remove func(copyInfo) error) (bool, error) {
 	x := &v.State
-	for _, c := range x.Cache {
+	for i, c := range x.Cache {
 		if c.Node != s.node || (c.Epoch >= x.Placement.Epoch && x.Phase != "Detached") || !digest.MatchString(x.Backup) {
 			continue
 		}
@@ -366,8 +360,9 @@ func (s *server) evict(ctx context.Context, v *volume, now int64, remove func(co
 			}
 		}
 		if e := s.checkEviction(ctx, v); e != nil {
-			if !x.EvictionBlocked {
-				return true, s.reportCache(ctx, v, c, false)
+			if !c.Blocked {
+				x.Cache[i].Blocked = true
+				return true, s.save(ctx, v)
 			}
 			continue
 		}
@@ -376,10 +371,16 @@ func (s *server) evict(ctx context.Context, v *volume, now int64, remove func(co
 			log.Printf("cache cleanup %s generation %d: %v", v.Name, c.Epoch, err)
 			continue
 		}
-		return true, s.reportCache(ctx, v, c, true)
+		return true, s.retireCache(ctx, v, i)
 	}
 
 	return false, nil
+}
+
+func (s store) retireCache(ctx context.Context, v *volume, i int) error {
+	v.State.Cache = slices.Delete(v.State.Cache, i, i+1)
+	v.State.NeedsRelease = true
+	return s.save(ctx, v)
 }
 
 // A label selects new allocations only. A consumer that already owns

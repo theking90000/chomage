@@ -11,6 +11,7 @@ import (
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/dynamic"
 )
 
 func ownedRecord(o *object, v *volume) bool {
@@ -126,49 +127,8 @@ func (s store) collect(ctx context.Context, now time.Time) error {
 			for i := range page.Items {
 				o := &page.Items[i]
 				v := known[o.GetLabels()[driver+"/volume"]]
-				if v == nil || !ownedRecord(o, v) {
-					continue
-				}
-				if phase := str(o, "status", "phase"); phase == "Running" || phase == "" {
-					// A cancelled or superseded attempt has no worker left to report it.
-					if v.State.Receipt != nil || o.GetName() == transferName(v) {
-						continue
-					}
-					fresh, e := s.load(ctx, v.Name)
-					if e != nil || fresh.ResourceVersion != v.ResourceVersion {
-						continue
-					}
-					start, e := time.Parse(time.RFC3339, str(o, "status", "startedAt"))
-					if phase == "" {
-						start = o.GetCreationTimestamp().Time
-						e = nil
-					}
-					if e != nil || start.IsZero() || now.Sub(start) < time.Minute {
-						continue
-					}
-					_ = (&operation{api, o, start}).interrupted(ctx, now)
-					continue
-				}
-				if !recordExpired(o, v, now) {
-					continue
-				}
-				if kind == "backups" && str(o, "status", "phase") == "Succeeded" {
-					id := str(o, "status", "snapshot")
-					if protected[id] {
-						continue
-					}
-					r, e := s.repository(ctx, v)
-					if e == nil {
-						e = r.forget(ctx, v, id)
-					}
-					if e != nil {
-						log.Printf("retention blocked for %s: %v", o.GetName(), e)
-						continue
-					}
-				}
-				uid, rv := o.GetUID(), o.GetResourceVersion()
-				if e := api.Delete(ctx, o.GetName(), meta.DeleteOptions{Preconditions: &meta.Preconditions{UID: &uid, ResourceVersion: &rv}}); e != nil && !apierrors.IsNotFound(e) {
-					log.Printf("record cleanup: %v", e)
+				if err := s.collectRecord(ctx, api, o, v, protected, now); err != nil && !apierrors.IsNotFound(err) {
+					log.Printf("retention blocked for %s: %v", o.GetName(), err)
 				}
 			}
 			opts.Continue = page.GetContinue()
@@ -179,6 +139,50 @@ func (s store) collect(ctx context.Context, now time.Time) error {
 	}
 	return nil
 }
+
+func (s store) collectRecord(ctx context.Context, api dynamic.ResourceInterface, o *object, v *volume, protected map[string]bool, now time.Time) error {
+	if v == nil || !ownedRecord(o, v) {
+		return nil
+	}
+	phase := str(o, "status", "phase")
+	if phase == "" || phase == "Running" {
+		// A cancelled or superseded attempt has no worker left to report it.
+		if v.State.Receipt != nil || o.GetName() == transferName(v) {
+			return nil
+		}
+		start := o.GetCreationTimestamp().Time
+		if phase == "Running" {
+			start, _ = time.Parse(time.RFC3339, str(o, "status", "startedAt"))
+		}
+		if start.IsZero() || now.Sub(start) < time.Minute {
+			return nil
+		}
+		fresh, err := s.load(ctx, v.Name)
+		if err != nil || fresh.ResourceVersion != v.ResourceVersion {
+			return err
+		}
+		return (&operation{api, o, start}).interrupted(ctx, now)
+	}
+	if !recordExpired(o, v, now) {
+		return nil
+	}
+	if o.GetKind() == "Backup" && phase == "Succeeded" {
+		id := str(o, "status", "snapshot")
+		if protected[id] {
+			return nil
+		}
+		r, err := s.repository(ctx, v)
+		if err != nil {
+			return err
+		}
+		if err = r.forget(ctx, v, id); err != nil {
+			return err
+		}
+	}
+	uid, rv := o.GetUID(), o.GetResourceVersion()
+	return api.Delete(ctx, o.GetName(), meta.DeleteOptions{Preconditions: &meta.Preconditions{UID: &uid, ResourceVersion: &rv}})
+}
+
 func (op *operation) interrupted(ctx context.Context, now time.Time) error {
 	o := op.record.DeepCopy()
 	o.Object["status"] = fields{"phase": "Failed", "reason": "Superseded", "startedAt": op.started.Format(time.RFC3339), "completedAt": now.UTC().Format(time.RFC3339)}

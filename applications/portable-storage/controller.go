@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"k8s.io/client-go/util/workqueue"
 	"log"
-	"os"
+
 	"reflect"
 	"slices"
 	"time"
@@ -61,21 +61,13 @@ func (s *server) run(ctx context.Context) {
 			if err := s.syncClasses(ctx); err != nil {
 				log.Printf("classes: %v", err)
 			}
-		}
-		if s.node != "" {
-			if err := s.publishCapacity(ctx, receiverName(s.node)); err != nil {
-				log.Printf("capacity: %v", err)
-			}
+		} else if err := s.publishCapacity(ctx); err != nil {
+			log.Printf("capacity: %v", err)
 		}
 		list, err := s.client.Resource(volumes).List(ctx, meta.ListOptions{})
 		if err != nil {
 			log.Printf("volume inventory: %v", err)
 		} else {
-			if s.node == "" {
-				if err := s.syncGrants(ctx, os.Getenv("RECEIVERS"), list.Items); err != nil {
-					log.Printf("permissions: %v", err)
-				}
-			}
 			for i := range list.Items {
 				o := &list.Items[i]
 				if s.node != "" {
@@ -204,9 +196,6 @@ func (s store) control(ctx context.Context, v *volume, now int64) error {
 	if x.Receipt != nil {
 		return s.publishReceipt(ctx, v)
 	}
-	if changed, err := s.cacheResults(ctx, v); changed || err != nil {
-		return err
-	}
 	if len(x.Quarantine) > 0 {
 		changed, err := s.recoverPlacement(ctx, v)
 		if err != nil {
@@ -251,62 +240,65 @@ func (s store) control(ctx context.Context, v *volume, now int64) error {
 		}
 	}
 	old := *x
+	if err := s.advance(ctx, v, now); err != nil {
+		return err
+	}
+	if changed || !reflect.DeepEqual(old, *x) {
+		return s.save(ctx, v)
+	}
+	return nil
+}
+
+// Decide the next placement state. The caller commits it together with
+// reservation changes using the version read at the start of this pass.
+func (s store) advance(ctx context.Context, v *volume, now int64) error {
+	x := &v.State
+	if x.Phase == "Reserved" {
+		if len(x.Reservations) == 0 {
+			x.release()
+		}
+		return nil
+	}
 	// Attaching has never returned a successful publish context. A stale
 	// worker cannot commit its result after this versioned release.
-	if x.Phase == "Attaching" && len(x.Reservations) == 0 && !x.Staged && len(x.Mounts) == 0 {
+	if x.Phase == "Attaching" && x.unused() {
 		if x.Backup != "" {
 			x.Cache = append(x.Cache, x.Placement)
 		}
 		x.LastNode = x.Placement.Node
 		x.release()
 		x.Reason = "PreparationCancelled"
-	} else if x.Phase == "Reserved" {
-		if len(x.Reservations) == 0 {
-			x.release()
-		}
-	} else {
-		n, err := s.get(ctx, nodes, x.Placement.Node)
-		if err != nil && !apierrors.IsNotFound(err) {
-			return err
-		}
-		id := failureID(n)
-		if x.FailureID != id {
-			x.Lost = 0
-		}
-		v.observeHealth(nodeReady(n), now)
-		if x.Lost != 0 {
-			x.FailureID = id
-		}
-		if x.Lost == 0 && x.Reason == "WaitingForNodeOrVerifiedRecoveryPoint" {
-			x.Reason = ""
-		}
-		// A Pod can disappear while the initial restore is running. In that
-		// case no successful ControllerPublish may ever be followed by an
-		// unpublish callback. Require positive API observation and no node holds.
-		if x.Phase == "Attached" && x.Lost == 0 && !x.Staged && len(x.Mounts) == 0 && len(x.Reservations) == 0 {
-			pending, e := s.attachmentExists(ctx, v)
-			if e != nil {
-				return e
-			}
-			if !pending {
-				x.Phase = "Idle"
-				x.Idle = now
-			}
-		}
-		if x.Phase == "Idle" && x.Lost == 0 && len(x.Reservations) == 0 && !x.Staged && len(x.Mounts) == 0 && now-x.Idle >= seconds(v.Spec.Policy.Delay) {
-			// CSI may have committed Idle but lost its reply. Never reuse
-			// this node's attachment name before Kubernetes finishes deletion.
-			pending, e := s.attachmentExists(ctx, v)
-			if e != nil {
-				return e
-			}
-			if !pending {
-				x.Phase = "Detaching"
-			}
-		}
+		return nil
 	}
-	if changed || !reflect.DeepEqual(old, *x) {
-		return s.save(ctx, v)
+	n, err := s.get(ctx, nodes, x.Placement.Node)
+	if err != nil && !apierrors.IsNotFound(err) {
+		return err
+	}
+	id := failureID(n)
+	if x.FailureID != id {
+		x.Lost = 0
+	}
+	v.observeHealth(nodeReady(n), now)
+	if x.Lost != 0 {
+		x.FailureID = id
+	}
+	if x.Lost == 0 && x.Reason == "WaitingForNodeOrVerifiedRecoveryPoint" {
+		x.Reason = ""
+	}
+	// Wait for removal even if a publish or detach reply was lost.
+	if x.Lost != 0 || !x.unused() || (x.Phase != "Attached" && x.Phase != "Idle") {
+		return nil
+	}
+	pending, err := s.hasAttachment(ctx, v.Name, x.Placement.Node)
+	if err != nil || pending {
+		return err
+	}
+	if x.Phase == "Attached" {
+		x.Phase = "Idle"
+		x.Idle = now
+	}
+	if now-x.Idle >= seconds(v.Spec.Policy.Delay) {
+		x.Phase = "Detaching"
 	}
 	return nil
 }
@@ -325,7 +317,7 @@ func (s store) releaseUnused(ctx context.Context, v *volume) error {
 			continue
 		}
 		uid := string(p.GetUID())
-		n := copyBytes(v, uid, time.Now().Unix(), v.State.Placement.UID == uid)
+		n := v.poolBytes(uid, v.State.Placement.UID, time.Now().Unix())
 		a := p.GetAnnotations()
 		if n > 0 && (a[pathKey(v)] != relative(v) || a[bytesPrefix+v.Name] == fmt.Sprint(n)) {
 			continue
@@ -352,8 +344,8 @@ func (s store) releaseUnused(ctx context.Context, v *volume) error {
 	return nil
 }
 
-func (s store) attachmentExists(ctx context.Context, v *volume) (bool, error) {
-	return s.hasAttachment(ctx, v.Name, v.State.Placement.Node)
+func (x *state) unused() bool {
+	return !x.Staged && len(x.Mounts) == 0 && len(x.Reservations) == 0
 }
 func (s store) hasAttachment(ctx context.Context, name, node string) (bool, error) {
 	list, err := s.client.Resource(res("storage.k8s.io", "volumeattachments")).List(ctx, meta.ListOptions{})

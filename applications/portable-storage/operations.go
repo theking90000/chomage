@@ -36,13 +36,13 @@ func (s store) begin(ctx context.Context, v *volume) (*operation, error) {
 		resource = "restores"
 		spec["snapshot"] = x.Backup
 	}
-	api := s.client.Resource(res("backup.chomage.dev", resource)).Namespace("chomage-portable")
+	api := s.client.Resource(res("backup.chomage.dev", resource)).Namespace(namespace)
 	name := transferName(v)
 	o, err := api.Get(ctx, name, meta.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		o = &object{Object: fields{"apiVersion": "backup.chomage.dev/v1", "kind": kind, "spec": spec}}
 		o.SetName(name)
-		o.SetNamespace("chomage-portable")
+		o.SetNamespace(namespace)
 		o.SetLabels(map[string]string{driver + "/volume": v.Name, driver + "/generation": fmt.Sprint(x.Placement.Epoch)})
 		o.SetOwnerReferences([]meta.OwnerReference{{APIVersion: group + "/v1", Kind: "PortableVolume", UID: v.UID, Name: v.Name, Controller: new(true)}})
 		o, err = api.Create(ctx, o, meta.CreateOptions{})
@@ -50,7 +50,7 @@ func (s store) begin(ctx context.Context, v *volume) (*operation, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !meta.IsControlledBy(o, v) || str(o, "spec", "externalVolume", "driver") != driver || str(o, "spec", "externalVolume", "handle") != v.Name || str(o, "spec", "repository") != v.Spec.Policy.Backup.Repository || kind == "Restore" && str(o, "spec", "snapshot") != x.Backup {
+	if !ownedRecord(o, v) || kind == "Restore" && str(o, "spec", "snapshot") != x.Backup {
 		return nil, errors.New("transfer identity conflict")
 	}
 	start := time.Now().UTC()
@@ -182,11 +182,15 @@ func (s *server) observedTransfer(ctx context.Context, v *volume, now int64) err
 		defer cancel()
 		go s.watchPreparation(transferCtx, v.Name, v.State.Placement, cancel)
 	}
-	err = s.transfer(transferCtx, v, now, &report, op)
-	if op != nil && err != nil {
-		if e := op.finish(ctx, report, err); e != nil {
-			return errors.Join(err, e)
+	if err = s.transfer(transferCtx, v, now, &report); err == nil {
+		v.State.Reason = ""
+		if op != nil {
+			v.State.Receipt = op.result(report)
 		}
+		err = s.save(transferCtx, v)
+	}
+	if err != nil && op != nil {
+		return errors.Join(err, op.finish(ctx, report, err))
 	}
 	return err
 }

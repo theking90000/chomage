@@ -5,14 +5,12 @@ metadata:
   labels:
     pod-security.kubernetes.io/enforce: privileged
 {{- range $role := list "node" "controller" "scheduler" }}
-{{- if ne $role "node" }}
 ---
 apiVersion: v1
 kind: ServiceAccount
 metadata:
   namespace: chomage-portable
   name: {{ $role }}
-{{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
@@ -21,7 +19,7 @@ metadata:
 rules:
   - apiGroups: [storage.chomage.dev]
     resources: [portablevolumes]
-    verbs: [get, list, watch{{ if ne $role "node" }}, update{{ end }}{{ if eq $role "scheduler" }}, create{{ end }}]
+    verbs: [get, list, watch, update{{ if eq $role "scheduler" }}, create{{ end }}]
   - apiGroups: [storage.chomage.dev]
     resources: [storagepools]
     verbs: [get, list, watch{{ if ne $role "node" }}, update{{ end }}]
@@ -40,10 +38,6 @@ rules:
     verbs: [get, list, watch]
 {{- end }}
 {{- if eq $role "controller" }}
-  - apiGroups: [rbac.authorization.k8s.io]
-    resources: [clusterroles]
-    resourceNames: {{ include "portable.receiverNames" $ | trim }}
-    verbs: [get, update]
   - apiGroups: [storage.chomage.dev]
     resources: [portablestorageclasses/status]
     verbs: [update]
@@ -76,11 +70,7 @@ roleRef:
   kind: ClusterRole
   name: chomage:portable:{{ $role }}
 subjects:
-{{- if eq $role "node" }}
-{{- include "portable.receiverSubjects" $ | nindent 2 }}
-{{- else }}
   - {kind: ServiceAccount, namespace: chomage-portable, name: {{ $role }}}
-{{- end }}
 {{- end }}
 {{- range $role := list "kube-scheduler" "volume-scheduler" }}
 ---
@@ -102,6 +92,13 @@ metadata:
   namespace: chomage-portable
   name: portable-repository
 rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [capacity]
+    verbs: [patch]
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get]
   - apiGroups: [backup.chomage.dev]
     resources: [backups, restores]
     verbs: [get, create]
@@ -119,7 +116,7 @@ roleRef:
   kind: Role
   name: portable-repository
 subjects:
-{{- include "portable.receiverSubjects" . | nindent 2 }}
+  - {kind: ServiceAccount, namespace: chomage-portable, name: node}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -127,23 +124,15 @@ metadata:
   namespace: chomage-portable
   name: repository-delivery
 rules:
-  - apiGroups: [""]
-    resources: [secrets]
-    verbs: [get, create]
-  - apiGroups: [""]
-    resources: [configmaps]
-    resourceNames: {{ include "portable.receiverNames" . | trim }}
-    verbs: [get]
-  - apiGroups: [rbac.authorization.k8s.io]
-    resources: [roles]
-    resourceNames: {{ include "portable.receiverNames" . | trim }}
-    verbs: [get, update]
   - apiGroups: [backup.chomage.dev]
     resources: [backups, restores]
     verbs: [get, list, delete]
   - apiGroups: [backup.chomage.dev]
     resources: [backups/status, restores/status]
     verbs: [update]
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get, create]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -156,3 +145,23 @@ roleRef:
   name: repository-delivery
 subjects:
   - {kind: ServiceAccount, namespace: chomage-portable, name: controller}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {namespace: chomage-portable, name: capacity}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {namespace: chomage-portable, name: capacity-reader}
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [capacity]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {namespace: chomage-portable, name: capacity-reader}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: capacity-reader}
+subjects:
+  - {kind: ServiceAccount, namespace: chomage-portable, name: scheduler}

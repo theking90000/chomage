@@ -121,26 +121,29 @@ func TestCopiesAndSharedFilesystem(t *testing.T) {
 	}
 }
 
-func TestReceiverGrants(t *testing.T) {
-	v := testVolume()
-	v.State.Placement.Node = "a"
-	v.State.Cache = []copyInfo{{Node: "b"}}
-	repo := &object{Object: fields{"metadata": fields{"uid": "first"}, "status": fields{"repositoryID": v.Spec.RepositoryID}}}
-	for _, tc := range []struct {
-		node             string
-		volumes, secrets int
-	}{{"a", 1, 1}, {"b", 0, 1}, {"c", 0, 0}} {
-		var g grants
-		g.add(v, tc.node, repo)
-		if len(g.volumes) != tc.volumes || len(g.secrets) != tc.secrets {
-			t.Fatal(tc, g)
-		}
-		if tc.secrets == 0 && len(rules("", "secrets", "get", g.secrets)) != 0 {
-			t.Fatal("empty grant must not become wildcard")
+func TestConcurrentCapacityReports(t *testing.T) {
+	ctx := t.Context()
+	s := testStore(t, testVolume(), capacityMap())
+	errors := make(chan error, 2)
+	for _, node := range []string{"node.a", "node.b"} {
+		go func() {
+			receiver := server{node: node, store: s}
+			errors <- receiver.reportCapacity(ctx, map[string]sample{node: {1, 10, 20, 100}})
+		}()
+	}
+	for range 2 {
+		if err := <-errors; err != nil {
+			t.Fatal(err)
 		}
 	}
-	if receiverName("a") != "node-ca978112ca1bbdcafac2" {
-		t.Fatal("chart identity mismatch")
+	b, err := s.inventory(ctx, 130)
+	if err != nil || len(b.samples) != 2 {
+		t.Fatal(b, err)
+	}
+	for _, node := range []string{"node.a", "node.b"} {
+		if !b.fits(node, node, nil, nil, 130) {
+			t.Fatal(node)
+		}
 	}
 }
 
@@ -270,15 +273,20 @@ esac`
 	}
 }
 
-func TestReceiverChart(t *testing.T) {
+func TestSharedNodeChart(t *testing.T) {
 	if _, err := exec.LookPath("helm"); err != nil {
 		t.Skip("helm unavailable")
 	}
-	out, err := exec.Command("helm", "template", "test", "chart", "--set", "image=portable:test", "--set", "receivers={node-a,node-b}").CombinedOutput()
+	out, err := exec.Command("helm", "template", "test", "chart", "--set", "image=portable:test").CombinedOutput()
 	if err != nil {
 		t.Fatal(err, string(out))
 	}
-	seen := map[string]bool{}
+	for _, forbidden := range []string{"RECEIVERS", "resources: [clusterroles]", "resources: [roles]", "nodeAffinity:"} {
+		if bytes.Contains(out, []byte(forbidden)) {
+			t.Fatal(forbidden)
+		}
+	}
+	count := 0
 	decoder := yaml.NewYAMLOrJSONDecoder(bytes.NewReader(out), 4096)
 	for {
 		var o object
@@ -289,24 +297,15 @@ func TestReceiverChart(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		name := o.GetName()
-		seen[o.GetKind()+"/"+name] = true
-		if o.GetKind() == "DaemonSet" && str(&o, "spec", "template", "spec", "serviceAccountName") != name {
-			t.Fatal("shared node identity", name)
-		}
-		if name == "chomage:portable:node" || name == "portable-repository" {
-			rules, _ := json.Marshal(o.Object["rules"])
-			if bytes.Contains(rules, []byte("secrets")) || bytes.Contains(rules, []byte("portablevolumes")) && bytes.Contains(rules, []byte("update")) {
-				t.Fatal("broad node grant", string(rules))
+		if o.GetKind() == "DaemonSet" {
+			count++
+			if str(&o, "spec", "template", "spec", "serviceAccountName") != "node" {
+				t.Fatal(o.GetName())
 			}
 		}
 	}
-	for _, node := range []string{"node-a", "node-b"} {
-		for _, kind := range []string{"ServiceAccount", "Role", "ClusterRole", "ConfigMap", "DaemonSet", "RoleBinding", "ClusterRoleBinding"} {
-			if !seen[kind+"/"+receiverName(node)] {
-				t.Fatal(kind, node)
-			}
-		}
+	if count != 1 {
+		t.Fatal(count)
 	}
 }
 
@@ -363,41 +362,15 @@ func TestRecordCollection(t *testing.T) {
 	}
 }
 
-func TestReceiverRevocation(t *testing.T) {
+func TestCapacityExpiryAndReplacement(t *testing.T) {
 	ctx := t.Context()
-	v := testVolume()
-	v.Spec.Policy.Backup.Repository = "repo"
-	v.State.Placement.Node = "a"
-	const rbac = "rbac.authorization.k8s.io"
-	name := receiverName("a")
-	role := &object{Object: fields{"apiVersion": rbac + "/v1", "kind": "Role", "metadata": fields{"name": name, "namespace": namespace}}}
-	cluster := &object{Object: fields{"apiVersion": rbac + "/v1", "kind": "ClusterRole", "metadata": fields{"name": name}}}
-	repo := &object{Object: fields{"apiVersion": "backup.chomage.dev/v1", "kind": "BackupRepository", "metadata": fields{"uid": "secret-uid", "name": "repo"}, "status": fields{"repositoryID": v.Spec.RepositoryID}}}
-	s := store{fake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{repositories: "BackupRepositoryList", volumes: "PortableVolumeList"}, role, cluster, repo)}
-	if err := s.save(ctx, v); err != nil {
+	s := server{node: "a", store: testStore(t, testVolume(), capacityMap("a", "b"))}
+	now := time.Now().Unix()
+	if err := s.reportCapacity(ctx, map[string]sample{"replacement": {1, 10, 20, now - 31}}); err != nil {
 		t.Fatal(err)
 	}
-	list, err := s.client.Resource(volumes).List(ctx, meta.ListOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, items := range [][]object{list.Items, nil} {
-		if err := s.syncGrants(ctx, "a", items); err != nil {
-			t.Fatal(err)
-		}
-		r, e := s.client.Resource(res(rbac, "roles")).Namespace(namespace).Get(ctx, name, meta.GetOptions{})
-		if e != nil {
-			t.Fatal(e)
-		}
-		c, e := s.get(ctx, res(rbac, "clusterroles"), name)
-		if e != nil {
-			t.Fatal(e)
-		}
-		for o, id := range map[*object]string{r: "repository-secret-uid", c: v.Name} {
-			b, _ := json.Marshal(o.Object["rules"])
-			if items == nil && string(b) != "[]" || items != nil && !strings.Contains(string(b), `"resourceNames":["`+id+`"]`) {
-				t.Fatal(string(b))
-			}
-		}
+	b, err := s.inventory(ctx, now)
+	if err != nil || len(b.samples) != 1 || !b.fits("b", "b", nil, nil, now) {
+		t.Fatal(b, err)
 	}
 }

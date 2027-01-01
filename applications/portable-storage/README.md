@@ -26,11 +26,10 @@ independent writers.
   on independent S3-compatible HTTPS storage. Retain its repository ID,
   endpoint, password and access credentials independently of the cluster.
   The controller requests credential delivery to `chomage-portable`.
-  The controller grants each receiver read access to the repository
-  Secrets for its placements and retained caches. It grants updates to
-  individual PortableVolumes only while placed on that node. A Secret
-  provides access to its entire repository. Use dedicated repositories
-  across trust boundaries.
+  The CSI node service uses one shared service account. All machines
+  running it are trusted to read Secrets in this namespace and update
+  PortableVolumes. Placement checks protect against stale operations.
+  They cannot isolate a compromised node.
 - Use dedicated writable pools labeled for portable workloads. For shared
   pools, upgrade Local Storage to the accompanying version first. Both
   provisioners must check each other's path reservations. Keep the
@@ -46,19 +45,17 @@ one chart per cluster through a Package with chart `portable-storage` and
 the published digest, or build locally from the repository root and use
 an image available on the target nodes.
 
-Set `spec.values.receivers` on the Package to a list of Kubernetes Node
-names. Each receiver gets a separate DaemonSet, service account, RBAC
-grants and capacity ConfigMap. Keep the receiver listed until all its
-placements, caches and pool holds have drained. Replace the sample names
-below with the actual Node names.
+One DaemonSet runs the CSI node service on Linux nodes. The scheduler
+discovers candidates from registered CSI nodes and Ready StoragePools
+matching the class selector. A new machine needs no Helm update.
 
 ```sh
 docker build -f applications/portable-storage/Dockerfile -t portable:test .
 helm upgrade --install portable-storage applications/portable-storage/chart \
-  --namespace chomage-system --set image=portable:test --set 'receivers={node-a,node-b}'
+  --namespace chomage-system --set image=portable:test
 kubectl -n chomage-portable rollout status deployment/scheduler
 kubectl -n chomage-portable rollout status deployment/controller
-kubectl -n chomage-portable rollout status daemonset -l app=portable-node
+kubectl -n chomage-portable rollout status daemonset/node
 kubectl get nodes -L portable.storage.chomage.dev/enabled
 ```
 
@@ -138,15 +135,15 @@ node without a usable reservation. Recreate such Pods after fixing routing.
 
 Only ReadWriteOnce filesystem claims are supported. Pool accounting
 reserves advertised bytes against reported total capacity using versioned
-pool annotations. Receivers report free and total blocks every five
-seconds. New allocations require a sample at most 30 seconds old. The
+pool annotations. Every five seconds, nodes publish free and total
+blocks under their own keys in the `chomage-portable/capacity` ConfigMap.
+New allocations require a sample at most 30 seconds old. The
 scheduler groups mounts on the same filesystem per node, counts each
 generation including quarantined data, and checks pending writes against
 free space again during reservation and before binding. Only an exact,
 unexpired cache can offset a new copy. The node rechecks local space.
-There are
-no directory quotas. Leave headroom for caches, snapshots, restore staging
-and unrelated disk usage. The allocator uses a greedy pool choice and
+There are no directory quotas. Leave headroom for caches, snapshots,
+restore staging and unrelated disk usage. The allocator uses a greedy pool choice and
 can reject a multi-volume placement requiring a different combination.
 
 ## Scheduling and movement
@@ -160,7 +157,7 @@ can reject a multi-volume placement requiring a different combination.
    resource versions. A concurrent loser retries. Each Pod UID owns one
    reservation. Unreserve releases failed attempts. Unbound reservations
    expire after ten minutes. PreBind rechecks ownership. Multi-volume
-   reservations use rollback rather than a distributed transaction.
+   reservations are rolled back if scheduling fails.
 4. The CSI provisioner uses the resulting logical handle. The generated
    PV has no temporary node affinity. An attachment request starts node
    preparation. Publication waits for a verified restore or an empty new
@@ -178,7 +175,7 @@ can reject a multi-volume placement requiring a different combination.
    expired caches even while another node owns the active placement.
    Pool withdrawal accelerates cache eviction. Changing selector labels
    does not prevent an existing owner from draining. Before deletion
-   the receiver verifies the repository ID and streams the entire current
+   the node verifies the repository ID and streams the entire current
    snapshot through Restic. Budget for the read traffic. A failed check
    preserves the copy and sets `CacheEvictionBlocked`. Quarantined copies
    keep a pool hold until an administrator resolves them. At 128 retained
@@ -318,8 +315,8 @@ From the repository root, with Restic 0.18.1 on PATH, run
 ```sh
 go test -count=1 ./applications/portable-storage ./applications/storage
 go vet ./applications/portable-storage ./applications/storage
-helm lint applications/portable-storage/chart --strict --set image=portable:test --set 'receivers={node-a,node-b}'
-helm template portable-storage applications/portable-storage/chart --include-crds --set image=portable:test --set 'receivers={node-a,node-b}'
+helm lint applications/portable-storage/chart --strict --set image=portable:test
+helm template portable-storage applications/portable-storage/chart --include-crds --set image=portable:test
 ```
 
 On a disposable two-node cluster with the class installed, run

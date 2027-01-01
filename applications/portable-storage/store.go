@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"math"
+
 	"path"
 	"regexp"
 	"slices"
@@ -111,6 +111,7 @@ type copyInfo struct {
 	UID      string `json:"poolUID"`
 	Epoch    int64  `json:"generation"`
 	Snapshot string `json:"snapshot,omitempty"`
+	Blocked  bool   `json:"evictionBlocked,omitempty"`
 	Until    int64  `json:"until,omitempty"`
 }
 type reservation struct {
@@ -125,22 +126,22 @@ type state struct {
 	StalePods     map[string]reservation `json:"stalePods,omitempty"`
 	Blockers      []string               `json:"recoveryBlockers,omitempty"`
 
-	Conditions      []meta.Condition       `json:"conditions,omitempty"`
-	Phase           string                 `json:"phase"`
-	Placement       copyInfo               `json:"placement"`
-	Reservations    map[string]reservation `json:"reservations,omitempty"`
-	Staged          bool                   `json:"staged,omitempty"`
-	Mounts          map[string]string      `json:"mounts,omitempty"`
-	Idle            int64                  `json:"idleSince,omitempty"`
-	Lost            int64                  `json:"unreachableSince,omitempty"`
-	Backup          string                 `json:"lastBackup,omitempty"`
-	Completed       int64                  `json:"completed,omitempty"`
-	Cache           []copyInfo             `json:"cache,omitempty"`
-	Quarantine      []copyInfo             `json:"quarantine,omitempty"`
-	LastNode        string                 `json:"waitingForDetach,omitempty"`
-	EvictionBlocked bool                   `json:"evictionBlocked,omitempty"`
-	Receipt         *receipt               `json:"pendingResult,omitempty"`
-	Reason          string                 `json:"reason,omitempty"`
+	Conditions   []meta.Condition       `json:"conditions,omitempty"`
+	Phase        string                 `json:"phase"`
+	Placement    copyInfo               `json:"placement"`
+	Reservations map[string]reservation `json:"reservations,omitempty"`
+	Staged       bool                   `json:"staged,omitempty"`
+	Mounts       map[string]string      `json:"mounts,omitempty"`
+	Idle         int64                  `json:"idleSince,omitempty"`
+	Lost         int64                  `json:"unreachableSince,omitempty"`
+	Backup       string                 `json:"lastBackup,omitempty"`
+	Completed    int64                  `json:"completed,omitempty"`
+	Cache        []copyInfo             `json:"cache,omitempty"`
+	Quarantine   []copyInfo             `json:"quarantine,omitempty"`
+	LastNode     string                 `json:"waitingForDetach,omitempty"`
+
+	Receipt *receipt `json:"pendingResult,omitempty"`
+	Reason  string   `json:"reason,omitempty"`
 }
 type volume struct {
 	meta.TypeMeta   `json:",inline"`
@@ -194,7 +195,7 @@ func (s store) save(ctx context.Context, v *volume) error {
 	condition("PlacementUncertain", x.Lost != 0)
 	condition("ReadyForRelocation", x.Phase == "Detached" && x.allows(""))
 	condition("PreviousPodPresent", len(x.StalePods) > 0)
-	condition("CacheEvictionBlocked", x.EvictionBlocked)
+	condition("CacheEvictionBlocked", slices.ContainsFunc(x.Cache, func(c copyInfo) bool { return c.Blocked }))
 	condition("RecoveryBlocked", len(x.Blockers) > 0)
 	b, err := json.Marshal(v)
 	if err != nil {
@@ -289,34 +290,6 @@ const bytesPrefix = driver + "/bytes-"
 func pathKey(v *volume) string { return poolpath.Prefix(driver) + v.Name }
 
 func relative(v *volume) string { return path.Join("portable", v.Spec.Namespace, v.Name) }
-func reservedBytes(v *volume, uid string, now int64) int64 {
-	return copyBytes(v, uid, now, true)
-}
-func copyBytes(v *volume, uid string, now int64, placement bool) int64 {
-	count := int64(0)
-	if placement {
-		count++
-	}
-	reuse := false
-	for _, c := range v.State.Quarantine {
-		if c.UID == uid {
-			count++
-		}
-	}
-	for _, c := range v.State.Cache {
-		if c.UID == uid {
-			if placement && !reuse && reusable(v.State, c, now) {
-				reuse = true
-			} else {
-				count++
-			}
-		}
-	}
-	if count > math.MaxInt64/v.Spec.Bytes {
-		return math.MaxInt64
-	}
-	return count * v.Spec.Bytes
-}
 func eligible(p *object, v *volume, node string) bool {
 	return eligibleAt(p, v, node, time.Now().Unix())
 }
@@ -348,9 +321,9 @@ func eligibleAt(p *object, v *volume, node string, now int64) bool {
 			}
 			left -= n
 		}
-
 	}
-	return left >= reservedBytes(v, string(p.GetUID()), now)
+	uid := string(p.GetUID())
+	return left >= v.poolBytes(uid, uid, now)
 }
 func (s store) hold(ctx context.Context, v *volume) error {
 	x := v.State.Placement
@@ -371,11 +344,12 @@ func (s store) hold(ctx context.Context, v *volume) error {
 		a = map[string]string{}
 	}
 	k := pathKey(v)
-	if a[k] == relative(v) && slices.Contains(p.GetFinalizers(), f) && a[bytesPrefix+v.Name] == fmt.Sprint(reservedBytes(v, x.UID, time.Now().Unix())) {
+	size := fmt.Sprint(v.poolBytes(x.UID, x.UID, time.Now().Unix()))
+	if a[k] == relative(v) && slices.Contains(p.GetFinalizers(), f) && a[bytesPrefix+v.Name] == size {
 		return nil
 	}
 	a[k] = relative(v)
-	a[bytesPrefix+v.Name] = fmt.Sprint(reservedBytes(v, x.UID, time.Now().Unix()))
+	a[bytesPrefix+v.Name] = size
 	p.SetAnnotations(a)
 	if !slices.Contains(p.GetFinalizers(), f) {
 		p.SetFinalizers(append(p.GetFinalizers(), f))

@@ -9,6 +9,7 @@ import (
 	"k8s.io/client-go/dynamic"
 	fw "k8s.io/kube-scheduler/framework"
 	"log"
+	"maps"
 	"slices"
 	"time"
 )
@@ -141,9 +142,10 @@ func (p *plan) choose(node string) ([]copyInfo, int64, error) {
 		if a == nil {
 			a = map[string]string{}
 		}
-		a[bytesPrefix+v.Name] = fmt.Sprint(reservedBytes(v, string(best.GetUID()), p.now))
+		uid := string(best.GetUID())
+		a[bytesPrefix+v.Name] = fmt.Sprint(v.poolBytes(uid, uid, p.now))
 		best.SetAnnotations(a)
-		chosen = append(chosen, copyInfo{Node: node, Pool: best.GetName(), UID: string(best.GetUID()), Epoch: x.Placement.Epoch + 1})
+		chosen = append(chosen, copyInfo{Node: node, Pool: best.GetName(), UID: uid, Epoch: x.Placement.Epoch + 1})
 		score += int64(rank)
 	}
 	return chosen, score / int64(len(chosen)), nil
@@ -176,14 +178,16 @@ func (s *plugin) Reserve(ctx context.Context, cs fw.CycleState, pod *core.Pod, n
 		x := &v.State
 		x.Conditions = slices.Clone(x.Conditions)
 		if x.Phase == "Detached" {
-
 			x.Phase = "Reserved"
 			x.Placement = targets[i]
 		}
 		if x.Phase == "Reserved" {
 			check = append(check, x.Placement.UID)
 		}
-		x.Reservations = cloneReservations(x.Reservations)
+		x.Reservations = maps.Clone(x.Reservations)
+		if x.Reservations == nil {
+			x.Reservations = map[string]reservation{}
+		}
 		x.Reservations[string(pod.UID)] = reservation{pod.Name, time.Now().Unix() + 600}
 		if err = s.save(ctx, &v); err != nil {
 			return fw.AsStatus(err)
@@ -193,13 +197,6 @@ func (s *plugin) Reserve(ctx context.Context, cs fw.CycleState, pod *core.Pod, n
 		}
 	}
 	return fw.AsStatus(s.checkCapacity(ctx, node, check))
-}
-func cloneReservations(in map[string]reservation) map[string]reservation {
-	out := map[string]reservation{}
-	for k, r := range in {
-		out[k] = r
-	}
-	return out
 }
 func (s *plugin) Unreserve(ctx context.Context, cs fw.CycleState, pod *core.Pod, node string) {
 	p := readPlan(cs)
