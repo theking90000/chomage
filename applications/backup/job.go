@@ -19,6 +19,7 @@ import (
 
 const sourceUID = "backup.chomage.dev/source-uid"
 const destinationUID = "backup.chomage.dev/destination-uid"
+const backupLabel = "backup.chomage.dev/backup-uid"
 const restoreLabel = "backup.chomage.dev/restore-uid"
 const jobLabel = "backup.chomage.dev/worker"
 
@@ -133,6 +134,13 @@ func usesClaim(spec core.PodSpec, name string) bool {
 	return false
 }
 
+func ownsWorker(o, job *object) bool {
+	if o.GetKind() == "Backup" && o.GetNamespace() != job.GetNamespace() {
+		return o.GetUID() != "" && job.GetLabels()[backupLabel] == string(o.GetUID())
+	}
+	return meta.IsControlledBy(job, o)
+}
+
 // Only remove this request's worker. A later Restore can reuse the Job name.
 // Foreground deletion keeps the name reserved while Kubernetes collects Pods.
 func (c reconciler) removeWorker(ctx context.Context, o *object, name string) (bool, error) {
@@ -140,7 +148,7 @@ func (c reconciler) removeWorker(ctx context.Context, o *object, name string) (b
 	job, err := c.api(jobs).Get(ctx, name, meta.GetOptions{})
 	if err == nil {
 		uid := job.GetUID()
-		if meta.IsControlledBy(job, o) && (expected == "" || expected == string(uid)) {
+		if ownsWorker(o, job) && (expected == "" || expected == string(uid)) {
 			return false, c.deleteWorker(ctx, job)
 		}
 	} else if !apierrors.IsNotFound(err) {
@@ -216,7 +224,7 @@ func (c reconciler) newJob(name string, o, repo *object, secret, claimName strin
 				core.EnvVar{Name: "POD_UID", ValueFrom: &core.EnvVarSource{FieldRef: &core.ObjectFieldSelector{FieldPath: "metadata.uid"}}},
 				core.EnvVar{Name: "APPROVED_POD_UID", ValueFrom: &core.EnvVarSource{SecretKeyRef: &core.SecretKeySelector{LocalObjectReference: core.LocalObjectReference{Name: name + "-source"}, Key: "podUID"}}},
 			)
-			volume := o.GetNamespace() + "/" + field(o, "spec", "source")
+			volume := c.namespace + "/" + field(o, "spec", "source")
 			container.Env = append(container.Env, core.EnvVar{Name: "BACKUP_VOLUME", Value: volume})
 		} else {
 			container.SecurityContext.Capabilities.Add = append(container.SecurityContext.Capabilities.Add, "CHOWN", "FOWNER")
@@ -244,6 +252,9 @@ func (c reconciler) newJob(name string, o, repo *object, secret, claimName strin
 	}
 	if o.GetKind() == "Restore" {
 		job.Labels[restoreLabel] = string(o.GetUID())
+	} else if o.GetKind() == "Backup" && c.namespace != o.GetNamespace() {
+		job.OwnerReferences = nil
+		job.Labels[backupLabel] = string(o.GetUID())
 	}
 	m, err := runtime.DefaultUnstructuredConverter.ToUnstructured(&job)
 	return &object{Object: m}, err
@@ -261,7 +272,7 @@ func verifiedID(term *core.ContainerStateTerminated) string {
 }
 
 func (c reconciler) jobStatus(ctx context.Context, o, live *object, old fields) (fields, error) {
-	if !meta.IsControlledBy(live, o) || (old["jobUID"] != nil && old["jobUID"] != string(live.GetUID())) {
+	if !ownsWorker(o, live) || (old["jobUID"] != nil && old["jobUID"] != string(live.GetUID())) {
 		return status("Failed", "JobConflict"), nil
 	}
 	var job batch.Job

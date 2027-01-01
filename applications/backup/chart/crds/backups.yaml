@@ -36,6 +36,8 @@ spec:
               x-kubernetes-validations:
                 - rule: "has(self.source) != has(self.externalVolume)"
                   message: Choose either a PVC or an externally managed volume.
+                - rule: "!has(self.sourceNamespace) || has(self.source)"
+                  message: sourceNamespace requires a PVC source.
                 - rule: self == oldSelf
                   message: Create a new request to change the specification.
               properties:
@@ -54,10 +56,15 @@ spec:
                   maxLength: 253
                   pattern: '^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$'
                 source:
-                  description: Name of a bound filesystem PersistentVolumeClaim in the Backup namespace.
+                  description: Name of a bound filesystem PersistentVolumeClaim.
                   type: string
                   maxLength: 253
                   pattern: '^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$'
+                sourceNamespace:
+                  description: Namespace of the source PVC. Defaults to the Backup namespace.
+                  type: string
+                  maxLength: 63
+                  pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?$'
                 tags:
                   type: array
                   maxItems: 32

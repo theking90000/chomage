@@ -1,8 +1,10 @@
 package main
 
 import (
+	"slices"
 	"testing"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -70,6 +72,46 @@ func TestClusterWideBackup(t *testing.T) {
 		if a.GetResource().Resource == "persistentvolumes" || a.GetVerb() == "delete" || a.GetVerb() == "patch" {
 			t.Fatal(a)
 		}
+	}
+	// Reuse the photos PVC from a central Backup namespace.
+	api := client.Resource(backups).Namespace("central")
+	o := request("Backup", "remote", fields{"repository": "primary", "source": "data", "sourceNamespace": "photos"})
+	o.SetNamespace("central")
+	if _, err := api.Create(ctx, o, meta.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	pass() // install finalizer
+	pass()
+	remote := client.Resource(jobs).Namespace("photos")
+	job, err := remote.Get(ctx, backupJobName(o), meta.GetOptions{})
+	if err != nil || len(job.GetOwnerReferences()) != 0 || job.GetLabels()[backupLabel] != string(o.GetUID()) {
+		t.Fatal(job, err)
+	}
+	spec := job.Object["spec"].(fields)["template"].(fields)["spec"].(fields)
+	if !slices.ContainsFunc(spec["containers"].([]any)[0].(fields)["env"].([]any), func(v any) bool {
+		return v.(fields)["name"] == "BACKUP_VOLUME" && v.(fields)["value"] == "photos/data"
+	}) {
+		t.Fatal(spec)
+	}
+	o, err = api.Get(ctx, o.GetName(), meta.GetOptions{})
+	if err != nil || field(o, "status", "jobName") != job.GetName() || !slices.Contains(o.GetFinalizers(), workerFinalizer) {
+		t.Fatal(o, err)
+	}
+	// Simulate deletion before the Job name was persisted.
+	delete(o.Object, "status")
+	now := meta.Now()
+	o.SetDeletionTimestamp(&now)
+	if _, err := api.Update(ctx, o, meta.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	pass()
+	pass()
+	if _, err := remote.Get(ctx, job.GetName(), meta.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Fatal(err)
+	}
+	o, err = api.Get(ctx, o.GetName(), meta.GetOptions{})
+	if err != nil || slices.Contains(o.GetFinalizers(), workerFinalizer) {
+		t.Fatal(o, err)
 	}
 }
 

@@ -71,4 +71,24 @@ func TestTransferAdmission(t *testing.T) {
 			}
 		})
 	}
+	for _, tc := range []struct {
+		name string
+		spec fields
+	}{
+		{"remote", fields{"source": "data", "sourceNamespace": "photos"}},
+		{"invalid-namespace", fields{"source": "data", "sourceNamespace": "bad.ns"}},
+		{"external-namespace", fields{"externalVolume": fields{"driver": "example.test", "handle": "vol-123"}, "sourceNamespace": "photos"}},
+	} {
+		tc.spec["repository"] = "repo"
+		o := request("Backup", tc.name, tc.spec)
+		o.SetUID("")
+		live, err := client.Resource(backups).Namespace("test").Create(ctx, o, meta.CreateOptions{})
+		if tc.name == "remote" {
+			if err != nil || field(live, "spec", "sourceNamespace") != "photos" {
+				t.Fatal(tc.name, err)
+			}
+		} else if !apierrors.IsInvalid(err) {
+			t.Fatal(tc.name, err)
+		}
+	}
 }
