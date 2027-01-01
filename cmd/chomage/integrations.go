@@ -21,6 +21,7 @@ var integrations = map[string]integration{
 	"ingress":          {Add: addIngress, Doctor: doctorIngress},
 	"metrics":          metricsIntegration("metrics", "Prometheus stores its history in a persistent volume in chomage-metrics."),
 	"metrics-server":   metricsIntegration("metrics-server", "After syncing, run kubectl top nodes and kubectl top pods -A."),
+	"sso":              {Add: addSSO, Doctor: doctorSSO},
 	"storage":          {Add: addStorage, Doctor: doctorStorage},
 	"remote-storage":   {Add: addRemoteStorage, Doctor: doctorRemoteStorage},
 	"portable-storage": {Add: addPortableStorage, Doctor: doctorPortableStorage},
