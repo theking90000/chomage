@@ -1,0 +1,106 @@
+{{- range $kind, $plural := dict "OIDCClient" "oidcclients" "SSOGroup" "ssogroups" "SSOUser" "ssousers" }}
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: {{ $plural }}.sso.chomage.dev
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  group: sso.chomage.dev
+  scope: Namespaced
+  names:
+    kind: {{ $kind }}
+    plural: {{ $plural }}
+    singular: {{ lower $kind }}
+  versions:
+    - name: v1
+      served: true
+      storage: true
+      subresources: {status: {}}
+      additionalPrinterColumns:
+        - {name: Reason, type: string, jsonPath: .status.reason}
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          properties:
+            status:
+              type: object
+              properties:
+                observedGeneration: {type: integer, format: int64}
+                reason: {type: string}
+                issuer: {type: string}
+                clientId: {type: string}
+                secretRef:
+                  type: object
+                  properties:
+                    name: {type: string}
+                conditions:
+                  type: array
+                  items:
+                    type: object
+                    required: [type, status, reason]
+                    properties:
+                      type: {type: string}
+                      status: {type: string}
+                      reason: {type: string}
+            spec:
+              type: object
+{{- if eq $kind "OIDCClient" }}
+              required: [displayName, redirectUris, permissions, secretName]
+              properties:
+                displayName: {type: string, minLength: 1, maxLength: 50}
+                secretName: {type: string, minLength: 1, maxLength: 253, pattern: '^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$'}
+                redirectUris:
+                  type: array
+                  minItems: 1
+                  items: {type: string, pattern: '^https://[^*# ]+$'}
+                permissions:
+                  type: array
+                  minItems: 1
+                  x-kubernetes-list-type: map
+                  x-kubernetes-list-map-keys: [name]
+                  items:
+                    type: object
+                    required: [name]
+                    properties:
+                      name: {type: string, pattern: '^[a-z][a-z0-9_-]{0,62}$'}
+                      description: {type: string}
+{{- else if eq $kind "SSOGroup" }}
+              required: [displayName]
+              properties:
+                displayName: {type: string, minLength: 2, maxLength: 50}
+                members:
+                  description: Omit for manual membership. An explicit list replaces all members.
+                  type: array
+                  items:
+                    type: object
+                    required: [username]
+                    properties:
+                      username: {type: string, minLength: 1}
+                grants:
+                  type: array
+                  items:
+                    type: object
+                    required: [clientRef, permissions]
+                    properties:
+                      clientRef:
+                        type: object
+                        required: [name, namespace]
+                        properties:
+                          name: {type: string, minLength: 1}
+                          namespace: {type: string, minLength: 1}
+                      permissions:
+                        type: array
+                        minItems: 1
+                        items: {type: string, pattern: '^[a-z][a-z0-9_-]{0,62}$'}
+{{- else }}
+              required: [username, email]
+              properties:
+                username: {type: string, minLength: 1}
+                email: {type: string, format: email}
+                firstName: {type: string}
+                lastName: {type: string}
+{{- end }}
+{{- end }}

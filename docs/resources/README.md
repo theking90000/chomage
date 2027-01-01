@@ -11,6 +11,7 @@ Install the corresponding [application](../applications/README.md) to use its re
 | `edge.chomage.dev` | [Address tracking](../applications/edge/README.md) | [Edge](../applications/edge/edge.md) |
 | `dns.chomage.dev` | [DNS](../applications/dns/README.md) | [Domain](../applications/dns/domain.md), [DNSBinding](../applications/dns/dns-binding.md) |
 | `certs.chomage.dev` | [Certs](../applications/certs/README.md) | [Certificate](../applications/certs/certificate.md) |
+| `sso.chomage.dev` | [Single sign-on](../applications/sso/README.md) | [OIDCClient](../applications/sso/oidc-client.md), [SSOGroup](../applications/sso/sso-group.md), [SSOUser](../applications/sso/sso-user.md) |
 | `gateway.networking.k8s.io` | [Ingress](../applications/ingress/README.md) | [HTTPRoute](../applications/ingress/http-route.md), [TCPRoute](../applications/ingress/tcp-route.md), [UDPRoute](../applications/ingress/udp-route.md), [TLSRoute](../applications/ingress/tls-route.md), [ReferenceGrant](../applications/ingress/reference-grant.md) |
 | `git.chomage.dev` | [Push notifications](../applications/git-watch/README.md) | [GitWatch](../applications/git-watch/git-watch.md) |
 | `storage.chomage.dev` | [Storage](../applications/storage/README.md) | [LocalStorageClass](../applications/storage/local-storage-class.md) |

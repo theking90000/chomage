@@ -1,0 +1,57 @@
+{{- $pvc := default "pocket-id-data" .Values.pvcName -}}
+{{- /* A different database would inherit a Ready administrator and live route. */ -}}
+{{- if .Release.IsUpgrade -}}
+{{- $instance := lookup "pocketid.internal/v1alpha1" "PocketIDInstance" .Release.Namespace "pocket-id" -}}
+{{- if not $instance -}}
+{{- fail "cannot verify the installed PocketIDInstance during upgrade" -}}
+{{- end -}}
+{{- if ne (dig "spec" "persistence" "existingClaim" "" $instance) $pvc -}}
+{{- fail "pvcName cannot change during an SSO upgrade. Restore offline before reinstalling." -}}
+{{- end -}}
+{{- if not (lookup "v1" "PersistentVolumeClaim" .Release.Namespace $pvc) -}}
+{{- fail "cannot upgrade SSO with a missing SQLite claim" -}}
+{{- end -}}
+{{- end -}}
+{{- $domain := required "set ingress.domain" (trim .Values.ingress.domain) -}}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $pvc | quote }}
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  storageClassName: {{ required "set storageClassName" (trim .Values.storageClassName) | quote }}
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: {{ .Values.storageSize | quote }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: pocket-id-encryption
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    credentials.chomage.dev/key: {{ required "set credentialsRef.name" (trim .Values.credentialsRef.name) | quote }}
+type: Opaque
+---
+apiVersion: pocketid.internal/v1alpha1
+kind: PocketIDInstance
+metadata:
+  name: pocket-id
+  namespace: {{ .Release.Namespace }}
+spec:
+  image: ghcr.io/pocket-id/pocket-id:v3.6.0@sha256:ac9641f9d6edf9f98f02aa946706206fea63ffe18e8d7c05fe142c8f03b9de21
+  appUrl: {{ printf "https://%s" $domain | quote }}
+  encryptionKey:
+    valueFrom:
+      secretKeyRef:
+        name: pocket-id-encryption
+        key: key
+  persistence:
+    enabled: true
+    existingClaim: {{ $pvc | quote }}
+  ui:
+    sessionDuration: {{ .Values.sessionDuration }}
+  # Chomage publishes the HTTPRoute only after the admin is ready.

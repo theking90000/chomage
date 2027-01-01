@@ -10,6 +10,7 @@ Applications extend a cluster independently. Installing [DNS](dns/README.md), fo
 | [DNS](dns/README.md) | Publish records at a provider | Fixed records work independently of Edge. |
 | [Certs](certs/README.md) | Issue and renew TLS certificates | Uses DNS for domain validation. |
 | [Ingress](ingress/README.md) | Route HTTP and HTTPS to Services | Uses Edge and can request DNS records and certificates. |
+| [Single sign-on](sso/README.md) | Sign in with Pocket ID passkeys and grant access by group | Uses a storage class and a dedicated HTTPS domain. |
 
 ## Application data
 

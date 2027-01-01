@@ -1,0 +1,5 @@
+{{- $operator := .Files.Get "upstream/operator-v1.4.0.yaml" -}}
+{{- if ne (sha256sum $operator) "5f3f886e31af73e24e892be7ec49c7e12ceb983a5aba1a1a8cd57bc4d487ea12" -}}
+{{- fail "unexpected Pocket ID Operator v1.4.0 manifest" -}}
+{{- end -}}
+{{ $operator }}

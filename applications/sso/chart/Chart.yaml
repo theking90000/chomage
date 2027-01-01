@@ -1,0 +1,4 @@
+apiVersion: v2
+name: sso
+description: Chomage OIDC clients, groups and grants backed by Pocket ID
+version: 0.1.0

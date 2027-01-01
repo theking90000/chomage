@@ -1,0 +1,97 @@
+{{- $role := printf "chomage:sso:%s:%s" .Release.Namespace .Release.Name -}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ .Release.Name }}
+  namespace: {{ .Release.Namespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $role }}
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [list, watch]
+  - apiGroups: [sso.chomage.dev]
+    resources: [oidcclients]
+    verbs: [get, list, watch, create, update, delete]
+  - apiGroups: [sso.chomage.dev]
+    resources: [oidcclients/status]
+    verbs: [update]
+  - apiGroups: [pocketid.internal]
+    resources: [pocketidoidcclients, pocketidclaimmappingpolicies]
+    verbs: [get, create, update, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $role }}
+subjects:
+  - {kind: ServiceAccount, name: {{ .Release.Name }}, namespace: {{ .Release.Namespace }}}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ $role | quote }}}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ .Release.Name }}
+  namespace: {{ .Release.Namespace }}
+rules:
+  - apiGroups: [sso.chomage.dev]
+    resources: [ssogroups, ssousers]
+    verbs: [list, watch]
+  - apiGroups: [sso.chomage.dev]
+    resources: [ssogroups/status, ssousers/status]
+    verbs: [update]
+  - apiGroups: [gateway.networking.k8s.io]
+    resources: [httproutes]
+    verbs: [create]
+  - apiGroups: [gateway.networking.k8s.io]
+    resources: [httproutes]
+    resourceNames: [pocket-id]
+    verbs: [get, update, delete, watch]
+  - apiGroups: [pocketid.internal]
+    resources: [pocketidusergroups, pocketidusers]
+    verbs: [get, create, update, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ .Release.Name }}
+  namespace: {{ .Release.Namespace }}
+subjects:
+  - {kind: ServiceAccount, name: {{ .Release.Name }}, namespace: {{ .Release.Namespace }}}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ .Release.Name }}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+  namespace: {{ .Release.Namespace }}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app.kubernetes.io/instance: {{ .Release.Name }}}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/instance: {{ .Release.Name }}}
+    spec:
+      serviceAccountName: {{ .Release.Name }}
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: sso
+          image: {{ required "set image" .Values.image | quote }}
+          env:
+            - {name: POD_NAMESPACE, value: {{ .Release.Namespace | quote }}}
+            - name: SSO_EDGE
+              value: {{ ternary (required "set ingress.edge" .Values.ingress.edge) "" .Values.ingress.enabled | quote }}
+            - {name: ADMIN_USERNAME, value: {{ trim .Values.admin.username | quote }}}
+            - {name: ADMIN_EMAIL, value: {{ trim .Values.admin.email | quote }}}
+            - {name: ISSUER, value: {{ printf "https://%s" (trim .Values.ingress.domain) | quote }}}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}

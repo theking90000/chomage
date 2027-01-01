@@ -13,6 +13,7 @@ Run `chomage --help` for the installed integrations. Interactive helpers propose
 | `chomage add operator` | Declare the operator. Also available as `chomage operator add`. |
 | `chomage git sync` | Set up or repair read-only [Git synchronization](init-example.md#sync-from-git). |
 | `chomage add NAME` | Configure an [application](applications/README.md). Some helpers also configure resources on subsequent runs. |
+| `chomage add sso` | Declare [Pocket ID single sign-on](applications/sso/README.md) and select or generate its encryption Credential. |
 | `chomage storage pool add` | Declare [system storage or a partition](storage.md). |
 | `chomage storage class add` | Offer a pool through a local storage class. |
 | `chomage storage portable-class add` | Define a portable class for matching pools. |

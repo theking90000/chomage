@@ -45,6 +45,7 @@ const groups = {
     application("dns"),
     application("certs"),
     application("ingress"),
+    application("sso"),
     application("storage"),
     application("portable-storage"),
     application("remote-storage"),
