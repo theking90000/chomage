@@ -1,40 +1,24 @@
-# Gateway CRD
+# Gateway CRD migration
 
-[Ingress](README.md) maintains one Gateway per [Edge](../edge/edge.md).
-An Edge named `internet` produces the following Gateway before any HTTPS
-routes attach. Inspect it with `kubectl -n chomage-ingress get gateway internet -o yaml`.
+Chomage Ingress now attaches routes directly to a cluster-scoped
+[Edge](../edge/edge.md). It no longer creates a Gateway for each Edge.
+Older manifests that specify only a parent name and namespace still
+select a Gateway by default.
+
+Before upgrading, find the Edge with `kubectl get edges.edge.chomage.dev`.
+For a route that used Gateway `chomage-ingress/internet`, replace the
+entire parent list under `spec` with the following fields.
 
 ```yaml
-apiVersion: gateway.networking.k8s.io/v1
-kind: Gateway
-metadata:
-  name: internet
-  namespace: chomage-ingress
-spec:
-  gatewayClassName: chomage
-  listeners:
-    - name: http
-      protocol: HTTP
-      port: 80
-      allowedRoutes:
-        namespaces: {from: All}
-        kinds: [{group: gateway.networking.k8s.io, kind: HTTPRoute}]
+parentRefs:
+  - group: edge.chomage.dev
+    kind: Edge
+    name: internet
 ```
 
-Change the Edge or [HTTPRoute](http-route.md) in Git. Ingress overwrites
-manual changes to the Gateway. It reserves one HTTP listener and supports
-up to 63 HTTPS hostnames per Gateway on port 443. Edges share a listener
-only when the node, address and port match.
+Keep `metadata.namespace` on the route. Remove the namespace from the
+parent. For shared TLS Secrets, update the [ReferenceGrant](reference-grant.md)
+to allow ServiceAccounts in the Ingress namespace.
 
-## Read status
-
-- `AddressNotAssigned` means the Edge has no fresh resolved addresses.
-  Check the Edge member observations.
-- `Programmed=False` with reason `Pending` can indicate a backend or TLS
-  problem, or an Envoy that has yet to acknowledge the configuration.
-  Check the route conditions and `kubectl -n chomage-ingress logs deployment/ingress`.
-- `AddressesTruncated=True` means the Gateway status reached its limit of
-  16 addresses. Ingress still configures every resolved member. See the
-  Edge for the complete list.
-
-[API definition](https://github.com/kubernetes-sigs/gateway-api/blob/v1.6.2/config/crd/standard/gateway.networking.k8s.io_gateways.yaml)
+After upgrading, verify the [HTTPRoute conditions](http-route.md#check-the-route).
+Routes managed by other Gateway controllers can keep their Gateway parents.

@@ -1,11 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"log/slog"
 	"reflect"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -14,6 +17,7 @@ import (
 	xds "github.com/envoyproxy/go-control-plane/pkg/resource/v3"
 	"github.com/theking90000/chomage/base"
 	"github.com/theking90000/chomage/packages/controller"
+	"github.com/theking90000/chomage/runner"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	u "k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -450,5 +454,44 @@ func TestEdgeHTTPPort(t *testing.T) {
 	check(t, err)
 	if len(snap.GetResources(xds.ListenerType)) != 0 {
 		t.Fatal("idle Edge still listening")
+	}
+}
+
+func TestRouteDiagnostics(t *testing.T) {
+	ctx, c := t.Context(), client()
+	r := reconciler{client: c, cache: cache.NewSnapshotCache(false, cache.IDHash{}, nil)}
+	api := c.Resource(routes).Namespace("apps")
+	for name, parent := range map[string]object{
+		"legacy": {"name": "internet", "namespace": ns},
+		"other":  {"name": "internet", "namespace": "other"},
+		"web":    {"group": "edge.chomage.dev", "kind": "Edge", "name": "internet"},
+	} {
+		item := &u.Unstructured{Object: object{
+			"apiVersion": routes.GroupVersion().String(), "kind": "HTTPRoute",
+			"metadata": object{"name": name, "namespace": "apps"},
+			"spec": object{"parentRefs": []any{parent}, "hostnames": []any{"www.example.com"},
+				"rules": []any{object{"backendRefs": []any{object{"name": "web", "port": int64(80)}}}}},
+		}}
+		_, err := api.Create(ctx, item, meta.CreateOptions{})
+		check(t, err)
+	}
+	var logs bytes.Buffer
+	old := slog.Default()
+	defer slog.SetDefault(old)
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	result, err := runner.Run(ctx, &r)
+	check(t, err)
+	if result.State != base.Blocked || result.Message != "HTTPRoute apps/web Accepted=NoMatchingParent" {
+		t.Fatalf("unexpected blocker: %+v", result)
+	}
+	if !strings.Contains(logs.String(), "namespace=apps name=legacy gateway=internet") || strings.Contains(logs.String(), "name=other") {
+		t.Fatalf("unexpected migration warnings: %s", logs.String())
+	}
+	for _, name := range []string{"legacy", "other"} {
+		route, err := api.Get(ctx, name, meta.GetOptions{})
+		check(t, err)
+		if _, ok := route.Object["status"]; ok {
+			t.Fatalf("wrote status for ignored route %s", name)
+		}
 	}
 }
