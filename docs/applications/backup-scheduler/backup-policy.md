@@ -38,10 +38,30 @@ Only `retention` controls Restic snapshot expiry. Its rules apply across
 opted-in snapshots for the same volume in that repository. Limit changes
 to `historyLimit` affect Kubernetes records only.
 
-The first run is due after creation. Editing a policy starts a fresh schedule
+The first cron run is due after creation. Editing the spec starts a fresh schedule
 when observed. Resuming skips suspended times. After downtime only the latest
 missed occurrence is eligible. A policy skips occurrences while a previous
-request is active. Each run has a unique name based on policy UID and UTC minute.
+request is active. Scheduled runs are named by policy UID and UTC minute.
+
+## Run a backup now
+
+Upgrade the [BackupPolicy CRD](../../../applications/backup-scheduler/chart/crds/backuppolicies.yaml)
+and scheduler before using this annotation. Helm skips existing CRDs on upgrade.
+
+```sh
+kubectl annotate backuppolicy library-daily -n backups \
+  backup.chomage.dev/requestedAt="$(date +%s)" --overwrite
+kubectl get backups -n backups -w
+```
+
+Use a fresh nonempty value for each run. The scheduler records it in
+`status.lastHandledRequestAt` when it creates the Backup. Check the result
+in `status.history`. Manual runs use the same filters, retention and history
+limit as scheduled runs.
+
+While suspended or busy, only the latest request waits. Remove the annotation
+to cancel a pending request. If a cron slot and a manual request are due
+together, one manual Backup runs. The next cron time stays on schedule.
 
 ## Status
 

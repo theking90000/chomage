@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"maps"
 	"reflect"
@@ -13,9 +14,18 @@ import (
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-func newBackup(p *object, spec fields, due time.Time) *object {
-	// UID and UTC minute identify the same request after a lost response.
+const requestedAt = group + "/requestedAt"
+
+func newBackup(p *object, spec fields, due time.Time, token string) *object {
+	// Use stable names so a lost create response can be retried safely.
 	name := fmt.Sprintf("backup-%s-%s", p.GetUID(), due.Format("20060102-1504"))
+	annotations := map[string]string{scheduledAt: due.Format(time.RFC3339)}
+	if token != "" {
+		// A manual retry can happen in another minute.
+		id := sha256.Sum256([]byte(string(p.GetUID()) + "/" + token))
+		name = fmt.Sprintf("manual-%x", id[:16])
+		annotations[requestedAt] = token
+	}
 	request := maps.Clone(spec)
 	for _, key := range []string{"schedule", "timeZone", "suspend", "historyLimit"} {
 		delete(request, key)
@@ -23,7 +33,7 @@ func newBackup(p *object, spec fields, due time.Time) *object {
 	b := &object{Object: fields{"apiVersion": group + "/v1", "kind": "Backup", "spec": request}}
 	b.SetNamespace(p.GetNamespace())
 	b.SetName(name)
-	b.SetAnnotations(map[string]string{scheduledAt: due.Format(time.RFC3339)})
+	b.SetAnnotations(annotations)
 	b.SetOwnerReferences([]meta.OwnerReference{{APIVersion: group + "/v1", Kind: "BackupPolicy", Name: p.GetName(), UID: p.GetUID(), Controller: new(true)}})
 	return b
 }
@@ -41,6 +51,8 @@ func (s scheduler) sync(ctx context.Context, p *object, runs []*object, now time
 	if !ok {
 		limit = 10
 	}
+	token := p.GetAnnotations()[requestedAt]
+	handled, _ := old["lastHandledRequestAt"].(string)
 	last, _ := old["lastScheduleTime"].(string)
 	success, _ := old["lastSuccessfulTime"].(string)
 	api := s.client.Resource(backups).Namespace(ns)
@@ -56,7 +68,12 @@ func (s scheduler) sync(ctx context.Context, p *object, runs []*object, now time
 		if b.GetNamespace() != ns || at == "" {
 			continue
 		}
-		last = max(last, at)
+		if request := b.GetAnnotations()[requestedAt]; request == "" {
+			last = max(last, at)
+		} else if request == token {
+			// Recover a successful create even if the status write was interrupted.
+			handled = request
+		}
 		state, _ := b.Object["status"].(fields)
 		if state["phase"] != "Succeeded" && state["phase"] != "Failed" {
 			status["activeBackup"] = b.GetName()
@@ -88,6 +105,7 @@ func (s scheduler) sync(ctx context.Context, p *object, runs []*object, now time
 	if !next.IsZero() {
 		status["nextScheduleTime"] = next.Format(time.RFC3339)
 	}
+	manual := token != "" && token != handled
 	switch {
 	case reason != "":
 		status["phase"] = "Invalid"
@@ -97,14 +115,23 @@ func (s scheduler) sync(ctx context.Context, p *object, runs []*object, now time
 	case status["activeBackup"] != nil:
 		status["phase"] = "Running"
 	// A previous run may have completed while the scheduler was offline.
-	case !due.IsZero() && due.Format(time.RFC3339) > max(last, lastCompletion):
-		b := newBackup(p, spec, due)
+	case manual || (!due.IsZero() && due.Format(time.RFC3339) > max(last, lastCompletion)):
+		if manual {
+			due = now
+			handled = token
+		} else {
+			token = ""
+			last = due.Format(time.RFC3339)
+		}
+		b := newBackup(p, spec, due, token)
 		if _, err := api.Create(ctx, b, meta.CreateOptions{}); err != nil {
 			return false, err
 		}
-		last = due.Format(time.RFC3339)
 		status["phase"] = "Running"
 		status["activeBackup"] = b.GetName()
+	}
+	if handled != "" {
+		status["lastHandledRequestAt"] = handled
 	}
 	if last != "" {
 		status["lastScheduleTime"] = last
@@ -112,8 +139,15 @@ func (s scheduler) sync(ctx context.Context, p *object, runs []*object, now time
 	changed := !reflect.DeepEqual(old, status)
 	if changed {
 		p.Object["status"] = status
-		if _, err := s.client.Resource(policies).Namespace(ns).UpdateStatus(ctx, p, meta.UpdateOptions{}); err != nil {
+		saved, err := s.client.Resource(policies).Namespace(ns).UpdateStatus(ctx, p, meta.UpdateOptions{})
+		if err != nil {
 			return false, err
+		}
+		// An old CRD prunes the acknowledgement. Keep the Backup as evidence
+		// until the schema is upgraded, or cleanup could replay the request.
+		persisted, _ := saved.Object["status"].(fields)
+		if handled != "" && persisted["lastHandledRequestAt"] != handled {
+			return false, fmt.Errorf("upgrade the BackupPolicy CRD to persist status.lastHandledRequestAt")
 		}
 	}
 	for _, b := range expired {

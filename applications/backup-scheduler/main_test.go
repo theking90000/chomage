@@ -155,9 +155,9 @@ func TestCleanupAndMissedOverlap(t *testing.T) {
 	p := policy()
 	start := p.GetCreationTimestamp().Time
 	now := start.Add(3*time.Hour + 10*time.Minute)
-	old := newBackup(p, p.Object["spec"].(fields), start.Add(time.Hour))
+	old := newBackup(p, p.Object["spec"].(fields), start.Add(time.Hour), "")
 	old.Object["status"] = fields{"phase": "Failed", "jobName": "worker"}
-	recent := newBackup(p, p.Object["spec"].(fields), start.Add(2*time.Hour))
+	recent := newBackup(p, p.Object["spec"].(fields), start.Add(2*time.Hour), "")
 	recent.Object["status"] = fields{"phase": "Succeeded", "completedAt": now.Format(time.RFC3339)}
 	manual := old.DeepCopy()
 	manual.SetName("manual")
@@ -183,5 +183,79 @@ func TestCleanupAndMissedOverlap(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+	}
+}
+
+func TestManualBackup(t *testing.T) {
+	ctx := t.Context()
+	p := policy()
+	p.SetAnnotations(map[string]string{requestedAt: "first"})
+	p.Object["spec"].(fields)["suspend"] = true
+	c := fake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{policies: "BackupPolicyList", backups: "BackupList"}, p)
+	api := c.Resource(policies).Namespace(p.GetNamespace())
+	runs := c.Resource(backups).Namespace(p.GetNamespace())
+	now := p.GetCreationTimestamp().Add(10 * time.Minute)
+	s := scheduler{c, func() time.Time { return now }}
+	pass := func() *object {
+		t.Helper()
+		if _, err := s.Reconcile(ctx); err != nil {
+			t.Fatal(err)
+		}
+		o, err := api.Get(ctx, p.GetName(), meta.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return o
+	}
+	o := pass()
+	if o.Object["status"].(fields)["activeBackup"] != nil {
+		t.Fatal(o)
+	}
+	o.Object["spec"].(fields)["suspend"] = false
+	o.SetGeneration(2)
+	if _, err := api.Update(ctx, o, meta.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate losing the status write after creating the manual Backup.
+	fail := true
+	c.PrependReactor("update", "backuppolicies", func(a ktest.Action) (bool, runtime.Object, error) {
+		if fail {
+			fail = false
+			return true, nil, errors.New("lost write")
+		}
+		return false, nil, nil
+	})
+	if _, err := s.Reconcile(ctx); err == nil {
+		t.Fatal("expected write error")
+	}
+	now = now.Add(time.Minute)
+	o = pass()
+	st := o.Object["status"].(fields)
+	if st["lastHandledRequestAt"] != "first" || st["lastScheduleTime"] != nil || st["nextScheduleTime"] != "2026-01-01T01:00:00Z" {
+		t.Fatal(st)
+	}
+	first, err := runs.Get(ctx, st["activeBackup"].(string), meta.GetOptions{})
+	if err != nil || first.GetAnnotations()[requestedAt] != "first" || !meta.IsControlledBy(first, p) || first.Object["spec"].(fields)["retention"] == nil {
+		t.Fatal(first, err)
+	}
+	o.SetAnnotations(map[string]string{requestedAt: "second"})
+	if _, err := api.Update(ctx, o, meta.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if pass().Object["status"].(fields)["lastHandledRequestAt"] != "first" {
+		t.Fatal("consumed request while busy")
+	}
+	first.Object["status"] = fields{"phase": "Succeeded", "completedAt": now.Format(time.RFC3339)}
+	if _, err := runs.UpdateStatus(ctx, first, meta.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	st = pass().Object["status"].(fields)
+	if st["lastHandledRequestAt"] != "second" || st["activeBackup"] == first.GetName() || st["history"].([]any)[0].(fields)["name"] != first.GetName() {
+		t.Fatal(st)
+	}
+	pass()
+	list, err := runs.List(ctx, meta.ListOptions{})
+	if err != nil || len(list.Items) != 2 {
+		t.Fatal(list, err)
 	}
 }

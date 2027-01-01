@@ -49,6 +49,8 @@ func TestPolicyAdmission(t *testing.T) {
 		t.Fatal(err)
 	}
 	delete(spec, "historyLimit")
+	// A manual request and a due cron slot should produce a single Backup.
+	p.SetAnnotations(map[string]string{requestedAt: "123"})
 	live, err := api.Create(ctx, p, meta.CreateOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -64,6 +66,10 @@ func TestPolicyAdmission(t *testing.T) {
 	list, err := client.Resource(backups).Namespace(p.GetNamespace()).List(ctx, meta.ListOptions{})
 	if err != nil || len(list.Items) != 1 || list.Items[0].Object["spec"].(fields)["sourceNamespace"] != "photos" {
 		t.Fatal(list, err)
+	}
+	saved, err := api.Get(ctx, p.GetName(), meta.GetOptions{})
+	if err != nil || saved.Object["status"].(fields)["lastHandledRequestAt"] != "123" || list.Items[0].GetAnnotations()[requestedAt] != "123" {
+		t.Fatal(saved, err)
 	}
 	if result, err := s.Reconcile(ctx); err != nil || result.State != base.Converged {
 		t.Fatal(result, err)
