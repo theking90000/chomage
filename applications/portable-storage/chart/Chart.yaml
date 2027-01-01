@@ -1,0 +1,4 @@
+apiVersion: v2
+name: portable-storage
+description: Scheduler and CSI driver for portable StoragePool volumes
+version: 0.1.0

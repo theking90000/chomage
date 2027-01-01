@@ -1,0 +1,34 @@
+{{- if .Values.namespaceRouting }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicy
+metadata:
+  name: portable.storage.chomage.dev
+spec:
+  failurePolicy: Fail
+  reinvocationPolicy: Never
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        portable.storage.chomage.dev/scheduling: enabled
+    resourceRules:
+      - operations: [CREATE]
+        apiGroups: [""]
+        apiVersions: [v1]
+        resources: [pods]
+  matchConditions:
+    - name: standard-scheduler
+      expression: "!has(object.spec.schedulerName) || object.spec.schedulerName == 'default-scheduler'"
+    - name: requests-storage
+      expression: "has(object.spec.volumes) && object.spec.volumes.exists(v, has(v.persistentVolumeClaim) || has(v.ephemeral))"
+  mutations:
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: "Object{spec: Object.spec{schedulerName: 'portable'}}"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicyBinding
+metadata:
+  name: portable.storage.chomage.dev
+spec:
+  policyName: portable.storage.chomage.dev
+{{- end }}

@@ -1,0 +1,138 @@
+{{- $image := required "set image to the portable-storage image" .Values.image -}}
+apiVersion: storage.k8s.io/v1
+kind: CSIDriver
+metadata:
+  name: portable.storage.chomage.dev
+spec:
+  attachRequired: true
+  podInfoOnMount: true
+  fsGroupPolicy: File
+  volumeLifecycleModes: [Persistent]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  namespace: chomage-portable
+  name: scheduler
+data:
+  scheduler.yaml: |
+    apiVersion: kubescheduler.config.k8s.io/v1
+    kind: KubeSchedulerConfiguration
+    leaderElection:
+      leaderElect: false
+    profiles:
+      - schedulerName: portable
+        plugins:
+          multiPoint:
+            enabled:
+              - name: PortableStorage
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  namespace: chomage-portable
+  name: scheduler
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: portable-scheduler}
+  template:
+    metadata:
+      labels: {app: portable-scheduler}
+    spec:
+      serviceAccountName: scheduler
+      containers:
+        - name: scheduler
+          image: {{ $image | quote }}
+          args: [scheduler, --config=/config/scheduler.yaml, --secure-port=0]
+          volumeMounts:
+            - {name: config, mountPath: /config}
+      volumes:
+        - name: config
+          configMap: {name: scheduler}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  namespace: chomage-portable
+  name: controller
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: portable-controller}
+  template:
+    metadata:
+      labels: {app: portable-controller}
+    spec:
+      serviceAccountName: controller
+      containers:
+        - name: driver
+          image: {{ $image | quote }}
+          args: [controller]
+          ports:
+            - {name: metrics, containerPort: 9808}
+          volumeMounts:
+            - {name: socket, mountPath: /csi}
+        - name: provisioner
+          image: {{ .Values.provisioner | quote }}
+          args: [--csi-address=/csi/csi.sock, --extra-create-metadata, --timeout=60s]
+          volumeMounts:
+            - {name: socket, mountPath: /csi}
+        - name: attacher
+          image: {{ .Values.attacher | quote }}
+          args: [--csi-address=/csi/csi.sock, --timeout=60s]
+          volumeMounts:
+            - {name: socket, mountPath: /csi}
+      volumes:
+        - name: socket
+          emptyDir: {}
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  namespace: chomage-portable
+  name: node
+spec:
+  selector:
+    matchLabels: {app: portable-node}
+  template:
+    metadata:
+      labels: {app: portable-node}
+    spec:
+      serviceAccountName: node
+      nodeSelector:
+        kubernetes.io/os: linux
+      containers:
+        - name: driver
+          image: {{ $image | quote }}
+          args: [node]
+          securityContext:
+            privileged: true
+          env:
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef: {fieldPath: spec.nodeName}
+          volumeMounts:
+            - {name: socket, mountPath: /csi}
+            - {name: staging, mountPath: /var/lib/kubelet/plugins/kubernetes.io/csi, mountPropagation: Bidirectional}
+            - {name: pods, mountPath: /var/lib/kubelet/pods, mountPropagation: Bidirectional}
+            - {name: pools, mountPath: /var/mnt, mountPropagation: HostToContainer}
+        - name: registrar
+          image: {{ .Values.registrar | quote }}
+          args: [--csi-address=/csi/csi.sock, --kubelet-registration-path=/var/lib/kubelet/plugins/portable.storage.chomage.dev/csi.sock]
+          volumeMounts:
+            - {name: socket, mountPath: /csi}
+            - {name: registration, mountPath: /registration}
+      volumes:
+        - name: socket
+          hostPath: {path: /var/lib/kubelet/plugins/portable.storage.chomage.dev, type: DirectoryOrCreate}
+        - name: registration
+          hostPath: {path: /var/lib/kubelet/plugins_registry, type: DirectoryOrCreate}
+        - name: staging
+          hostPath: {path: /var/lib/kubelet/plugins/kubernetes.io/csi, type: DirectoryOrCreate}
+        - name: pods
+          hostPath: {path: /var/lib/kubelet/pods, type: Directory}
+        - name: pools
+          hostPath: {path: /var/mnt, type: Directory}
