@@ -19,6 +19,11 @@ Each resource describes one part of your installation. Use the same name to refe
 
 - [LocalStorageClass](../applications/storage/local-storage-class.md) offers a StoragePool through a Kubernetes StorageClass.
 
+[Portable Storage](../applications/portable-storage/README.md) keeps the PVC and PV identity across placements.
+
+- [PortableStorageClass](../applications/portable-storage/portable-storage-class.md) selects pools and a backup policy.
+- [PortableVolume](../applications/portable-storage/portable-volume.md) tracks placement, recovery and local copies.
+
 [Backup](../applications/backup/README.md) provides a cluster-wide repository and two namespaced operations.
 
 - [BackupRepository](../applications/backup/backup-repository.md) connects to a Restic repository and can initialize it if missing.
