@@ -1,0 +1,7 @@
+image: quay.io/prometheus/prometheus@sha256:6f3b8b7ead4fb2d146b89503b5d244ee51dfa58316badee0fabbbca78c141438
+# Empty selects all namespaces. Restrict discovery and RBAC together.
+namespaces: []
+retentionTime: 15d
+retentionSize: 2GB
+# Existing claim in chomage-metrics. Empty uses ephemeral storage.
+existingClaim: ""

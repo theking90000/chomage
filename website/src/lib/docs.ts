@@ -53,6 +53,7 @@ const groups = {
     "docs/applications/git-editor.md",
     "docs/applications/auto-updater.md",
     "docs/applications/metrics-server.md",
+    "docs/applications/metrics.md",
   ],
   Reference: ["docs/commands.md"],
   "Resource API": [
