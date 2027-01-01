@@ -13,11 +13,21 @@ Applications extend a cluster independently. Installing [DNS](dns/README.md), fo
 
 ## Application data
 
-[Storage](storage/README.md) keeps files on a local disk. [Portable Storage](portable-storage/README.md) combines local storage with recovery through [Backup](backup/README.md). Backup also saves individual filesystem claims and restores a selected snapshot to a new claim. [Remote Storage](remote-storage/README.md) mounts external directories.
+| Application | Capability | Integration |
+| --- | --- | --- |
+| [Storage](storage/README.md) | Keep files on one machine | Uses a local storage pool on that machine. |
+| [Portable Storage](portable-storage/README.md) | Recover a local volume on another machine | Uses Backup to restore a snapshot on an eligible storage pool. |
+| [Remote Storage](remote-storage/README.md) | Mount directories from an external provider | Uses rclone to access remote files. |
+| [Backup](backup/README.md) | Back up a filesystem claim and restore a snapshot to a new claim | Stores Restic snapshots on S3-compatible storage. |
 
 ## Automation and metrics
 
-[GitWatch](git-watch/README.md) prompts Flux to refresh after a push. [Git Editor](git-editor.md) gives trusted applications write access to Git. [Auto Updater](auto-updater.md) uses that access to update selected packages. [Metrics Server](metrics-server.md) supplies CPU and memory measurements for autoscaling.
+| Application | Capability | Integration |
+| --- | --- | --- |
+| [GitWatch](git-watch/README.md) | Trigger a refresh after a Git push | Uses GitHub or GitLab webhooks to notify Flux. |
+| [Git Editor](git-editor.md) | Let trusted applications review and publish changes to Git | Writes to the branch selected by GitSync. |
+| [Auto Updater](auto-updater.md) | Update selected packages automatically | Uses Git Editor to commit new chart digests. |
+| [Metrics Server](metrics-server.md) | Report CPU and memory usage for pods and nodes | Supplies measurements to Kubernetes autoscalers. |
 
 ## Install an application
 
