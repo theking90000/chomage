@@ -1,6 +1,6 @@
 # Applications
 
-Applications extend a cluster independently. Installing [DNS](dns/README.md), for example, makes Domain and DNSBinding declarations available. A Domain selects an existing zone. A DNSBinding specifies what to publish there. Changing a record leaves the installation unchanged.
+Applications extend a cluster independently. Installing [DNS](dns/README.md), for example, makes Domain and DNSBinding declarations available.
 
 ## Addresses and traffic
 
