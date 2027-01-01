@@ -18,11 +18,16 @@ order. Independent work can move ahead in parallel.
 
 ## 3. Run applications that need persistent data
 
-- [ ] **Volume backups** — Support persistent volume backups and restores. Evaluate restic first.
-- [ ] **Storage** — Offer local, portable and remote storage with integrated volume backups. Define when to retain or delete volumes after application removal.
+- [x] **[Backup](../docs/applications/backup/README.md)** — Save Restic snapshots of filesystem claims and restore them into empty claims.
+- [x] **[Local Storage](../docs/applications/storage/README.md)** — Provision volumes on a specific machine from a storage pool.
+- [x] **[Portable Storage](../docs/applications/portable-storage/README.md)** — Recover a volume on another eligible machine from a verified Restic snapshot.
+- [x] **[Remote Storage](../docs/applications/remote-storage/README.md)** — Mount shared or per-claim directories through rclone.
+
+All three storage classes use the `Retain` reclaim policy to preserve volumes after claim deletion.
 
 ## 4. See and manage the installation
 
+- [x] **[Metrics Server](../docs/applications/metrics-server.md)** — Provide pod and node CPU and memory measurements for autoscaling.
 - [ ] **Monitoring and alerts** — Surface stalled syncs, failed updates, expiring certificates and overdue backups across the installation.
 - [ ] **Metrics dashboards** — Show health and trends over time, potentially in Grafana.
 - [ ] **User identities and SSO** — Let operators sign in and manage frontend accounts.
