@@ -83,7 +83,6 @@ kind: Pod
 metadata:
   name: reader
 spec:
-  schedulerName: portable
   containers:
     - name: reader
       image: busybox:1.37
@@ -97,14 +96,35 @@ spec:
         claimName: library
 ```
 
-Set `spec.schedulerName: portable` on Pod templates. Alternatively label
-an application namespace with `portable.storage.chomage.dev/scheduling=enabled`.
-The admission policy routes newly created default-scheduler Pods requesting
-**any** PVC or generic ephemeral volume in that namespace to the portable
-scheduler. Explicit alternate schedulers stay unchanged. Set the chart
-value `namespaceRouting=false` to omit the admission policy and binding.
-Do not set `nodeName`. Bypassing the plugin can leave Pods assigned to a
-node without a usable reservation. Recreate such Pods after fixing routing.
+## Automatic routing
+
+Set `storageClassName` on the PVC and create it before the Pod. The controller
+runs a mutating admission webhook for new Pods using the default scheduler
+and a PVC or generic ephemeral volume. It selects `portable` if any claim
+uses the `portable.storage.chomage.dev` provisioner. For bound claims it
+checks the PV's CSI driver. For a generic ephemeral volume, set the class
+in its claim template. Other schedulers are left unchanged.
+
+On upgrade, the webhook replaces namespace label routing. The old
+`portable.storage.chomage.dev/scheduling` label has no effect. Existing Pods
+keep their scheduler. To disable the webhook, set `spec.values.namespaceRouting`
+to `false` on the Package and specify `schedulerName: portable` in Pod specs
+or workload Pod templates. Avoid `nodeName`, which bypasses scheduling.
+
+Check the scheduler and the claim in the workload namespace.
+
+```sh
+kubectl get pods -o custom-columns=NAME:.metadata.name,SCHEDULER:.spec.schedulerName
+kubectl get pvc library
+```
+
+If a claim or its class cannot be read, admission returns an error. Workload
+controllers retry. For a standalone Pod, retry after the storage objects exist.
+If the webhook is unreachable or times out, Kubernetes continues admission
+so other workloads can start. A portable claim may then wait for a reservation.
+Check the `portable-routing` Service in `chomage-portable` and API server
+connectivity to the controller on TCP 8443. Once available, recreate the
+affected Pod or restart its Deployment. Keep the PVC.
 
 Only ReadWriteOnce filesystem claims are supported. Eligible machines need recent capacity information and enough free space for all requested volumes. Retained copies, including quarantined data, consume capacity. A current verified cache can reduce the space needed for a restore. There are no directory quotas. Leave headroom for staging, backups and unrelated disk usage.
 

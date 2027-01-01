@@ -58,7 +58,7 @@ func (w *wizard) addPortableClass() error {
 	if err := doctorPortableStorage(w); err != nil {
 		return err
 	}
-	fmt.Fprintf(w.out, "Use storageClassName: %s on the claim and schedulerName: portable on the Pod.\n", name)
+	fmt.Fprintf(w.out, "Use storageClassName: %s on the claim. Portable Storage routes new Pods automatically by default.\n", name)
 	return nil
 }
 

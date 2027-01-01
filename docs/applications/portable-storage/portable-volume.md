@@ -2,8 +2,8 @@
 
 The portable scheduler creates one cluster-scoped record named
 `pvc-<PVC UID>`. Its immutable spec pins the claim identity, capacity,
-class policy and repository ID. Use a normal filesystem ReadWriteOnce PVC
-and set `schedulerName: portable` on its consumers.
+class policy and repository ID. Use a filesystem ReadWriteOnce PVC with a portable StorageClass.
+[Automatic routing](README.md#automatic-routing) selects the scheduler.
 
 Before first scheduling the PVC can be Pending with no record yet.
 Once bound, the PVC stays bound across changes of placement.

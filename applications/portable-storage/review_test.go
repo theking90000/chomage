@@ -281,10 +281,19 @@ func TestSharedNodeChart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err, string(out))
 	}
-	for _, forbidden := range []string{"RECEIVERS", "resources: [clusterroles]", "resources: [roles]", "nodeAffinity:"} {
+	for _, forbidden := range []string{"MutatingAdmissionPolicy", "RECEIVERS", "resources: [clusterroles]", "resources: [roles]", "nodeAffinity:"} {
 		if bytes.Contains(out, []byte(forbidden)) {
 			t.Fatal(forbidden)
 		}
+	}
+	for _, required := range []string{"kind: MutatingWebhookConfiguration", "path: /route", "targetPort: routing", "secretName: portable-routing", "name: POD_ROUTING"} {
+		if !bytes.Contains(out, []byte(required)) {
+			t.Fatal("missing", required)
+		}
+	}
+	disabled, err := exec.Command("helm", "template", "test", "chart", "--set", "image=portable:test,namespaceRouting=false").CombinedOutput()
+	if err != nil || bytes.Contains(disabled, []byte("portable-routing")) || bytes.Contains(disabled, []byte("POD_ROUTING")) || bytes.Contains(disabled, []byte("MutatingWebhookConfiguration")) {
+		t.Fatal("unexpected disabled routing configuration", err)
 	}
 	count := 0
 	decoder := yaml.NewYAMLOrJSONDecoder(bytes.NewReader(out), 4096)

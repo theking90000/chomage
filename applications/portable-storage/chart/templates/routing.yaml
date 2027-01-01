@@ -1,34 +1,60 @@
 {{- if .Values.namespaceRouting }}
+{{- $dns := "portable-routing.chomage-portable.svc" -}}
+{{- $old := lookup "v1" "Secret" "chomage-portable" "portable-routing" -}}
+{{- $tls := dict -}}
+{{- $renew := now | dateModify "78840h" | unixEpoch -}}
+{{- if and $old (gt (int64 (index $old.metadata.annotations "portable.storage.chomage.dev/renew-after")) (now | unixEpoch | int64)) -}}
+{{- $tls = buildCustomCert (index $old.data "tls.crt") (index $old.data "tls.key") -}}
+{{- $renew = index $old.metadata.annotations "portable.storage.chomage.dev/renew-after" -}}
+{{- else -}}
+{{- $tls = genSelfSignedCert $dns nil (list $dns) 3650 -}}
+{{- end }}
+apiVersion: v1
+kind: Secret
+metadata:
+  namespace: chomage-portable
+  name: portable-routing
+  annotations:
+    portable.storage.chomage.dev/renew-after: {{ $renew | quote }}
+type: kubernetes.io/tls
+data:
+  tls.crt: {{ $tls.Cert | b64enc }}
+  tls.key: {{ $tls.Key | b64enc }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  namespace: chomage-portable
+  name: portable-routing
+spec:
+  selector: {app: portable-controller}
+  ports:
+    - {port: 443, targetPort: routing}
+---
 apiVersion: admissionregistration.k8s.io/v1
-kind: MutatingAdmissionPolicy
+kind: MutatingWebhookConfiguration
 metadata:
   name: portable.storage.chomage.dev
-spec:
-  failurePolicy: Fail
-  reinvocationPolicy: Never
-  matchConstraints:
-    namespaceSelector:
-      matchLabels:
-        portable.storage.chomage.dev/scheduling: enabled
-    resourceRules:
+webhooks:
+  - name: portable.storage.chomage.dev
+    admissionReviewVersions: [v1]
+    sideEffects: None
+    failurePolicy: Ignore
+    timeoutSeconds: 3
+    clientConfig:
+      caBundle: {{ $tls.Cert | b64enc }}
+      service:
+        namespace: chomage-portable
+        name: portable-routing
+        path: /route
+    rules:
       - operations: [CREATE]
         apiGroups: [""]
         apiVersions: [v1]
         resources: [pods]
-  matchConditions:
-    - name: standard-scheduler
-      expression: "!has(object.spec.schedulerName) || object.spec.schedulerName == 'default-scheduler'"
-    - name: requests-storage
-      expression: "has(object.spec.volumes) && object.spec.volumes.exists(v, has(v.persistentVolumeClaim) || has(v.ephemeral))"
-  mutations:
-    - patchType: ApplyConfiguration
-      applyConfiguration:
-        expression: "Object{spec: Object.spec{schedulerName: 'portable'}}"
----
-apiVersion: admissionregistration.k8s.io/v1
-kind: MutatingAdmissionPolicyBinding
-metadata:
-  name: portable.storage.chomage.dev
-spec:
-  policyName: portable.storage.chomage.dev
+    matchConditions:
+      - name: standard-scheduler
+        expression: "!has(object.spec.schedulerName) || object.spec.schedulerName == 'default-scheduler'"
+      - name: requests-storage
+        expression: "has(object.spec.volumes) && object.spec.volumes.exists(v, has(v.persistentVolumeClaim) || has(v.ephemeral))"
 {{- end }}
