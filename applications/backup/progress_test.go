@@ -9,6 +9,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/theking90000/chomage/applications/backup/restic"
 )
 
 func TestProgress(t *testing.T) {
@@ -18,7 +20,7 @@ func TestProgress(t *testing.T) {
 				input, writer := io.Pipe()
 				var logs bytes.Buffer
 				result := make(chan report, 1)
-				go func() { result <- summary(input, op, &logs) }()
+				go func() { result <- restic.Summary(input, op, &logs) }()
 				synctest.Wait()
 				time.Sleep(9 * time.Second)
 				synctest.Wait()
