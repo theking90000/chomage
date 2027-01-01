@@ -17,6 +17,7 @@ require (
 	github.com/siderolabs/crypto v0.7.1
 	github.com/siderolabs/talos/pkg/machinery v1.15.0
 	github.com/sirupsen/logrus v1.10.2
+	github.com/unknwon/goconfig v1.0.0
 	go.yaml.in/yaml/v4 v4.0.0
 	golang.org/x/crypto v0.60.0
 	golang.org/x/net v0.64.0

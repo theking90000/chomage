@@ -28,6 +28,8 @@ to Kubernetes Services through Envoy.
 [Portable Storage](portable-storage/README.md) moves a filesystem claim
 between machines by restoring a verified Restic snapshot.
 
+[Remote Storage](remote-storage/README.md) mounts existing directories or gives each claim a separate path through rclone.
+
 [Backup](backup/README.md) saves a filesystem PVC to a Restic repository
 and restores a selected snapshot into an empty PVC.
 

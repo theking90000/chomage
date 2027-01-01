@@ -1,0 +1,4 @@
+apiVersion: v2
+name: remote-storage
+description: Remote volumes through Veloxpack CSI and rclone
+version: 0.1.0

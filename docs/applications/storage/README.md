@@ -4,6 +4,23 @@ Use [LocalStorageClass](local-storage-class.md) to offer storage on one
 machine to applications through Kubernetes PersistentVolumeClaims (PVCs).
 Kubernetes schedules each workload on the machine that holds its data.
 
+## Choose a storage class
+
+| | LocalStorage | [PortableStorage](../portable-storage/README.md) | [RemoteStorage](../remote-storage/README.md) |
+| --- | --- | --- | --- |
+| Data location | One machine | Local disk with Restic recovery | Remote provider |
+| Backing resource | `StoragePool` | `StoragePool` | `RcloneRemote` |
+| Class declaration | `LocalStorageClass` | `PortableStorageClass` | `RemoteStorageClass` |
+| Application request | PVC | PVC | PVC |
+| Provisioning | Chomage local PV | Chomage CSI | Veloxpack rclone CSI |
+| Access | ReadWriteOnce | ReadWriteOnce | ReadWriteMany with delayed visibility |
+| Moving between nodes | Data stays on its node | Recover on another node | Mount the same remote path |
+| Network needed for data | Local I/O | Backup and recovery | Remote I/O |
+| Reclaim policy | Retain | Retain | Retain |
+
+For a media server, keep the catalog database on local or portable storage.
+Use remote storage for the media files if readers can tolerate a delay.
+
 ## Install
 
 Update the Chomage operator first. It must support the

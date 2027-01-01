@@ -80,6 +80,9 @@ func doctor(in io.Reader, out io.Writer) error {
 		return nil
 	}
 	var failures []error
+	if err := w.checkStorageClassNames(); err != nil {
+		failures = append(failures, err)
+	}
 	if err := w.checkStoragePools(); err != nil {
 		failures = append(failures, err)
 	}
@@ -89,4 +92,27 @@ func doctor(in io.Reader, out io.Writer) error {
 		}
 	}
 	return errors.Join(failures...)
+}
+
+// All three declarations publish into the same Kubernetes StorageClass namespace.
+// Keep this cross-application check in doctor so editing one offer stays independent.
+func (w *wizard) checkStorageClassNames() error {
+	all, err := w.List()
+	if err != nil {
+		return err
+	}
+	owners := map[string]string{}
+	var conflicts []error
+	for _, item := range all {
+		key := item.ID()
+		switch key {
+		case id("storage", "LocalStorageClass", key.Name), id("storage", "RemoteStorageClass", key.Name), id("storage", "PortableStorageClass", key.Name):
+			if previous := owners[key.Name]; previous != "" {
+				conflicts = append(conflicts, fmt.Errorf("StorageClass/%s is declared by both %s and %s", key.Name, previous, key.Kind))
+			} else {
+				owners[key.Name] = key.Kind
+			}
+		}
+	}
+	return errors.Join(conflicts...)
 }

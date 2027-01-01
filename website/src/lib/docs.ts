@@ -45,6 +45,7 @@ const groups = {
     application("ingress"),
     application("storage"),
     application("portable-storage"),
+    application("remote-storage"),
     application("backup"),
     "docs/applications/git-watch.md",
     "docs/applications/metrics-server.md",
