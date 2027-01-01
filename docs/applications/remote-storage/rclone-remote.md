@@ -57,6 +57,17 @@ covers only configurations managed by this controller.
 ## Rotation and removal
 
 The spec is immutable. Rotate the contents of the same Credential and
-remount consumers to pick up new bytes. Deleting the remote removes its
+remount consumers to pick up new bytes. During rotation, each remote
+receives its own copy. If delivered copies differ, affected remotes report
+`CredentialRotating` and their classes are withdrawn until the copies agree.
+Existing mounts and PVs are unchanged.
+
+If a Secret read fails, its remote reports `ObservationFailed`. The
+controller pauses new publications and reports `InventoryIncomplete`
+where it cannot rule out a collision. Existing classes stay in place
+unless the controller can confirm their remote is absent, invalid or
+replaced. Check the controller logs and Secret permissions.
+
+Deleting the remote removes its
 owned Secret. Recreating it gives a new UID and cannot restore the original
 PV Secret references. Keep the original remote until its volumes are retired.

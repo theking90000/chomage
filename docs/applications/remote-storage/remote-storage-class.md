@@ -50,10 +50,12 @@ PortableStorageClass and RemoteStorageClass. Each publishes a cluster-wide
 StorageClass, so choose a different name for each declaration.
 
 Check `kubectl describe remotestorageclass media`. For RemoteNotReady,
-check the referenced configuration. A missing or unready remote causes
+check the referenced configuration. A missing or confirmed invalid remote causes
 the controller to withdraw its managed StorageClass. Once ready, a recreated
 remote gets a new Secret and the controller republishes the class for new
-claims. Retained PVs still reference their original Secret. For ClassConflict inspect the existing
+claims. Retained PVs still reference their original Secret. For
+InventoryIncomplete check [Secret delivery](rclone-remote.md#rotation-and-removal).
+For ClassConflict inspect the existing
 StorageClass owner and parameters. The controller never adopts another
 class. The spec is immutable. Choose a new name to change the policy.
 Removing the declaration removes its owned class and leaves existing PVs intact.

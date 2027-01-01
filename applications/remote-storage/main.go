@@ -66,6 +66,8 @@ func (c reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 	if err != nil {
 		return base.Result{}, err
 	}
+	// Keep unreadable remotes distinct from missing or known-invalid ones.
+	candidates := map[string]*object{}
 	var observations []observation
 	var results []base.Result
 	var errs []error
@@ -76,20 +78,24 @@ func (c reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 		}
 		obs, err := c.observe(ctx, o)
 		if err != nil {
+			candidates[o.GetName()] = o
 			_, statusErr := c.report(ctx, remotes, o, "ObservationFailed", "Check controller logs and API permissions.")
 			errs = append(errs, fmt.Errorf("RcloneRemote/%s: %w", o.GetName(), errors.Join(err, statusErr)))
 			continue
 		}
 		observations = append(observations, obs)
 	}
-	// An incomplete inventory cannot establish that a name is safe to publish.
-	if len(errs) > 0 {
-		return base.Result{}, errors.Join(errs...)
-	}
+	complete := len(errs) == 0
 	markConflicts(observations)
-	available := map[string]*object{}
+	markRotations(observations)
 	for _, obs := range observations {
 		o := obs.remote
+		if obs.reason == "Ready" {
+			candidates[o.GetName()] = o
+			if !complete {
+				obs.reason, obs.message = "InventoryIncomplete", "Waiting for a complete configuration inventory."
+			}
+		}
 		r, err := c.report(ctx, remotes, o, obs.reason, obs.message)
 		if err != nil {
 			errs = append(errs, err)
@@ -98,9 +104,6 @@ func (c reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 			r.State = base.Pending
 		}
 		results = append(results, r)
-		if obs.reason == "Ready" {
-			available[o.GetName()] = o
-		}
 	}
 	list, err = c.client.Resource(offers).List(ctx, meta.ListOptions{})
 	if err != nil {
@@ -111,7 +114,7 @@ func (c reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 		if o.GetDeletionTimestamp() != nil {
 			continue
 		}
-		r, err := c.syncClass(ctx, o, available[field(o, "spec", "remoteRef", "name")])
+		r, err := c.syncClass(ctx, o, candidates[field(o, "spec", "remoteRef", "name")], complete)
 		if err != nil {
 			_, statusErr := c.report(ctx, offers, o, "ObservationFailed", "Check controller logs and API permissions.")
 			errs = append(errs, fmt.Errorf("RemoteStorageClass/%s: %w", o.GetName(), errors.Join(err, statusErr)))

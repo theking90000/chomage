@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"os"
 	"testing"
 
@@ -15,6 +16,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic/fake"
+	ktesting "k8s.io/client-go/testing"
 )
 
 func remote() *object {
@@ -282,13 +284,47 @@ func TestRemoteLifecycle(t *testing.T) {
 	deliver("four", file)
 	settle(base.Converged)
 	checkClass("archive", "rclone-four")
-	remove("cloud")
+	// The two remotes select distinct sections in one file. A rotation
+	// updates their Secret objects independently, even when names stay put.
+	const rotated = file + "password = changed\n"
+	deliver("four", rotated)
 	settle(base.Blocked)
+	reason("cloud", "CredentialRotating")
+	reason("other", "CredentialRotating")
 	checkClass("media", "")
+	checkClass("archive", "")
+	deliver("one", rotated)
+	settle(base.Converged)
+	checkClass("media", "rclone-one")
 	checkClass("archive", "rclone-four")
+
+	// A read failure for one Secret must not prevent certain withdrawals
+	// or cause deletion of that remote's existing class.
+	unavailable := false
+	client.PrependReactor("get", "secrets", func(action ktesting.Action) (bool, runtime.Object, error) {
+		if unavailable && action.(ktesting.GetAction).GetName() == "rclone-four" {
+			return true, nil, errors.New("temporary read failure")
+		}
+		return false, nil, nil
+	})
+	partial := func() {
+		t.Helper()
+		if _, err := c.Reconcile(ctx); err == nil {
+			t.Fatal("lost Secret read failure")
+		}
+		reason("other", "ObservationFailed")
+		checkClass("archive", "rclone-four")
+		checkClass("media", "")
+	}
+	unavailable = true
+	remove("cloud")
+	partial()
 	add("cloud", "five", "conf", "s3")
-	settle(base.Blocked)
-	deliver("five", file)
+	partial()
+	deliver("five", rotated)
+	partial()
+	reason("cloud", "InventoryIncomplete")
+	unavailable = false
 	settle(base.Converged)
 	checkClass("media", "rclone-five")
 	// Recreate between passes, with a pre-delivered new Secret.
@@ -301,7 +337,7 @@ func TestRemoteLifecycle(t *testing.T) {
 	if _, err = c.observe(ctx, obj); err != nil {
 		t.Fatal(err)
 	}
-	deliver("six", file)
+	deliver("six", rotated)
 	settle(base.Converged)
 	checkClass("media", "rclone-six")
 	// Withdrawal must leave foreign classes alone.

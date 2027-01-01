@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
 	"reflect"
@@ -28,6 +29,7 @@ func secretName(o *object) string { return "rclone-" + string(o.GetUID()) }
 type observation struct {
 	remote          *object
 	sections        []string
+	delivered       *[sha256.Size]byte
 	reason, message string
 	created         bool
 }
@@ -71,6 +73,8 @@ func (c reconciler) observe(ctx context.Context, o *object) (observation, error)
 	data, err := base64.StdEncoding.DecodeString(encoded)
 	defer clear(data)
 	if err == nil {
+		sum := sha256.Sum256(data)
+		obs.delivered = &sum
 		all, selectable := config.Sections(data)
 		obs.sections = all
 		if slices.Contains(selectable, selected) {
@@ -80,6 +84,31 @@ func (c reconciler) observe(ctx context.Context, o *object) (observation, error)
 	}
 	obs.reason, obs.message = "InvalidConfiguration", "Check the rclone configuration and selected section in Credential/"+ref
 	return obs, nil
+}
+
+// The operator rotates one Secret at a time. Compare every delivered copy
+// of a Credential, even if a rotation changes the set of section names.
+// Never persist the digest or include it in diagnostics.
+func markRotations(observations []observation) {
+	first := map[string]*[sha256.Size]byte{}
+	rotating := map[string]bool{}
+	for _, obs := range observations {
+		if obs.delivered == nil {
+			continue
+		}
+		name := field(obs.remote, "spec", "credentialRef", "name")
+		if prior := first[name]; prior != nil && *prior != *obs.delivered {
+			rotating[name] = true
+		}
+		first[name] = obs.delivered
+	}
+	for i := range observations {
+		obs := &observations[i]
+		if obs.reason == "Ready" && rotating[field(obs.remote, "spec", "credentialRef", "name")] {
+			obs.reason = "CredentialRotating"
+			obs.message = "Waiting for all delivered copies of the Credential to match."
+		}
+	}
 }
 
 // A single file may back several remotes selecting different sections.
@@ -129,7 +158,7 @@ func (c reconciler) policy(o, remote *object) fields {
 	return fields{"provisioner": driver, "parameters": params, "reclaimPolicy": "Retain", "volumeBindingMode": "Immediate"}
 }
 
-func (c reconciler) syncClass(ctx context.Context, o, remote *object) (base.Result, error) {
+func (c reconciler) syncClass(ctx context.Context, o, remote *object, complete bool) (base.Result, error) {
 	name := field(o, "spec", "remoteRef", "name")
 	if name == "" || !config.ValidClass(field(o, "spec", "basePath"), field(o, "spec", "pathPolicy"), field(o, "spec", "cacheMode")) {
 		return c.report(ctx, offers, o, "InvalidSpec", "Check remoteRef, basePath, pathPolicy and cacheMode.")
@@ -160,6 +189,11 @@ func (c reconciler) syncClass(ctx context.Context, o, remote *object) (base.Resu
 	}
 	if remote == nil {
 		return c.report(ctx, offers, o, "RemoteNotReady", "Waiting for RcloneRemote/"+name)
+	}
+	// Preserve a matching class on uncertain evidence. Withdrawals above
+	// depend only on known absence, an invalid remote or a replaced UID.
+	if !complete {
+		return c.report(ctx, offers, o, "InventoryIncomplete", "Waiting for a complete configuration inventory.")
 	}
 	policy := c.policy(o, remote)
 	if apierrors.IsNotFound(err) {
@@ -196,7 +230,7 @@ func (c reconciler) report(ctx context.Context, kind resource, o *object, reason
 	switch reason {
 	case "Ready":
 		ready, state = "True", base.Converged
-	case "ObservationFailed":
+	case "ObservationFailed", "InventoryIncomplete":
 		ready, state = "Unknown", base.Unknown
 	}
 	old := condition(o)
