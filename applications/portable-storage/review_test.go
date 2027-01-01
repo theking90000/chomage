@@ -374,3 +374,25 @@ func TestCapacityExpiryAndReplacement(t *testing.T) {
 		t.Fatal(b, err)
 	}
 }
+
+func TestLastMountDisappears(t *testing.T) {
+	ctx := t.Context()
+	v := testVolume()
+	// Both nodes reported capacity. A now has no mounted pools.
+	s := server{node: "a", store: testStore(t, v, capacityMap("a", "b"))}
+	if err := s.publishCapacity(ctx); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().Unix()
+	b, err := s.inventory(ctx, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := plan{requests: []*volume{v}, pools: []object{*testPool("a"), *testPool("b")}, now: now, budget: b}
+	if _, _, err := p.choose("a"); err == nil {
+		t.Fatal("missing last mount still eligible")
+	}
+	if _, _, err := p.choose("b"); err != nil {
+		t.Fatal("another node lost its report", err)
+	}
+}

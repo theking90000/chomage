@@ -368,6 +368,7 @@ func (s store) releaseUnused(ctx context.Context, v *volume) error {
 			a[bytesPrefix+v.Name] = fmt.Sprint(n)
 		} else {
 			delete(a, bytesPrefix+v.Name)
+			delete(a, generationPrefix+v.Name)
 			delete(a, pathKey(v))
 			p.SetFinalizers(slices.DeleteFunc(p.GetFinalizers(), func(f string) bool { return f == key }))
 		}

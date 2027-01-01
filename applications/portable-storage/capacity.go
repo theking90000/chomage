@@ -50,10 +50,7 @@ func (s *server) publishCapacity(ctx context.Context) error {
 		data[string(p.GetUID())] = sample{uint64(st.Dev), int64(fs.Bavail) * fs.Bsize, int64(fs.Blocks) * fs.Bsize, time.Now().Unix()}
 	}
 	// Merge just this node's key. Other nodes can publish concurrently.
-	// A missing pool drops out of the report. Old reports expire on read.
-	if len(data) == 0 {
-		return nil
-	}
+	// An empty report immediately withdraws the last missing mount.
 	return s.reportCapacity(ctx, data)
 }
 

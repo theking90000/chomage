@@ -286,6 +286,7 @@ func (s store) claim(ctx context.Context, ns, name string) (*volume, error) {
 }
 
 const bytesPrefix = driver + "/bytes-"
+const generationPrefix = driver + "/generation-"
 
 func pathKey(v *volume) string { return poolpath.Prefix(driver) + v.Name }
 
@@ -345,11 +346,15 @@ func (s store) hold(ctx context.Context, v *volume) error {
 	}
 	k := pathKey(v)
 	size := fmt.Sprint(v.poolBytes(x.UID, x.UID, time.Now().Unix()))
-	if a[k] == relative(v) && slices.Contains(p.GetFinalizers(), f) && a[bytesPrefix+v.Name] == size {
+	// Even when the path and size are unchanged, reacquisition must bump
+	// the pool resourceVersion so a delayed cleanup conflicts.
+	generation := strconv.FormatInt(x.Epoch, 10)
+	if a[k] == relative(v) && slices.Contains(p.GetFinalizers(), f) && a[bytesPrefix+v.Name] == size && a[generationPrefix+v.Name] == generation {
 		return nil
 	}
 	a[k] = relative(v)
 	a[bytesPrefix+v.Name] = size
+	a[generationPrefix+v.Name] = generation
 	p.SetAnnotations(a)
 	if !slices.Contains(p.GetFinalizers(), f) {
 		p.SetFinalizers(append(p.GetFinalizers(), f))

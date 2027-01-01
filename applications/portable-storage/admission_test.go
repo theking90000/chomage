@@ -29,7 +29,7 @@ func TestAdmissionAndStaleWriter(t *testing.T) {
 	var host apiserver.Reconciler
 	defer host.Destroy()
 	var inv inventory
-	ctx := apiserver.WithChild(t.Context(), compose.Group{resources.Definitions(os.DirFS("chart/crds")), resources.Definitions(os.DirFS("../backup/chart/crds")), &inv})
+	ctx := apiserver.WithChild(t.Context(), compose.Group{resources.Definitions(os.DirFS("chart/crds")), resources.Definitions(os.DirFS("../backup/chart/crds")), resources.Definitions(os.DirFS("../../packages/storagepool/crds")), &inv})
 	for _, want := range []base.State{base.Pending, base.Converged} {
 		if res, err := host.Reconcile(ctx); err != nil || res.State != want {
 			t.Fatal(res, err)
@@ -112,4 +112,48 @@ func TestAdmissionAndStaleWriter(t *testing.T) {
 	if err = s.retireCache(ctx, b, 0); !apierrors.IsConflict(err) {
 		t.Fatal("stale cache cleanup overwrote winner", err)
 	}
+
+	t.Run("ReacquireSamePool", func(t *testing.T) {
+		pool := testPool("a")
+		pool.SetResourceVersion("")
+		pool.SetUID("")
+		pool.Object["spec"].(fields)["system"] = fields{}
+		status := pool.Object["status"].(fields)
+		condition := status["conditions"].([]any)[0].(fields)
+		condition["message"], condition["reason"], condition["lastTransitionTime"] = "mounted", "Mounted", "2026-01-01T00:00:00Z"
+		api := client.Resource(pools)
+		pool, err := api.Create(ctx, pool, meta.CreateOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		pool.Object["status"] = status
+		pool, err = api.UpdateStatus(ctx, pool, meta.UpdateOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.State.Placement.Pool = "a"
+		a.State.Placement.UID = string(pool.GetUID())
+		if err = s.hold(ctx, a); err != nil {
+			t.Fatal(err)
+		}
+		// Cleanup has read the pool and checked the old volume. Before its
+		// write lands, the scheduler reserves the same path and size again.
+		stale, err := api.Get(ctx, "a", meta.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.State.Placement.Epoch++
+		if err = s.hold(ctx, a); err != nil {
+			t.Fatal(err)
+		}
+		stale.SetAnnotations(nil)
+		stale.SetFinalizers(nil)
+		if _, err = api.Update(ctx, stale, meta.UpdateOptions{}); !apierrors.IsConflict(err) {
+			t.Fatal("stale cleanup could remove the new hold", err)
+		}
+		a.State.Phase = "Attaching"
+		if err = s.hold(ctx, a); err != nil {
+			t.Fatal(err)
+		}
+	})
 }
