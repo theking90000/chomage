@@ -15,6 +15,7 @@ import (
 	"github.com/theking90000/chomage/base"
 	"github.com/theking90000/chomage/packages/compose"
 	"github.com/theking90000/chomage/packages/controller"
+	poolpath "github.com/theking90000/chomage/packages/storagepool/reservation"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	u "k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -42,8 +43,9 @@ const (
 	existingPath = provisioner + "/existingPath"
 	selectedNode = "volume.kubernetes.io/selected-node"
 	hostname     = "kubernetes.io/hostname"
-	reservation  = provisioner + "/path-"
 )
+
+var reservation = poolpath.Prefix(provisioner)
 
 type reconciler struct {
 	client           dynamic.Interface
