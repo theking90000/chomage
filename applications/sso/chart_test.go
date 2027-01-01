@@ -16,9 +16,9 @@ func TestSSOChart(t *testing.T) {
 		t.Skip("helm is not installed")
 	}
 	render := func(extra string) ([]byte, error) {
-		return exec.Command(helm, "template", "sso", "chart", "-n", "chomage-system", "--set", "image=controller:test,ingress.domain=sso.example.com,credentialsRef.name=sealed-key,"+extra).CombinedOutput()
+		return exec.Command(helm, "template", "sso", "chart", "-n", "chomage-system", "--set", "image=controller:test,admin.username=operator,admin.email=ops@example.com,ingress.domain=sso.example.com,credentialsRef.name=sealed-key,"+extra).CombinedOutput()
 	}
-	for _, invalid := range []string{"pvcName=data", "storageClassName=local,credentialsRef.name=", "storageClassName=local,ingress.domain="} {
+	for _, invalid := range []string{"storageClassName=local,admin.username=", "storageClassName=local,admin.email=", "pvcName=data", "storageClassName=local,credentialsRef.name=", "storageClassName=local,ingress.domain="} {
 		if output, err := render(invalid); err == nil || !strings.Contains(string(output), "set ") {
 			t.Fatalf("invalid values %s: %v %s", invalid, err, output)
 		}
@@ -54,13 +54,16 @@ func TestSSOChart(t *testing.T) {
 			case "PocketIDInstance":
 				ref := s["encryptionKey"].(fields)["valueFrom"].(fields)["secretKeyRef"].(fields)
 				route := s["route"].(fields)
-				parent := list(route, "parentRefs")[0].(fields)
-				if s["appUrl"] != "https://sso.example.com" || s["persistence"].(fields)["existingClaim"] != name || ref["key"] != "key" || ref["name"] != "pocket-id-encryption" || route["enabled"] != true || parent["group"] != "edge.chomage.dev" || parent["kind"] != "Edge" || parent["name"] != "internet" {
+				if s["appUrl"] != "https://sso.example.com" || s["persistence"].(fields)["existingClaim"] != name || ref["key"] != "key" || ref["name"] != "pocket-id-encryption" || route["enabled"] != false {
+					t.Fatal(s)
+				}
+			case "PocketIDUser":
+				if obj.GetName() != adminName || s["admin"] != true || s["loginCodeOnCreate"] != true || s["username"].(fields)["value"] != "operator" || s["email"].(fields)["value"] != "ops@example.com" {
 					t.Fatal(s)
 				}
 			}
 		}
-		for kind, n := range map[string]int{"CustomResourceDefinition": 3, "Deployment": 2, "Secret": 1, "PocketIDInstance": 1, "PersistentVolumeClaim": 1} {
+		for kind, n := range map[string]int{"CustomResourceDefinition": 3, "Deployment": 2, "Secret": 1, "PocketIDInstance": 1, "PocketIDUser": 1, "HTTPRoute": 0, "PersistentVolumeClaim": 1} {
 			if counts[kind] != n {
 				t.Fatalf("%s: got %d, expected %d", kind, counts[kind], n)
 			}

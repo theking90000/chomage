@@ -9,6 +9,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/theking90000/chomage/packages/compose"
 	"github.com/theking90000/chomage/packages/controller"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
@@ -36,8 +37,9 @@ func main() {
 		log.Fatal(err)
 	}
 	ns, issuer := os.Getenv("POD_NAMESPACE"), os.Getenv("ISSUER")
-	if ns == "" || issuer == "" {
-		log.Fatal("POD_NAMESPACE and ISSUER are required")
+	r := reconciler{api: api, namespace: ns, issuer: issuer, username: os.Getenv("ADMIN_USERNAME"), email: os.Getenv("ADMIN_EMAIL")}
+	if ns == "" || issuer == "" || r.username == "" || r.email == "" {
+		log.Fatal("POD_NAMESPACE, ISSUER, ADMIN_USERNAME and ADMIN_EMAIL are required")
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
@@ -46,7 +48,11 @@ func main() {
 		{Resource: groups, Namespace: ns, GenerationOnly: true}, {Resource: users, Namespace: ns, GenerationOnly: true},
 		{Resource: applications}, {Resource: policies}, {Resource: teams, Namespace: ns}, {Resource: accounts, Namespace: ns},
 	}}
-	if err := cfg.Run(ctx, reconciler{api, ns, issuer}, watches); err != nil && ctx.Err() == nil {
+	edge := os.Getenv("SSO_EDGE")
+	if edge != "" {
+		cfg.Watches = append(cfg.Watches, controller.Watch{Resource: routes, Namespace: ns, FieldSelector: "metadata.name=" + routeName})
+	}
+	if err := cfg.Run(ctx, compose.Group{exposure{r, edge}, r}, watches); err != nil && ctx.Err() == nil {
 		log.Fatal(err)
 	}
 }

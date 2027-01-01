@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 
 	"github.com/theking90000/chomage/base"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -19,6 +20,7 @@ const discovered = "sso.chomage.dev/discovered"
 type reconciler struct {
 	api               dynamic.Interface
 	namespace, issuer string
+	username, email   string
 }
 
 // A pass has no cached identity state. Preserve independent failures while
@@ -56,6 +58,10 @@ func (r reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 	}
 	catalog, withdrawn := p.discover(inventory[configs], inventory[clients])
 	for _, o := range inventory[users] {
+		if o.GetName() == adminName || strings.EqualFold(str(spec(o), "username"), r.username) || strings.EqualFold(str(spec(o), "email"), r.email) {
+			p.status(users, o, "AdminConflict")
+			continue
+		}
 		p.status(users, o, p.ensure(o, accounts, "PocketIDUser", userSpec(o)))
 	}
 	allowed := map[string][]string{}
@@ -202,6 +208,9 @@ func (p *pass) ensure(parent *object, res resource, kind string, want fields) st
 		p.write(parent, res, err)
 		return "Provisioning"
 	}
+	return readiness(child)
+}
+func readiness(child *object) string {
 	conditions, _, _ := u.NestedSlice(child.Object, "status", "conditions")
 	for _, v := range conditions {
 		c := v.(fields)

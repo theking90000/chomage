@@ -5,18 +5,23 @@ with a passkey. You can manage group permissions in Git while an administrator
 adds members in Pocket ID. Each application must enforce the permissions it
 receives. An application without a grant denies new sign-ins through Pocket ID.
 
-## Prepare a private first sign-in
+## Choose the administrator and hostname
 
-**The first person to complete setup on an empty database becomes administrator.**
+The SSO Package provisions an administrator before publishing its HTTPS
+route. You enroll a passkey with a one-time link from a Kubernetes Secret.
+Prepare [administrative access](../../access.md) so you can retrieve it.
 
-Restrict the hostname to the intended administrator before publishing the Package.
-Use a private [Edge](../edge/README.md) or restrict traffic at the firewall.
-The CLI suggests `internet`. Stop if you cannot restrict access.
+**Verify the username and email before publishing.** Pocket ID can adopt
+a matching account by username or email and grant it administrator rights.
+Use a dedicated account. The profile remains managed by the Package.
+Keep its username and email out of ordinary SSOUser declarations.
 
 Choose a stable, dedicated hostname for the passkeys. The default route uses
 [Ingress](../ingress/README.md), [DNS](../dns/README.md) and
 [Certs](../certs/README.md) for HTTPS. If you provide your own route, set
-`ingress.enabled: false` and serve the same hostname over HTTPS.
+`ingress.enabled: false` and wait for the administrator checks below before
+exposing the Service yourself. The built-in check cannot block a separate
+route or direct access to the cluster network.
 
 Install one SSO instance per cluster. You need a filesystem
 [StorageClass](../storage/README.md) that supports ReadWriteOnce.
@@ -32,15 +37,16 @@ Run this once in your cluster repository.
 chomage add sso
 ```
 
-Choose the chart repository and tag, Edge, hostname, storage class,
+Choose the chart repository and tag, [Edge](../edge/README.md), hostname,
+administrator username and email, storage class,
 optional claim name and encryption [Credential](../../credentials.md).
 If the Credential is missing, the CLI offers to generate a random key and
 encrypt it for your personal identity and the cluster operator. When restoring
 a database, stop if the original key is missing.
 
 For YAML, use the [shared Repository and digest instructions](../README.md#declare-a-package-in-yaml).
-Replace the digest, storage class, Credential name, Edge and domain with your
-own. The referenced Credential must already be readable by the operator.
+Replace the digest, administrator details, storage class, Credential name,
+Edge and domain with your own. The referenced Credential must already be readable by the operator.
 
 ```yaml package
 apiVersion: packages.chomage.dev/v1
@@ -51,6 +57,9 @@ spec:
   chart: sso
   digest: "sha256:<64 hexadecimal characters>"
   values:
+    admin:
+      username: operator
+      email: ops@example.com
     storageClassName: local-ssd
     credentialsRef: {name: pocket-id-encryption}
     ingress:
@@ -64,8 +73,10 @@ All paths are relative to `spec.values`.
 
 | Field | Type | Effect |
 | --- | --- | --- |
+| `admin.username` | string | Required. Use 1–50 ASCII letters, digits or `_.@-`, starting and ending with a letter or digit. |
+| `admin.email` | string | Required email address controlled by the administrator. The login link is delivered through Kubernetes. |
 | `storageClassName` | string | Required even with a custom claim name. Selects the SQLite storage class. |
-| `pvcName` | string | Defaults to `pocket-id-data`. Names the claim the Package creates in `chomage-system`. Changing it can start an empty database and reopen setup. |
+| `pvcName` | string | Defaults to `pocket-id-data`. Names the claim the Package creates in `chomage-system`. Changing it can start an empty database. Disable routing before switching volumes. |
 | `storageSize` | quantity | Defaults to `1Gi`. Expansion depends on the storage class. |
 | `credentialsRef.name` | string | Required. Names a dedicated Credential for the persistent encryption key. Keep plaintext out of Git. |
 | `ingress.domain` | string | Required even with external routing. Use the hostname without scheme or path. The issuer is `https://` followed by this name. |
@@ -76,17 +87,64 @@ All paths are relative to `spec.values`.
 
 ## Enroll the administrator
 
-1. Review the local commit and [publish it to the tracked branch](../../init-example.md#sync-from-git).
-   Wait for Package `sso` to report `status.ready: true` for its current generation.
-   Verify the certificate from the administrator’s network. From a network
-   outside the allowed range, confirm the setup page is unreachable.
-2. Open `https://sso.example.com/signup/setup` on your domain. Create the
-   administrator **before declaring any [SSOUser](sso-user.md)**. An existing
-   user closes first-time setup. If setup is unavailable unexpectedly, keep
-   access restricted and check which database and accounts you are using.
-3. Enroll a backup passkey and verify administrator sign-in in a fresh browser
-   session. Keep this account outside Git management. You can now extend
-   network access to the intended users.
+Review the local commit and [publish it to the tracked branch](../../init-example.md#sync-from-git).
+Wait for Package `sso` to report `status.ready: true` for its current generation.
+The Package creates PocketIDUser `bootstrap-admin` in `chomage-system`.
+Check your cluster context and the account before reading any Secret.
+
+```sh
+kubectl config current-context
+kubectl -n chomage-system get pocketiduser.pocketid.internal bootstrap-admin \
+  -o custom-columns='USER:.spec.username.value,EMAIL:.spec.email.value,ADMIN:.status.isAdmin,ID:.status.userID,GEN:.metadata.generation,OBSERVED:.status.conditions[?(@.type=="Ready")].observedGeneration,READY:.status.conditions[?(@.type=="Ready")].status,EXPIRES:.status.loginCode.expiresAt'
+```
+
+Check the expected identity, a nonempty ID, matching generations,
+`ADMIN=true` and `READY=True`. The managed HTTPRoute waits for these
+checks and an enabled account. If the account stops meeting the checks,
+Chomage withdraws its route on reconciliation. A controller outage can
+delay withdrawal. The login link can expire without closing the route.
+
+Wait for DNS and a valid TLS certificate on your hostname. If the site
+offers to create the first administrator, **stop and restrict access**.
+Check the selected volume and account before continuing.
+
+### Retrieve the one-time link
+
+**Anyone who uses the link can sign in as administrator.** Run this only
+in a private terminal without output logging. Never paste the result into
+Git, a ticket or a shared terminal.
+
+```sh
+kubectl -n chomage-system get secret bootstrap-admin-login-code \
+  -o go-template='{{.data.url | base64decode}}{{"\n"}}'
+```
+
+Verify the hostname, open the link once, and register a passkey and a
+backup passkey. Verify a fresh administrator sign-in with a passkey.
+The code lasts 60 minutes from issuance. The Secret can remain after
+use until expiry. An adopted account receives no automatic link.
+If the link has expired or was already used, follow the procedure below.
+
+### Generate a replacement link
+
+Restrict permission to annotate the administrator and to read the Secret.
+The following command requests a new link. **It does not invalidate a
+previous unused link.** If the old link may have leaked, restrict access
+and review active sessions. Keep this one-time request out of Git.
+
+```sh
+kubectl -n chomage-system annotate pocketiduser.pocketid.internal bootstrap-admin \
+  pocketid.internal/generate-login-code=true --overwrite
+kubectl -n chomage-system get pocketiduser.pocketid.internal bootstrap-admin \
+  -o go-template='{{if and .metadata.annotations (index .metadata.annotations "pocketid.internal/generate-login-code")}}Pending{{else}}Cleared{{end}}{{"\n"}}'
+```
+
+If you see `Pending`, repeat only the last `get` command until it prints
+`Cleared`. The operator clears the annotation after writing the Secret. Repeat
+the account check and confirm that `EXPIRES` has advanced before
+[retrieving the link](#retrieve-the-one-time-link). If the request
+stalls, check the PocketIDUser Ready condition and its reason before
+retrying. A new code does not change the encryption Credential.
 
 ## Give a group access to one application
 
@@ -173,5 +231,6 @@ Its `type`, `status` and `reason` are strings. Only `Ready` sets
 | `Provisioning` or `Deleting` | Wait for creation, update or cleanup. If it persists, check the corresponding Pocket ID resource. |
 | `OwnershipConflict` | Another owner controls the same resource name. Choose a distinct name before retrying. |
 | `ReadFailed` or `UpstreamNotReady` | Check API access and the upstream Ready condition. A failed read or write can also leave the previous status in place. |
+| `AdminConflict` | The SSOUser name, username or email conflicts with the Package administrator. Choose a separate account. |
 | `InvalidClient` | Check callback URLs, permission names and the Secret name on the client. |
 | `UnresolvedGrant` | Check the group’s client namespace, name and permission list. Valid grants can still work. |

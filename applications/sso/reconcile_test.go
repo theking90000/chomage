@@ -28,7 +28,7 @@ func fixture(t *testing.T) (reconciler, *fake.FakeDynamicClient) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return reconciler{api, "system", "https://sso.example.com"}, api
+	return reconciler{api: api, namespace: "system", issuer: "https://sso.example.com", username: "operator", email: "ops@example.com"}, api
 }
 
 func runPass(t *testing.T, r reconciler) base.State {

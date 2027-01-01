@@ -5,6 +5,8 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net/mail"
+	"regexp"
 	"strings"
 
 	"github.com/theking90000/chomage/packages/git/editor"
@@ -23,16 +25,23 @@ func addSSO(w *wizard) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintln(w.out, "Restrict the Edge to the first administrator until Pocket ID setup is complete.")
+	fmt.Fprintln(w.out, "Pocket ID can adopt an existing account by username or email. Verify both before granting admin rights.")
 	edge := w.ask("Edge name", "internet")
 	domain := w.ask("Dedicated HTTPS domain for Pocket ID", "")
+	username := w.ask("Pocket ID administrator username", "")
+	email := w.ask("Pocket ID administrator email", "")
 	class := w.ask("SQLite StorageClass name", "")
 	pvc := strings.TrimSpace(w.read("PVC name (empty for pocket-id-data)", false))
 	name := w.ask("Encryption key Credential name", "pocket-id-encryption")
 	if w.err != nil {
 		return w.err
 	}
-	values := spec{"storageClassName": class, "credentialsRef": spec{"name": name}, "ingress": spec{"edge": edge, "domain": domain}}
+	values := spec{
+		"admin":            spec{"username": username, "email": email},
+		"storageClassName": class,
+		"credentialsRef":   spec{"name": name},
+		"ingress":          spec{"edge": edge, "domain": domain},
+	}
 	if pvc != "" {
 		values["pvcName"] = pvc
 	}
@@ -47,7 +56,7 @@ func addSSO(w *wizard) error {
 		return err
 	}
 	pkg["values"] = values
-	fmt.Fprintf(w.out, "Protect https://%s during initial administrator enrollment. Back up the Credential and SQLite volume together.\n", domain)
+	fmt.Fprintf(w.out, "After HTTPS is ready at https://%s, retrieve the one-time link from Secret chomage-system/bootstrap-admin-login-code. Back up the Credential and SQLite volume together.\n", domain)
 	return w.add(key, pkg)
 }
 
@@ -75,6 +84,15 @@ func generateSSOKey(w *wizard, name string) error {
 }
 
 func validateSSO(values spec) error {
+	admin, _ := values["admin"].(spec)
+	username, _ := admin["username"].(string)
+	email, _ := admin["email"].(string)
+	if len(username) > 50 || !regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9_.@-]*[a-zA-Z0-9])?$`).MatchString(username) {
+		return errors.New("Package/sso: invalid admin.username")
+	}
+	if address, err := mail.ParseAddress(email); err != nil || address.Address != email {
+		return errors.New("Package/sso: invalid admin.email")
+	}
 	ingress, _ := values["ingress"].(spec)
 	ref, _ := values["credentialsRef"].(spec)
 	checks := map[string]any{

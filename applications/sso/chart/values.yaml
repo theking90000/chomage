@@ -1,5 +1,8 @@
 # CI pins the Chomage controller image when publishing.
 image: ""
+admin:
+  username: "" # Required Pocket ID administrator, managed by this release.
+  email: "" # Required. Verify ownership before adopting an existing account.
 credentialsRef:
   name: "" # Required Chomage Credential containing the persistent encryption key.
 storageClassName: "" # Required even when overriding pvcName.

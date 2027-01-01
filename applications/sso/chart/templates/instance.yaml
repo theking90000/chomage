@@ -41,9 +41,19 @@ spec:
     existingClaim: {{ $pvc | quote }}
   ui:
     sessionDuration: {{ .Values.sessionDuration }}
+  # Chomage publishes the HTTPRoute only after the admin is ready.
   route:
-    enabled: {{ .Values.ingress.enabled }}
-    parentRefs:
-      - group: edge.chomage.dev
-        kind: Edge
-        name: {{ required "set ingress.edge" .Values.ingress.edge | quote }}
+    enabled: false
+---
+apiVersion: pocketid.internal/v1alpha1
+kind: PocketIDUser
+metadata:
+  name: bootstrap-admin
+  namespace: {{ .Release.Namespace }}
+spec:
+  username:
+    value: {{ required "set admin.username" (trim .Values.admin.username) | quote }}
+  email:
+    value: {{ required "set admin.email" (trim .Values.admin.email) | quote }}
+  admin: true
+  loginCodeOnCreate: true

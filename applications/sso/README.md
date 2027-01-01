@@ -4,8 +4,10 @@ Install one SSO package per cluster. Pocket ID hosts passkeys, accounts,
 sessions and the admin UI. Chomage translates application requests and
 administrator grants into Kubernetes resources. The community
 [Pocket ID Operator](https://github.com/aclerici38/pocket-id-operator/tree/v1.4.0)
-handles the provider API, HTTPRoute and client Secrets. The Chomage
-controller has no Secret permissions or Pocket ID API key.
+handles the provider API, administrator login link and client Secrets.
+Chomage owns the Edge HTTPRoute and waits for Pocket ID to confirm the
+configured administrator. The Chomage controller has no Secret permissions
+or Pocket ID API key.
 
 See [Install SSO and grant application access](../../docs/applications/sso/README.md) for the operator guide, Package settings and resource references.
 
@@ -26,7 +28,7 @@ upgrades since Helm skips existing files under crds/.
 go test -short ./applications/sso ./cmd/chomage
 helm lint applications/sso/chart --strict
 helm template sso applications/sso/chart --include-crds -n chomage-system \
-  --set image=sso:test,storageClassName=local,credentialsRef.name=sealed-key,ingress.domain=sso.example.com
+  --set image=sso:test,storageClassName=local,credentialsRef.name=sealed-key,ingress.domain=sso.example.com,admin.username=operator,admin.email=ops@example.com
 ```
 
 On a disposable cluster register two clients with distinct permissions.

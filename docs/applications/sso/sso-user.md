@@ -6,8 +6,10 @@ Use [SSO](README.md) to maintain an ordinary Pocket ID account from Git.
 For an account fully managed in the UI, omit this resource. Only resources
 in `chomage-system` take effect. Use a Kubernetes DNS subdomain name.
 
-**Enroll the first administrator before creating any users.** Pocket ID
-closes first-time setup once a user exists. Check the username and email
+The [Package administrator](README.md#enroll-the-administrator) has a
+separate PocketIDUser. Reserve the name `bootstrap-admin` and that
+account's username and email. A conflict reports `AdminConflict`.
+Check each ordinary user's username and email
 against existing accounts before publishing. A match by username, then
 email, can bring that account under management, overwrite profile fields,
 enable it and remove administrator privileges. Keep administrators outside
