@@ -2,8 +2,6 @@
 
 Chomage provides declarative infrastructure management with Kubernetes. A Git repository describes your machines, their private network and the applications they run. Chomage compares that description with the running infrastructure and corrects differences. This process is called **reconciliation**.
 
-**Planning a move from Docker Compose?** Automatic installation replaces Debian on a supported KVM guest and erases its disk. Start with a spare VM. Existing containers and data need a separate migration. Kubernetes runs your workloads, and [Ingress](applications/ingress/README.md) routes to Kubernetes Services. A Compose container on another host does not become a backend automatically.
-
 ## Your infrastructure
 
 A cluster is a group of machines managed as one installation. It can start with one virtual machine. A server at home and a rented server can share the same private network even when they are in different locations.
