@@ -150,7 +150,7 @@ test("open Certs and find the Certificate CRD", async ({ page }) => {
   ).toHaveAttribute("href", url, { timeout: 15000 });
 });
 
-test("open Ingress and find its four CRDs in navigation and search", async ({
+test("open Ingress and find its CRDs and migration guides in navigation and search", async ({
   page,
 }) => {
   await page.goto("/docs/applications");
@@ -159,22 +159,22 @@ test("open Ingress and find its four CRDs in navigation and search", async ({
     .getByRole("group", { name: "Ingress", exact: true });
   await ingress.getByRole("link", { name: "Ingress", exact: true }).click();
   await expect(page).toHaveURL(/\/docs\/applications\/ingress$/);
-  for (const [kind, slug] of [
-    ["GatewayClass", "gateway-class"],
-    ["Gateway", "gateway"],
-    ["HTTPRoute", "http-route"],
-    ["ReferenceGrant", "reference-grant"],
+  for (const [title, slug] of [
+    ["GatewayClass CRD migration", "gateway-class"],
+    ["Gateway CRD migration", "gateway"],
+    ["HTTPRoute CRD", "http-route"],
+    ["ReferenceGrant CRD", "reference-grant"],
   ]) {
     const url = "/docs/applications/ingress/" + slug;
     await expect(
-      ingress.getByRole("link", { name: kind + " CRD" }),
+      ingress.getByRole("link", { name: title, exact: true }),
     ).toHaveAttribute("href", url);
     await expect(page.locator("html")).toHaveClass(/paused/);
     await page.getByRole("button", { name: /Search docs/ }).click();
     const dialog = page.getByRole("dialog");
-    await dialog.getByRole("searchbox").fill(kind + " CRD");
+    await dialog.getByRole("searchbox").fill(title);
     await expect(
-      dialog.getByRole("link", { name: new RegExp("^" + kind + " CRD") }),
+      dialog.getByRole("link", { name: new RegExp("^" + title) }),
     ).toHaveAttribute("href", url);
     await dialog.getByRole("button", { name: "Close" }).click();
   }

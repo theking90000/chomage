@@ -1,6 +1,6 @@
 # ReferenceGrant CRD
 
-To share a TLS Secret across namespaces, grant the [Gateway](gateway.md)
+To share a TLS Secret across namespaces, grant ServiceAccounts in `chomage-ingress`
 permission to reference it and the [Ingress](README.md) controller
 permission to read it. Both permissions belong in the Secret's namespace.
 
@@ -29,14 +29,15 @@ authorized certificate can continue serving while the preferred one issues.
 
 Only uncovered names get an automatic Certificate. If the HTTPRoute arrives
 first, issuance may already have started. Ingress retires the automatic
-request after the Gateway switches and its proxies acknowledge the new
+request after the proxies acknowledge the new
 configuration. Removing the shared declaration restores automatic requests
 and can interrupt HTTPS during issuance. Each participating node receives
 the shared private key, including nodes on different Edges.
 
-## Authorize the Gateway
+## Authorize Ingress
 
-Create both permissions in `security`. The ReferenceGrant permits the Gateway reference. The Role
+Create both permissions in `security`. The ReferenceGrant permits ServiceAccounts
+from the Ingress namespace to reference the Secret. The Role
 and binding allow the controller to read just the named Secret. Install the
 permissions and Certificate before the routes to avoid initial issuance.
 
@@ -46,7 +47,7 @@ kind: ReferenceGrant
 metadata: {name: apps, namespace: security}
 spec:
   from:
-    - {group: gateway.networking.k8s.io, kind: Gateway, namespace: chomage-ingress}
+    - {group: "", kind: ServiceAccount, namespace: chomage-ingress}
   to:
     - {group: "", kind: Secret, name: apps-tls}
 ---
@@ -72,11 +73,10 @@ subjects:
 ```sh
 kubectl -n security get referencegrant apps -o yaml
 kubectl -n security get certificates.certs.chomage.dev apps -o yaml
-kubectl -n chomage-ingress get gateway internet -o yaml
+kubectl -n apps get httproute web -o yaml
 ```
 
-Check that the HTTPS listener references `apps-tls` in `security` and
-that the [HTTPRoute](http-route.md) reports `TLSReady=True`. Revoking
+Check that the Certificate is ready and the [HTTPRoute](http-route.md) reports `TLSReady=True`. Revoking
 the grant makes the shared Secret ineligible. Ingress can request an
 automatic replacement if the route still requires HTTPS.
 
@@ -112,7 +112,7 @@ references need no grant. Removing the last matching grant sets
 The denied backend's share of traffic receives HTTP 500.
 
 Ingress rechecks published cross-namespace Service grants before looking
-up Edges, Gateways or routes. When it observes a revocation, it withdraws
+up Edges or routes. When it observes a revocation, it withdraws
 the affected backend even if a later API call fails. Unrelated listeners
 keep their previous configuration during an outage. New grants and route
 status updates require the normal reconciliation pass to succeed.

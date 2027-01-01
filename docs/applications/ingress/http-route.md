@@ -2,7 +2,7 @@
 
 After [installing Ingress](README.md), commit this route alongside the
 `web` Service in namespace `apps`. It sends requests for `www.example.com`
-to Service port 80 through the [Gateway](gateway.md) for Edge `internet`.
+to Service port 80 through the [Edge](../edge/edge.md) `internet`.
 
 ```yaml
 apiVersion: gateway.networking.k8s.io/v1
@@ -12,14 +12,20 @@ metadata:
   namespace: apps
 spec:
   parentRefs:
-    - name: internet
-      namespace: chomage-ingress
+    - group: edge.chomage.dev
+      kind: Edge
+      name: internet
   hostnames: [www.example.com]
   rules:
     - backendRefs:
         - name: web
           port: 80
 ```
+
+Keep the route in the Service namespace. The Edge is cluster-scoped, so
+omit `parentRefs[].namespace`. If you omit `group` and `kind`, Gateway API
+defaults to a Gateway and Chomage ignores the route. See the
+[Gateway migration guide](gateway.md) for older manifests.
 
 ## DNS and HTTPS
 
@@ -39,13 +45,13 @@ certificate, see [ReferenceGrant](reference-grant.md).
 
 ## Routing rules
 
-This implementation supports one whole Gateway per route, explicit hostnames
+This implementation supports one Edge per route, explicit hostnames
 (including leftmost wildcards), HTTP request matches and weighted
 TCP Service references with numeric Service ports. A Service in another
-namespace requires a ReferenceGrant in that namespace. Put all
-paths for one host in one route. The oldest claim wins, with namespace/name
-breaking ties. Each Gateway reserves one HTTP listener and supports up to
-63 HTTPS hostnames. Unsupported matches or filters prevent backend routing.
+namespace requires a ReferenceGrant in that namespace. Routes can share
+a hostname when they agree on the Edge, HTTP port, DNS and HTTPS settings.
+The oldest compatible claim takes precedence for identical matches.
+Unsupported matches or filters prevent backend routing.
 If a backend cannot be resolved, its share of traffic receives HTTP 500.
 Other backends keep their weights and unrelated paths continue routing.
 Use Service `internalTrafficPolicy: Local` to restrict forwarding to ready
@@ -127,10 +133,19 @@ Run `kubectl -n apps get httproute web -o yaml` and inspect
 
 | Condition | What to check when false |
 | --- | --- |
-| `Accepted` | Check the Gateway name and namespace, hostname conflicts and supported rules. |
+| `Accepted` | Check the Edge name and parent fields, hostname conflicts and supported rules. |
 | `ResolvedRefs` | Check the Service and its numeric TCP port. Inspect EndpointSlices for ready targets. |
+| `Programmed` | Check the Edge addresses, backend and TLS conditions, and Envoy connectivity. |
 | `DNSReady` | Inspect the [DNSBinding](../dns/dns-binding.md) and its publication status. |
 | `TLSReady` | Inspect the [Certificate](../certs/certificate.md), Secret and any cross-namespace permissions. |
+
+If the controller has no entry in `status.parents`, check the parent group
+and kind first. Inspect the controller logs with
+`kubectl -n chomage-ingress logs deployment/ingress`. For example,
+`HTTPRoute apps/web Accepted=NoMatchingParent` means the controller
+could not find the referenced Edge. Check `kubectl get edges.edge.chomage.dev`.
+An ignored legacy Gateway parent gets a separate warning and does not
+block reconciliation.
 
 [API definition](../../../applications/ingress/chart/crds/gateway.networking.k8s.io_httproutes.yaml)
 

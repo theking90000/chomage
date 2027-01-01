@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"log/slog"
 	"maps"
 	"net"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/theking90000/chomage/base"
@@ -33,7 +35,8 @@ type attachment struct {
 	rejected, backendIssue, dnsIssue, tlsIssue string
 }
 
-func (a *attachment) report(p *pass) error {
+func (a *attachment) report(p *pass) (string, error) {
+	var issues []string
 	parents, _, _ := u.NestedSlice(a.item.Object, "status", "parents")
 	var old, keep []any
 	for _, raw := range parents {
@@ -54,6 +57,9 @@ func (a *attachment) report(p *pass) error {
 			if a.resource != routes && (c.kind == "TLSReady" || c.kind == "DNSReady" && a.resource != tlsRoutes) {
 				continue
 			}
+			if c.issue != "" {
+				issues = append(issues, c.kind+"="+c.issue)
+			}
 			list = append(list, conditions(a.item, old, c.kind, cmp.Or(c.issue, c.success), c.issue == ""))
 			if a.rejected != "" {
 				break
@@ -62,12 +68,12 @@ func (a *attachment) report(p *pass) error {
 		keep = append(keep, object{"parentRef": a.parent, "controllerName": controllerName, "conditions": list})
 	}
 	if len(keep) == len(parents) && a.parent == nil {
-		return nil
+		return "", nil
 	}
 	if keep == nil {
 		keep = []any{}
 	}
-	return p.status(a.resource, a.item, object{"parents": keep})
+	return strings.Join(issues, ", "), p.status(a.resource, a.item, object{"parents": keep})
 }
 
 func (p *pass) ordered(resource schema.GroupVersionResource) ([]u.Unstructured, error) {
@@ -116,7 +122,13 @@ func (p *pass) attachments() ([]*attachment, error) {
 			return nil, err
 		}
 		result = append(result, a)
-		if err := a.selectEdge(a.route.Spec.ParentRefs); err != nil {
+		refs := a.route.Spec.ParentRefs
+		if len(refs) == 1 && ptr.Deref(refs[0].Namespace, "") == ns &&
+			ptr.Deref(refs[0].Group, group) == group && ptr.Deref(refs[0].Kind, "Gateway") == "Gateway" {
+			slog.WarnContext(p, "Ignoring HTTPRoute with legacy Gateway parent. Use group edge.chomage.dev and kind Edge without a parent namespace",
+				"namespace", a.item.GetNamespace(), "name", a.item.GetName(), "gateway", refs[0].Name)
+		}
+		if err := a.selectEdge(refs); err != nil {
 			return nil, err
 		}
 		if a.parent == nil || a.rejected != "" {
@@ -356,7 +368,7 @@ func (p *pass) revokeServices() error {
 }
 
 func (p *pass) run() (base.Result, error) {
-	blocked := base.Result{State: base.Blocked, Message: "check route conditions"}
+	blocked := base.Result{State: base.Blocked}
 	role, err := p.api(roles).Get(p, "chomage-ingress", meta.GetOptions{})
 	if err != nil {
 		return blocked, err
@@ -426,7 +438,7 @@ func (p *pass) run() (base.Result, error) {
 		}
 	}
 	nodes := map[string]machine{}
-	waiting := false
+	var failures []string
 	p.wanted[firewallRules] = map[string]bool{}
 	for _, edge := range slices.Sorted(maps.Keys(topology)) {
 		for _, addr := range topology[edge] {
@@ -471,11 +483,12 @@ func (p *pass) run() (base.Result, error) {
 				}
 			}
 		}
-		if a.rejected+a.backendIssue+a.dnsIssue+a.tlsIssue+a.pending != "" {
-			waiting = true
-		}
-		if err := a.report(p); err != nil {
+		issues, err := a.report(p)
+		if err != nil {
 			return blocked, err
+		}
+		if issues != "" {
+			failures = append(failures, fmt.Sprintf("%s %s/%s %s", a.item.GetKind(), a.item.GetNamespace(), a.item.GetName(), issues))
 		}
 	}
 	for _, g := range []schema.GroupVersionResource{bindings, certificates} {
@@ -492,7 +505,8 @@ func (p *pass) run() (base.Result, error) {
 			log.Printf("list or withdraw %s: %v", g.Resource, err)
 		}
 	}
-	if waiting {
+	if len(failures) > 0 {
+		blocked.Message = strings.Join(failures, " | ")
 		return blocked, nil
 	}
 	return base.Result{State: base.Converged}, nil
