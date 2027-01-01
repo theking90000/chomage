@@ -12,27 +12,36 @@ on each node, kubelet mount propagation under `/var/lib/kubelet` and network
 access to the provider. Remove any competing installation of the same CSI
 driver before installing this chart, after migrating its users.
 
-From your infrastructure checkout, run each command and review its local
-commit. Select the chart repository and tag when prompted. The CLI pins the
-chart digest in Package/remote-storage.
+Run one command from your infrastructure checkout.
 
 ```sh
 chomage add remote-storage
-chomage credential add
-chomage storage remote add
-chomage storage remote-class add
-chomage doctor
 ```
 
-1. Encrypt a native rclone configuration file outside Git as Credential/cloud-config.
-   Share it with the cluster operator. Skip this step if you already have one.
-2. Connect [RcloneRemote/cloud](rclone-remote.md) to the section named
-   `store` and Credential/cloud-config.
-3. Choose `cloud`, class name `media`, base path `bucket/media` and policy
-   `Shared`. Repeat the class command for `archives`, `bucket/archives` and
-   `PerClaim`. See [RemoteStorageClass](remote-storage-class.md).
+1. On first use, select the chart repository and tag. The CLI pins the
+   digest in Package/remote-storage. Choose **Configure remote storage now?**
+   to include the connection and class in the same commit. Answer no to
+   install just the package.
+2. Select an existing [RcloneRemote](rclone-remote.md) to skip credential
+   setup, or create one named `cloud`.
+3. For a new remote, reuse an operator-shared Credential and enter its
+   section name, or create Credential/cloud-config from a local
+   `rclone.conf`. Keep the file outside Git. **The operator receives the
+   entire file**, including other sections. Use a dedicated file if needed.
+   Confirm sharing, select `store` from the detected sections and unlock
+   your identity to encrypt the file for yourself and the operator.
+4. Create [RemoteStorageClass/media](remote-storage-class.md) with base
+   path `bucket/media`, policy `Shared` and the default cache mode. You
+   can also stop after declaring a new remote and add its class later.
+5. Review the declarations together. Confirm once to make one local Git
+   commit. Cancelling leaves the checkout unchanged.
 
-Review the commits and push your branch to Flux. Check the installation.
+Run `chomage doctor`, review the commit and push your branch to Flux.
+To add another class, repeat `chomage add remote-storage`. The wizard
+skips the installed package. Reuse `cloud` and choose `archives`,
+`bucket/archives` and `PerClaim` for separate directories.
+
+Check the installation.
 
 ```sh
 kubectl -n chomage-remote-storage rollout status deployment/csi-rclone-controller

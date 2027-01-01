@@ -1,8 +1,10 @@
 # RcloneRemote CRD
 
 [Remote Storage](README.md) uses this [cluster-scoped resource](../../../applications/remote-storage/chart/crds/rcloneremotes.yaml)
-to request a CSI Secret. Run `chomage storage remote add` after encrypting
-the complete rclone configuration with `chomage credential add`.
+to request a CSI Secret. Run `chomage add remote-storage` and create a new
+remote. Choose an existing operator-shared Credential or encrypt the
+complete rclone configuration in the same commit. For an existing Credential,
+enter the section name directly. The wizard leaves its contents encrypted.
 
 ```yaml
 apiVersion: storage.chomage.dev/v1

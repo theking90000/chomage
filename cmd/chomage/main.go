@@ -28,8 +28,6 @@ const usage = `chomage · Manage one cluster in a local Git repository
   chomage identity create   Generate a separate passphrase-protected identity
   chomage credential add    Encrypt a file and optionally share it with the cluster
   chomage storage class add Declare a local StorageClass for a StoragePool
-  chomage storage remote add  Connect an rclone Credential
-  chomage storage remote-class add  Publish a remote StorageClass
   chomage storage pool add  Use system storage or an existing partition on a machine
   chomage machine add       Declare a control plane or worker in Git
   chomage add <name>        Configure an integration
@@ -121,7 +119,7 @@ func (w *wizard) run(action string, in io.Reader, out io.Writer) error {
 		return nil
 	case "doctor":
 		return doctor(in, out)
-	case "init", "identity create", "credential add", "machine add", "storage pool add", "storage class add", "storage remote add", "storage remote-class add":
+	case "init", "identity create", "credential add", "machine add", "storage pool add", "storage class add":
 		if err := gitIdentity(); err != nil {
 			return err
 		}
@@ -157,10 +155,6 @@ func (w *wizard) run(action string, in io.Reader, out io.Writer) error {
 		err = w.setup()
 	case "identity create":
 		err = w.identity()
-	case "storage remote add":
-		err = w.addRcloneRemote()
-	case "storage remote-class add":
-		err = w.addRemoteClass()
 	case "storage class add":
 		err = w.addLocalStorageClass()
 	case "storage pool add":

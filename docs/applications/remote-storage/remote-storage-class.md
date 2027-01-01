@@ -2,8 +2,8 @@
 
 [Remote Storage](README.md) publishes a Kubernetes StorageClass with the
 same name as this [cluster-scoped declaration](../../../applications/remote-storage/chart/crds/remotestorageclasses.yaml).
-Run `chomage storage remote-class add` for each class. Repeating
-`chomage add remote-storage` after installation also opens the class wizard.
+Run `chomage add remote-storage` for each class. Select an existing remote
+or create one in the same commit.
 
 ```yaml
 apiVersion: storage.chomage.dev/v1
@@ -41,8 +41,9 @@ The CSI provisioner substitutes the PV name in `${pv.metadata.name}`.
 An empty prefix may become visible only after the first write.
 Binding is Immediate and reclamation is Retain.
 
-Optionally set `spec.cacheMode` in Git to `"off"`, `minimal`, `writes` or
-`full` before applying. Omitting it uses the rclone default. Disk caches
+Choose `off`, `minimal`, `writes` or `full` in the wizard to set
+`spec.cacheMode`. Choosing `default` omits this field and uses the rclone
+default. Disk caches
 consume node space and pending writes can be lost when a plugin restarts.
 
 Check `kubectl describe remotestorageclass media`. For RemoteNotReady,
