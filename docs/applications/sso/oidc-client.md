@@ -63,9 +63,15 @@ data:
 
 SSO discovers labeled ConfigMaps across namespaces, including existing ones.
 Edit the ConfigMap to update its same-named OIDCClient. A direct client
-with that name keeps ownership. Removing the label, deleting the source
-or publishing a malformed payload can withdraw the generated client.
-Validate changes before publishing. Without SSO, the ConfigMap stays idle.
+with that name keeps ownership. Without SSO, the ConfigMap stays idle.
+
+**Validate the whole payload before publishing.** Removing the label,
+deleting the source or publishing an invalid request withdraws the generated
+client and can remove its Secret. An unknown field, including one inside
+a permission, or a non-string description makes the request invalid.
+Correct the ConfigMap to register the client again. The Secret can change,
+so reload the application credentials. A temporary API error preserves
+the previous registration while Chomage retries.
 
 ## Delivery and status
 

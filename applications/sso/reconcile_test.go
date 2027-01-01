@@ -84,11 +84,6 @@ func TestDiscoveryAndGrants(t *testing.T) {
 	if claim["value"] != `["read","write"]` {
 		t.Fatal(claim)
 	}
-	policy := spec(fetch(t, r, policies, "apps", "reports"))
-	mappings := list(policy, "claimMappings")
-	if policy["inheritBuiltIn"] != false || mappings[len(mappings)-1].(fields)["sourceValue"] != claim["key"] || claim["key"] == identity("other/reports") {
-		t.Fatal(policy)
-	}
 	ready(t, r, policies, "apps", "reports")
 	runPass(t, r)
 	app := func() fields { return spec(fetch(t, r, applications, "apps", "reports")) }
@@ -96,6 +91,16 @@ func TestDiscoveryAndGrants(t *testing.T) {
 		t.Fatal("pending group opened access")
 	}
 	ready(t, r, teams, "system", "team")
+	runPass(t, r)
+	policy := spec(fetch(t, r, policies, "apps", "reports"))
+	mappings := list(policy, "claimMappings")
+	if policy["inheritBuiltIn"] != false || mappings[len(mappings)-1].(fields)["sourceValue"] != claim["key"] || claim["key"] == identity("other/reports") {
+		t.Fatal(policy)
+	}
+	if !reflect.DeepEqual(app()["allowedUserGroups"], []any{}) {
+		t.Fatal("unconfirmed policy opened access")
+	}
+	ready(t, r, policies, "apps", "reports")
 	runPass(t, r)
 	if !reflect.DeepEqual(app()["allowedUserGroups"], []any{fields{"name": "team", "namespace": "system"}}) {
 		t.Fatal(app())

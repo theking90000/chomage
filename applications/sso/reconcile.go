@@ -64,16 +64,24 @@ func (r reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 		}
 		p.status(users, o, p.ensure(o, accounts, "PocketIDUser", userSpec(o)))
 	}
-	allowed := map[string][]string{}
+	grants := map[string]map[string][]string{}
+	resolved := map[string]bool{}
 	for _, g := range inventory[groups] {
-		desired, keys, resolved := groupSpec(g, catalog)
-		reason := p.ensure(g, teams, "PocketIDUserGroup", desired)
-		if reason == "Ready" {
-			for _, k := range keys {
-				allowed[k] = append(allowed[k], g.GetName())
+		grants[g.GetName()], resolved[g.GetName()] = groupGrants(g, catalog)
+	}
+	claims := claimKeys(inventory[groups], grants)
+	allowed := map[string][]string{}
+	pending := map[string]bool{}
+	for _, g := range inventory[groups] {
+		name := g.GetName()
+		reason := p.ensure(g, teams, "PocketIDUserGroup", groupSpec(g, grants[name], claims))
+		for k := range grants[name] {
+			if reason != "Ready" {
+				pending[k] = true
 			}
+			allowed[k] = append(allowed[k], name)
 		}
-		if !resolved && reason == "Ready" {
+		if !resolved[name] && reason == "Ready" {
 			reason = "UnresolvedGrant"
 		}
 		p.status(groups, g, reason)
@@ -89,11 +97,19 @@ func (r reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 			p.status(clients, o, "InvalidClient")
 			continue
 		}
-		reason := p.ensure(o, policies, "PocketIDClaimMappingPolicy", policySpec(k))
+		// Membership and claims are separate upstream writes. Wait for both.
+		if pending[k] {
+			claims[k] = ""
+			allowed[k] = nil
+		}
+		reason := p.ensure(o, policies, "PocketIDClaimMappingPolicy", policySpec(k, claims[k]))
 		if reason == "Ready" {
 			reason = p.ensure(o, applications, "PocketIDOIDCClient", clientSpec(o, r.namespace, allowed[k]))
 		} else {
 			p.restrict(o)
+		}
+		if pending[k] && reason == "Ready" {
+			reason = "WaitingForGroups"
 		}
 		p.status(clients, o, reason)
 	}
@@ -124,13 +140,19 @@ func (p *pass) discover(maps, requests []*object) (map[string]*object, map[strin
 	for _, cm := range maps {
 		var doc fields
 		raw, _, _ := u.NestedString(cm.Object, "data", "client.yaml")
-		if yaml.UnmarshalStrict([]byte(raw), &doc) != nil || doc["version"] != "v1" || !validClient(doc) {
+		err := yaml.UnmarshalStrict([]byte(raw), &doc)
+		version := doc["version"]
+		delete(doc, "version")
+		if err != nil || version != "v1" || !validClient(doc) {
 			p.blocked = append(p.blocked, "invalid ConfigMap "+key(cm))
 			continue
 		}
-		delete(doc, "version")
-		sources[key(cm)] = cm
 		reason := p.ensure(cm, clients, "OIDCClient", doc)
+		if reason == "InvalidClient" {
+			p.blocked = append(p.blocked, "rejected ConfigMap "+key(cm))
+			continue
+		}
+		sources[key(cm)] = cm
 		if reason == "OwnershipConflict" {
 			p.blocked = append(p.blocked, "ConfigMap conflict "+key(cm))
 		}
@@ -141,6 +163,7 @@ func (p *pass) discover(maps, requests []*object) (map[string]*object, map[strin
 		if owner != nil && owner.Kind == "ConfigMap" && owner.APIVersion == "v1" && owner.Name == o.GetName() && o.GetAnnotations()[discovered] == string(owner.UID) {
 			source := sources[key(o)]
 			if source == nil || !meta.IsControlledBy(o, source) {
+				p.restrict(o)
 				withdrawn[key(o)] = true
 				uid, rv := o.GetUID(), o.GetResourceVersion()
 				err := p.api.Resource(clients).Namespace(o.GetNamespace()).Delete(p.ctx, o.GetName(), meta.DeleteOptions{Preconditions: &meta.Preconditions{UID: &uid, ResourceVersion: &rv}})
@@ -189,6 +212,9 @@ func (p *pass) ensure(parent *object, res resource, kind string, want fields) st
 		owner.BlockOwnerDeletion = nil
 		child.SetOwnerReferences([]meta.OwnerReference{*owner})
 		_, err = api.Create(p.ctx, child, meta.CreateOptions{FieldValidation: "Strict"})
+		if res == clients && apierrors.IsInvalid(err) {
+			return "InvalidClient"
+		}
 		p.write(parent, res, err)
 		return "Provisioning"
 	}
@@ -205,6 +231,9 @@ func (p *pass) ensure(parent *object, res resource, kind string, want fields) st
 	if !reflect.DeepEqual(spec(child), want) {
 		child.Object["spec"] = want
 		_, err = api.Update(p.ctx, child, meta.UpdateOptions{FieldValidation: "Strict"})
+		if res == clients && apierrors.IsInvalid(err) {
+			return "InvalidClient"
+		}
 		p.write(parent, res, err)
 		return "Provisioning"
 	}

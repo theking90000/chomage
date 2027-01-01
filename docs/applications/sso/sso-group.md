@@ -55,8 +55,22 @@ username can prevent a group update. `UnresolvedGrant` means a client
 or permission is missing or invalid. Valid entries still apply. A
 matching client or permission added later can activate a pending grant.
 
-Review all groups before revoking access. Remove the grant from Git,
-then verify a fresh login. Removing the last applicable grant blocks new
-sign-ins after reconciliation. Existing sessions can outlive the change.
+Changing grants or managed members can temporarily interrupt new logins
+for everyone using the affected client. Access resumes once all groups
+that still grant permissions to that client and its permission mapping
+are ready. For `WaitingForGroups`, check the referenced usernames and
+correct missing accounts or remove them from the membership list.
+
+For example, Alice belongs to Viewers (`read`) and Editors (`write`).
+Remove the Editors grant for Reports. Even if Editors cannot synchronize
+because of an unknown member, the updated Reports policy ignores its old
+permissions. After Reports is ready again, sign in as Alice and verify
+that she can read but cannot edit. If Editors still grants another
+permission to Reports, Reports waits for Editors to synchronize too.
+
+Removing the last applicable grant blocks new sign-ins after reconciliation.
+Previously issued tokens and sessions can outlive the change. Revoke them
+separately when immediate removal is necessary.
+
 Deleting SSOGroup deletes the managed group, including manually maintained
 memberships. The individual accounts remain.

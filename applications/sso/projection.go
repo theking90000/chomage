@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/url"
 	"regexp"
 	"slices"
@@ -29,6 +30,14 @@ func identity(k string) string { return fmt.Sprintf("chomage_%x", sha256.Sum256(
 var permissionName = regexp.MustCompile("^[a-z][a-z0-9_-]{0,62}$")
 
 func validClient(s fields) bool {
+	// The ConfigMap and the direct resource share the same closed v1 schema.
+	for key := range s {
+		switch key {
+		case "displayName", "secretName", "permissions", "redirectUris":
+		default:
+			return false
+		}
+	}
 	display := str(s, "displayName")
 	if strings.TrimSpace(display) == "" || utf8.RuneCountInString(display) > 50 || len(validation.IsDNS1123Subdomain(str(s, "secretName"))) != 0 {
 		return false
@@ -39,6 +48,11 @@ func validClient(s fields) bool {
 	seen := map[string]bool{}
 	for _, v := range list(s, "permissions") {
 		perm, _ := v.(fields)
+		for key, val := range perm {
+			if _, ok := val.(string); !ok || (key != "name" && key != "description") {
+				return false
+			}
+		}
 		name := str(perm, "name")
 		if !permissionName.MatchString(name) || seen[name] {
 			return false
@@ -48,7 +62,7 @@ func validClient(s fields) bool {
 	for _, v := range list(s, "redirectUris") {
 		raw, _ := v.(string)
 		uri, err := url.Parse(raw)
-		if err != nil || uri.Scheme != "https" || uri.Hostname() == "" || uri.User != nil || strings.ContainsAny(raw, "*# \\") {
+		if err != nil || !strings.HasPrefix(raw, "https://") || uri.Hostname() == "" || uri.User != nil || strings.ContainsAny(raw, "*# \\") {
 			return false
 		}
 	}
@@ -56,16 +70,8 @@ func validClient(s fields) bool {
 }
 
 // Only resolved grants participate in either admission or claim emission.
-func groupSpec(g *object, catalog map[string]*object) (fields, []string, bool) {
+func groupGrants(g *object, catalog map[string]*object) (map[string][]string, bool) {
 	s := spec(g)
-	out := fields{"friendlyName": s["displayName"], "name": g.GetName()}
-	if _, managed := s["members"]; managed {
-		names := []any{}
-		for _, m := range list(s, "members") {
-			names = append(names, m.(fields)["username"])
-		}
-		out["users"] = fields{"usernames": names}
-	}
 	resolved := true
 	grants := map[string][]string{}
 	for _, entry := range list(s, "grants") {
@@ -85,24 +91,61 @@ func groupSpec(g *object, catalog map[string]*object) (fields, []string, bool) {
 			grants[k] = append(grants[k], perm.(string))
 		}
 	}
-	keys := []string{}
-	for k := range grants {
-		keys = append(keys, k)
+	for k, perms := range grants {
+		slices.Sort(perms)
+		grants[k] = slices.Compact(perms)
 	}
-	slices.Sort(keys)
-	claims := []any{}
-	for _, k := range keys {
-		slices.Sort(grants[k])
-		value, _ := json.Marshal(slices.Compact(grants[k]))
-		claims = append(claims, fields{"key": identity(k), "value": string(value)})
-	}
-	out["customClaims"] = claims
-	return out, keys, resolved
+	return grants, resolved
 }
 
-func policySpec(k string) fields {
+// Pocket ID merges custom claims from every membership, even groups that
+// cannot authorize this client. Give each distinct grant set its own key so
+// a stale group cannot add old permissions through another group's login.
+func claimKeys(groups []*object, grants map[string]map[string][]string) map[string]string {
+	byClient := map[string]fields{}
+	for _, g := range groups {
+		for k, permissions := range grants[g.GetName()] {
+			if byClient[k] == nil {
+				byClient[k] = fields{}
+			}
+			byClient[k][g.GetName()] = fields{"uid": string(g.GetUID()), "permissions": permissions, "members": spec(g)["members"]}
+		}
+	}
+	keys := map[string]string{}
+	for k, contributors := range byClient {
+		// JSON sorts map keys, independently of the Kubernetes list order.
+		data, _ := json.Marshal(contributors)
+		keys[k] = identity(k + "/" + string(data))
+	}
+	return keys
+}
+
+func groupSpec(g *object, grants map[string][]string, claimKeys map[string]string) fields {
+	s := spec(g)
+	out := fields{"friendlyName": s["displayName"], "name": g.GetName()}
+	if _, managed := s["members"]; managed {
+		names := []any{}
+		for _, m := range list(s, "members") {
+			names = append(names, m.(fields)["username"])
+		}
+		out["users"] = fields{"usernames": names}
+	}
+	claims := []any{}
+	for _, k := range slices.Sorted(maps.Keys(grants)) {
+		value, _ := json.Marshal(grants[k])
+		claims = append(claims, fields{"key": claimKeys[k], "value": string(value)})
+	}
+	out["customClaims"] = claims
+	return out
+}
+
+func policySpec(k, claim string) fields {
 	mapping := func(name, source, value, scope string) fields {
 		return fields{"claimName": name, "sourceType": source, "sourceValue": value, "scopes": []any{scope}, "idToken": true, "userInfo": true}
+	}
+	permissions := mapping("permissions", "custom_claim", claim, "openid")
+	if claim == "" {
+		permissions = mapping("permissions", "static", "[]", "openid")
 	}
 	// The built-in profile scope includes a wildcard for all custom claims.
 	return fields{"name": identity(k), "inheritBuiltIn": false, "claimMappings": []any{
@@ -110,7 +153,7 @@ func policySpec(k string) fields {
 		mapping("name", "user_field", "full_name", "profile"),
 		mapping("email", "user_field", "email", "email"),
 		mapping("email_verified", "user_field", "email_verified", "email"),
-		mapping("permissions", "custom_claim", identity(k), "openid"),
+		permissions,
 	}}
 }
 

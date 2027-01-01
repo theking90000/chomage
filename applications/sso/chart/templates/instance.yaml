@@ -1,4 +1,17 @@
 {{- $pvc := default "pocket-id-data" .Values.pvcName -}}
+{{- /* A different database would inherit a Ready administrator and live route. */ -}}
+{{- if .Release.IsUpgrade -}}
+{{- $instance := lookup "pocketid.internal/v1alpha1" "PocketIDInstance" .Release.Namespace "pocket-id" -}}
+{{- if not $instance -}}
+{{- fail "cannot verify the installed PocketIDInstance during upgrade" -}}
+{{- end -}}
+{{- if ne (dig "spec" "persistence" "existingClaim" "" $instance) $pvc -}}
+{{- fail "pvcName cannot change during an SSO upgrade. Restore offline before reinstalling." -}}
+{{- end -}}
+{{- if not (lookup "v1" "PersistentVolumeClaim" .Release.Namespace $pvc) -}}
+{{- fail "cannot upgrade SSO with a missing SQLite claim" -}}
+{{- end -}}
+{{- end -}}
 {{- $domain := required "set ingress.domain" (trim .Values.ingress.domain) -}}
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -42,8 +55,6 @@ spec:
   ui:
     sessionDuration: {{ .Values.sessionDuration }}
   # Chomage publishes the HTTPRoute only after the admin is ready.
-  route:
-    enabled: false
 ---
 apiVersion: pocketid.internal/v1alpha1
 kind: PocketIDUser

@@ -76,7 +76,7 @@ All paths are relative to `spec.values`.
 | `admin.username` | string | Required. Use 1–50 ASCII letters, digits or `_.@-`, starting and ending with a letter or digit. |
 | `admin.email` | string | Required email address controlled by the administrator. The login link is delivered through Kubernetes. |
 | `storageClassName` | string | Required even with a custom claim name. Selects the SQLite storage class. |
-| `pvcName` | string | Defaults to `pocket-id-data`. Names the claim the Package creates in `chomage-system`. Changing it can start an empty database. Disable routing before switching volumes. |
+| `pvcName` | string | Defaults to `pocket-id-data`. Names the claim the Package creates in `chomage-system`. Choose it at installation. [Upgrades cannot change the claim](#recover-or-remove-sso). |
 | `storageSize` | quantity | Defaults to `1Gi`. Expansion depends on the storage class. |
 | `credentialsRef.name` | string | Required. Names a dedicated Credential for the persistent encryption key. Keep plaintext out of Git. |
 | `ingress.domain` | string | Required even with external routing. Use the hostname without scheme or path. The issuer is `https://` followed by this name. |
@@ -100,9 +100,11 @@ kubectl -n chomage-system get pocketiduser.pocketid.internal bootstrap-admin \
 
 Check the expected identity, a nonempty ID, matching generations,
 `ADMIN=true` and `READY=True`. The managed HTTPRoute waits for these
-checks and an enabled account. If the account stops meeting the checks,
-Chomage withdraws its route on reconciliation. A controller outage can
-delay withdrawal. The login link can expire without closing the route.
+checks and an enabled account. If the account disappears or a successful
+read shows it no longer meets the checks, Chomage withdraws its route.
+A temporary API read error leaves the route unchanged. An existing route
+can therefore remain reachable during an outage, while a first installation
+waits for confirmation. Expiration of the login link has no effect on routing.
 
 Wait for DNS and a valid TLS certificate on your hostname. If the site
 offers to create the first administrator, **stop and restrict access**.
@@ -197,6 +199,18 @@ Existing sessions may continue until they expire.
 
 ## Recover or remove SSO
 
+Choose the SQLite claim name before installation. An upgrade checks the
+installed instance and its claim before applying changes. It stops if the
+name differs or the storage reference cannot be verified. If you accidentally
+changed or omitted a custom `pvcName`, restore the original value in Git.
+The existing installation continues to use its original claim.
+
+**Never replace a live claim with an empty volume, even under the same name.**
+An administrator's readiness on the old database says nothing about accounts
+on the new one. For a storage migration, use an offline restore and a fresh
+installation. Keep external access closed until you have verified the
+administrator against the restored database.
+
 Keep a consistent SQLite backup and the original encrypted Credential with
 independent recovery access. Before restoring, restrict the Edge and stop
 all writers. Keep the Package out of a replacement cluster until the
@@ -233,4 +247,5 @@ Its `type`, `status` and `reason` are strings. Only `Ready` sets
 | `ReadFailed` or `UpstreamNotReady` | Check API access and the upstream Ready condition. A failed read or write can also leave the previous status in place. |
 | `AdminConflict` | The SSOUser name, username or email conflicts with the Package administrator. Choose a separate account. |
 | `InvalidClient` | Check callback URLs, permission names and the Secret name on the client. |
+| `WaitingForGroups` | New logins to this client are blocked. Check the [groups granting access](sso-group.md#status-and-revocation) and correct any missing members. |
 | `UnresolvedGrant` | Check the group’s client namespace, name and permission list. Valid grants can still work. |

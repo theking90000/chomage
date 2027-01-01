@@ -57,23 +57,20 @@ func (e exposure) Reconcile(ctx context.Context) (base.Result, error) {
 	}
 
 	var admin *object
-	var readErr error
 	if e.edge != "" {
-		admin, readErr = e.api.Resource(accounts).Namespace(e.namespace).Get(ctx, adminName, meta.GetOptions{})
-		if apierrors.IsNotFound(readErr) {
-			readErr = nil
+		admin, err = e.api.Resource(accounts).Namespace(e.namespace).Get(ctx, adminName, meta.GetOptions{})
+		// A failed observation cannot authorize a new route or withdraw a live one.
+		if err != nil && !apierrors.IsNotFound(err) {
+			return base.Result{}, fmt.Errorf("read administrator: %s", apierrors.ReasonForError(err))
 		}
 	}
-	if e.edge == "" || readErr != nil || !e.adminReady(admin) || route != nil && !meta.IsControlledBy(route, admin) {
+	if e.edge == "" || !e.adminReady(admin) || route != nil && !meta.IsControlledBy(route, admin) {
 		if route != nil {
 			uid, rv := route.GetUID(), route.GetResourceVersion()
 			if err := api.Delete(ctx, routeName, meta.DeleteOptions{Preconditions: &meta.Preconditions{UID: &uid, ResourceVersion: &rv}}); err != nil {
 				return base.Result{}, err
 			}
 			return base.Result{State: base.Pending}, nil
-		}
-		if readErr != nil {
-			return base.Result{}, fmt.Errorf("read administrator: %s", apierrors.ReasonForError(readErr))
 		}
 		if e.edge == "" {
 			return base.Result{State: base.Converged}, nil
