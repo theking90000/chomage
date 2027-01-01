@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"k8s.io/client-go/util/workqueue"
 	"log"
-
 	"reflect"
 	"slices"
 	"time"
@@ -136,6 +135,10 @@ func (s store) ensureClass(ctx context.Context, pc *object) error {
 	return nil
 }
 func (x *state) release() {
+	// A new reservation may arrive before the next controller pass.
+	if x.Phase == "Reserved" || x.Phase == "Attaching" {
+		x.NeedsRelease = true
+	}
 	x.Phase = "Detached"
 	x.Placement = copyInfo{Epoch: x.Placement.Epoch}
 	x.Idle = 0
@@ -147,13 +150,18 @@ func (x *state) release() {
 	x.Mounts = nil
 	x.Reservations = nil
 }
-func (v *volume) observeHealth(healthy bool, now int64) {
+
+// A timeout permits a recovery check, never revocation by itself.
+func (v *volume) observeHealth(healthy bool, now int64) bool {
 	x := &v.State
 	if healthy {
 		x.Lost = 0
 		x.LastUnhealthy = 0
 		x.FailureID = ""
-		return
+		if x.Reason == "WaitingForNodeOrVerifiedRecoveryPoint" {
+			x.Reason = ""
+		}
+		return false
 	}
 	// Do not count controller downtime or an unobserved API outage.
 	if x.Lost == 0 || now < x.LastUnhealthy || now-x.LastUnhealthy > 15 {
@@ -161,8 +169,20 @@ func (v *volume) observeHealth(healthy bool, now int64) {
 	}
 	x.LastUnhealthy = now
 	p := v.Spec.Policy
-	if p.Reattach != "Optimistic" || seconds(p.Timeout) <= 0 || now-x.Lost < seconds(p.Timeout) || !digest.MatchString(x.Backup) {
+	timeout := seconds(p.Timeout)
+	newReservation := x.Phase == "Reserved" && x.Backup == ""
+	if p.Reattach != "Optimistic" || timeout <= 0 || now-x.Lost < timeout || (!newReservation && !digest.MatchString(x.Backup)) {
 		x.Reason = "WaitingForNodeOrVerifiedRecoveryPoint"
+		return false
+	}
+	return true
+}
+
+func (x *state) revoke() {
+	// Reserved has no published writer or generation directory to quarantine.
+	if x.Phase == "Reserved" {
+		x.release()
+		x.Reason = "ReservationExpired"
 		return
 	}
 	// This revokes authority in the API only. The previous host can still write
@@ -253,10 +273,9 @@ func (s store) control(ctx context.Context, v *volume, now int64) error {
 // reservation changes using the version read at the start of this pass.
 func (s store) advance(ctx context.Context, v *volume, now int64) error {
 	x := &v.State
-	if x.Phase == "Reserved" {
-		if len(x.Reservations) == 0 {
-			x.release()
-		}
+	if x.Phase == "Reserved" && len(x.Reservations) == 0 {
+		x.release()
+		x.Reason = ""
 		return nil
 	}
 	// Attaching has never returned a successful publish context. A stale
@@ -278,12 +297,28 @@ func (s store) advance(ctx context.Context, v *volume, now int64) error {
 	if x.FailureID != id {
 		x.Lost = 0
 	}
-	v.observeHealth(nodeReady(n), now)
+	recoverable := v.observeHealth(nodeReady(n), now)
 	if x.Lost != 0 {
 		x.FailureID = id
 	}
-	if x.Lost == 0 && x.Reason == "WaitingForNodeOrVerifiedRecoveryPoint" {
-		x.Reason = ""
+	if recoverable {
+		// Only a brand new reservation has no prior data to restore.
+		if x.Backup != "" {
+			if err := s.checkRecoveryPoint(ctx, v); err != nil {
+				x.Reason = "WaitingForNodeOrVerifiedRecoveryPoint"
+				return nil
+			}
+			// A full snapshot read can outlast the outage.
+			current, err := s.get(ctx, nodes, x.Placement.Node)
+			if err != nil && !apierrors.IsNotFound(err) {
+				return err
+			}
+			if nodeReady(current) || failureID(current) != id {
+				return errors.New("node changed during snapshot verification")
+			}
+		}
+		x.revoke()
+		return nil
 	}
 	// Wait for removal even if a publish or detach reply was lost.
 	if x.Lost != 0 || !x.unused() || (x.Phase != "Attached" && x.Phase != "Idle") {

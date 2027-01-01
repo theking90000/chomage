@@ -359,7 +359,7 @@ func (s *server) evict(ctx context.Context, v *volume, now int64, remove func(co
 				continue
 			}
 		}
-		if e := s.checkEviction(ctx, v); e != nil {
+		if e := s.checkRecoveryPoint(ctx, v); e != nil {
 			if !c.Blocked {
 				x.Cache[i].Blocked = true
 				return true, s.save(ctx, v)
@@ -399,7 +399,7 @@ func existingRoot(p *object, v *volume, c copyInfo, node string) (string, error)
 	return root, nil
 }
 
-func (s *server) checkEviction(ctx context.Context, v *volume) error {
+func (s store) checkRecoveryPoint(ctx context.Context, v *volume) error {
 	repo, err := s.repository(ctx, v)
 	if err != nil {
 		return err

@@ -125,8 +125,7 @@ func TestRecoveryPolicy(t *testing.T) {
 	v := testVolume()
 	v.State = state{Phase: "Attached", Placement: copyInfo{Epoch: 3, Node: "a"}, Staged: true, Backup: strings.Repeat("f", 64)}
 	v.observeHealth(false, 100)
-	v.observeHealth(false, 800)
-	if v.State.allows("a") || v.State.Phase != "Attached" {
+	if v.observeHealth(false, 800) || v.State.allows("a") || v.State.Phase != "Attached" {
 		t.Fatal("Strict lost writer")
 	}
 	v.Spec.Policy.Reattach = "Optimistic"
@@ -135,11 +134,13 @@ func TestRecoveryPolicy(t *testing.T) {
 	for now := int64(910); now < 1500; now += 10 {
 		v.observeHealth(false, now)
 	}
-	v.observeHealth(false, 1499)
-	if v.State.Phase != "Attached" {
+	if v.observeHealth(false, 1499) || v.State.Phase != "Attached" {
 		t.Fatal("timeout ignored")
 	}
-	v.observeHealth(false, 1500)
+	if !v.observeHealth(false, 1500) {
+		t.Fatal("timeout ignored")
+	}
+	v.State.revoke()
 	if v.State.Phase != "Detached" || len(v.State.Quarantine) != 1 || v.State.Placement.Epoch != 3 || v.State.Staged || len(v.State.Cache) != 0 {
 		t.Fatal(v.State)
 	}
@@ -147,7 +148,9 @@ func TestRecoveryPolicy(t *testing.T) {
 	v.State.Backup = ""
 	v.observeHealth(false, 1600)
 	for now := int64(1610); now <= 3000; now += 10 {
-		v.observeHealth(false, now)
+		if v.observeHealth(false, now) {
+			t.Fatal("missing snapshot allowed recovery")
+		}
 	}
 	if v.State.Phase == "Detached" {
 		t.Fatal("empty replacement would lose data")

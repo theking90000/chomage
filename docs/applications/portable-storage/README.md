@@ -259,20 +259,23 @@ manual cleanup. Protect active snapshots from unrelated retention rules.
   confirm unmount and complete the final backup. If that is impossible,
   fence the old writer and use an explicit recovery claim.
 - **Optimistic** can revoke the old placement after continuously observed
-  node unavailability for the timeout if a snapshot ID is recorded.
-  A new Node UID, Ready transition or observation gap longer than 15 seconds
-  resets the timeout. The destination verifies the snapshot during restore.
-  If the repository or snapshot is unavailable, attachment can stall after
-  revocation. Recent writes may be lost. An isolated node may still write
-  its old directory.
+  node unavailability for the timeout. A new Node UID, Ready transition
+  or observation gap longer than 15 seconds resets the timer. Before
+  revocation the controller checks the repository ID, reads the entire
+  snapshot and rechecks the outage. If verification fails it keeps the
+  placement and retries. Budget for this read in addition to the restore.
+  Recent writes may be lost. An isolated node may still write its old
+  directory.
   Reconnection cannot promote the old generation. Preserve divergent
   data separately for operator review. A timeout does not fence hardware.
 
 ### Resolve blocked failover
 
-If a Pod was assigned before CSI attachment began and the volume stays
-`Reserved`, check the Pod and its node. The failure timer currently starts
-after reservation. A bound Pod can hold that reservation until eviction.
+The failure timer also covers `Reserved` when a Pod is assigned before
+CSI attachment begins. Under Optimistic, a brand-new reservation has no
+prior data to verify. An existing volume still requires a readable snapshot.
+An expired reservation leaves no writer to quarantine. Cleanup releases
+the old pool hold even if another node has already reserved the volume.
 
 Inspect `status.recoveryBlockers` and the `RecoveryBlocked` condition on
 the PortableVolume. An old Pod UID alone sets `PreviousPodPresent` and

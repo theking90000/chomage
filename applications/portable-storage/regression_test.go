@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -188,5 +190,140 @@ func TestOptimisticCleanupMatchesOnlyRevokedGeneration(t *testing.T) {
 	}
 	if _, err := s.recoverPlacement(ctx, v); err != nil || !v.State.allows("b") {
 		t.Fatal(err, v.State)
+	}
+}
+
+func TestReservedOutage(t *testing.T) {
+	v := testVolume()
+	v.State = state{Phase: "Reserved", Placement: copyInfo{Node: "a", UID: "a", Epoch: 2}, Reservations: map[string]reservation{"writer": {Pod: "old", Expires: 90}}}
+	v.Spec.Policy.Reattach = "Optimistic"
+	v.Spec.Policy.Timeout = "10s"
+	pod := &object{Object: fields{"apiVersion": "v1", "kind": "Pod", "metadata": fields{"name": "old", "namespace": v.Spec.Namespace, "uid": "writer"}, "spec": fields{"nodeName": "a"}, "status": fields{"phase": "Pending"}}}
+	s := testStore(t, v, pod)
+	if err := s.control(t.Context(), v, 100); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.control(t.Context(), v, 105); err != nil {
+		t.Fatal(err)
+	}
+	if v.State.Lost != 100 || v.State.allows("b") {
+		t.Fatal("premature recovery", v.State)
+	}
+	if e := s.control(t.Context(), v, 110); e != nil {
+		t.Fatal(e)
+	}
+	if len(v.State.Quarantine) != 0 || !v.State.allows("b") {
+		t.Fatalf("still %s lost=%d, reservations=%v", v.State.Phase, v.State.Lost, v.State.Reservations)
+	}
+}
+
+func TestAbandonedPoolAfterRapidReallocation(t *testing.T) {
+	v := testVolume()
+	v.State = state{Phase: "Reserved", Placement: copyInfo{Node: "a", Pool: "a", UID: "a", Epoch: 1}}
+	p := testPool("a")
+	s := testStore(t, v, p, testPool("b"))
+	ctx := t.Context()
+	if e := s.hold(ctx, v); e != nil {
+		t.Fatal(e)
+	}
+	if e := s.control(ctx, v, 100); e != nil {
+		t.Fatal(e)
+	}
+	if !v.State.allows("b") {
+		t.Fatal("not eligible")
+	}
+	v.State.Phase = "Reserved"
+	v.State.Placement = copyInfo{Node: "b", Pool: "b", UID: "b", Epoch: 2}
+	if e := s.save(ctx, v); e != nil {
+		t.Fatal(e)
+	}
+	if e := s.hold(ctx, v); e != nil {
+		t.Fatal(e)
+	}
+	// Reload after the scheduler takes B before the controller's next pass.
+	v, err := s.load(ctx, v.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.control(ctx, v, 105); err != nil {
+		t.Fatal(err)
+	}
+	old, e := s.get(ctx, pools, "a")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if len(old.GetFinalizers()) > 0 || len(old.GetAnnotations()) > 0 {
+		t.Fatal("old pool retained", old.GetFinalizers(), old.GetAnnotations())
+	}
+	current, err := s.get(ctx, pools, "b")
+	if err != nil || current.GetAnnotations()[pathKey(v)] != relative(v) {
+		t.Fatal("lost new hold", err)
+	}
+}
+
+func TestOptimisticRequiresReadableSnapshot(t *testing.T) {
+	ctx := t.Context()
+	v := testVolume()
+	v.State = state{Phase: "Attached", Placement: copyInfo{Node: "a", UID: "a", Epoch: 1}, Staged: true, Backup: strings.Repeat("b", 64)}
+	v.Spec.Policy.Backup.Repository = "repo"
+	v.Spec.Policy.Reattach = "Optimistic"
+	v.Spec.Policy.Timeout = "10s"
+	s := testStore(t, v)
+	blocked := func(now int64) {
+		t.Helper()
+		if err := s.control(ctx, v, now); err != nil {
+			t.Fatal(err)
+		}
+		if v.State.Phase != "Attached" || !v.State.Staged || len(v.State.Quarantine) != 0 || v.State.allows("b") {
+			t.Fatal("revoked without a readable snapshot", v.State)
+		}
+	}
+	blocked(100)
+	blocked(110) // Repository absent.
+	repo := &object{Object: fields{"apiVersion": "backup.chomage.dev/v1", "kind": "BackupRepository", "metadata": fields{"name": "repo", "uid": "one", "generation": int64(1)}, "spec": fields{"url": "s3:https://example.org/bucket", "credentialRef": fields{"name": "bucket"}}, "status": fields{"repositoryID": v.Spec.RepositoryID, "conditions": []any{fields{"type": "Ready", "status": "True", "observedGeneration": int64(1)}}}}}
+	if _, err := s.client.Resource(repositories).Create(ctx, repo, meta.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	creds := base64.StdEncoding.EncodeToString([]byte(`{"RESTIC_PASSWORD":"test","AWS_ACCESS_KEY_ID":"test","AWS_SECRET_ACCESS_KEY":"test"}`))
+	secret := &object{Object: fields{"apiVersion": "v1", "kind": "Secret", "metadata": fields{"name": "repository-one", "namespace": namespace, "annotations": fields{"credentials.chomage.dev/repository": "bucket"}}, "data": fields{"repository": creds}}}
+	secret.SetOwnerReferences([]meta.OwnerReference{{UID: repo.GetUID(), Controller: new(true)}})
+	if _, err := s.client.Resource(res("", "secrets")).Namespace(namespace).Create(ctx, secret, meta.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	script := `#!/bin/sh
+case "$*" in
+ *"cat config") echo '{"id":"` + v.Spec.RepositoryID + `"}';;
+ *"dump ` + v.State.Backup + ` /") test -f "$0.readable";;
+ *) exit 1;;
+esac`
+	bin := filepath.Join(dir, "restic")
+	if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	blocked(115) // Ready repository but missing or unreadable snapshot.
+	if err := os.WriteFile(bin+".readable", nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.control(ctx, v, 120); err != nil {
+		t.Fatal(err)
+	}
+	if v.State.Phase != "Detached" || len(v.State.Quarantine) != 1 {
+		t.Fatal(v.State)
+	}
+	// A relocation reserved on a new node also has prior data to protect.
+	v.State = state{Phase: "Reserved", Placement: copyInfo{Node: "b", UID: "b", Epoch: 2}, Backup: v.State.Backup, Reservations: map[string]reservation{"next": {Pod: "next"}}}
+	if err := s.save(ctx, v); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.advance(ctx, v, 130); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.advance(ctx, v, 140); err != nil {
+		t.Fatal(err)
+	}
+	if !v.State.allows("c") || len(v.State.Quarantine) != 0 {
+		t.Fatal(v.State)
 	}
 }
