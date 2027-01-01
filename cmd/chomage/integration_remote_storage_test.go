@@ -1,12 +1,15 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/theking90000/chomage/applications/remote-storage/config"
 )
 
 func TestRemoteStorageWizard(t *testing.T) {
@@ -69,7 +72,7 @@ func TestRemoteStorageSingleCommit(t *testing.T) {
 	invoke(t, "init", "2", "", "", pass, pass, "", "n", "n", "y")
 	file := filepath.Join(t.TempDir(), "rclone.conf")
 	const data = "[first]\ntype = sftp\n\n[store]\ntype = s3\nsecret_access_key = test-password\n"
-	start := []string{"", testRegistry(t), "main", "y", "cloud", "y", "", file}
+	start := []string{"", testRegistry(t), "main", "y", "cloud", "", file}
 	check(t, os.WriteFile(file, []byte("[store]\ntest-password\n"), 0600))
 	var output bytes.Buffer
 	err := run("add remote-storage", strings.NewReader(strings.Join(start, "\n")+"\n"), &output)
@@ -115,8 +118,51 @@ func TestRemoteStorageSingleCommit(t *testing.T) {
 
 func TestRemoteStorageInvalidSections(t *testing.T) {
 	for _, data := range []string{"[store]\ntest-password\n", "RCLONE_ENCRYPT_V0:\ntest-password", "[bad:name]\ntype = s3\n", "[store]\nkey = test-password\n"} {
-		if len(rcloneSections([]byte(data))) != 0 {
+		if _, sections := config.Sections([]byte(data)); len(sections) != 0 {
 			t.Fatal("accepted invalid configuration")
 		}
+	}
+}
+
+func TestDoctorStorageClassNames(t *testing.T) {
+	repo(t)
+	invoke(t, "init", "2", "", "", "test-password", "test-password", "", "n", "n", "y")
+	s := invoke(t, "add remote-storage", "3", "", testRegistry(t), "main", "n", "y")
+	w := wizard{Session: s}
+	for _, kind := range []string{"LocalStorageClass", "PortableStorageClass", "RemoteStorageClass"} {
+		check(t, s.CreateFile(id("storage", kind, strings.ToLower(kind)), spec{"pool": "test"}, "classes"))
+	}
+	check(t, w.checkStorageClassNames())
+	for _, kind := range []string{"LocalStorageClass", "PortableStorageClass", "RemoteStorageClass"} {
+		check(t, s.CreateFile(id("storage", kind, "media"), spec{"pool": "test"}, "classes"))
+	}
+	err := w.checkStorageClassNames()
+	for _, want := range []string{"StorageClass/media", "LocalStorageClass", "PortableStorageClass", "RemoteStorageClass"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestRemoteStorageIdentityCredentials(t *testing.T) {
+	repo(t)
+	invoke(t, "init", "2", "", "", "test-password", "test-password", "", "n", "n", "y")
+	s := invoke(t, "add remote-storage", "3", "", testRegistry(t), "main", "n", "y")
+	check(t, s.CreateFile(id("packages", "Package", "chomage-operator"), spec{"values": spec{"identity": spec{"credential": "custom-key"}}}, "operator"))
+	check(t, s.CreateFile(id("credentials", "Credential", "custom-key"), spec{"encrypted": "ZGF0YQ=="}, "cred"))
+	check(t, s.CreateFile(id("credentials", "Credential", "available"), spec{"encrypted": "ZGF0YQ=="}, "cred"))
+	for _, key := range []string{"prod-operator", "custom-key", "prod-kubernetes", "prod-trust", "workstation-wireguard"} {
+		var out bytes.Buffer
+		w := wizard{Session: s, in: bufio.NewReader(strings.NewReader("cloud\nn\n" + key + "\n")), out: &out}
+		if err := addRemoteStorage(&w); err == nil || !strings.Contains(err.Error(), "unknown Credential") {
+			t.Fatal(err)
+		}
+		if strings.Contains(out.String(), key) || !strings.Contains(out.String(), "cannot verify") {
+			t.Fatal(out.String())
+		}
+	}
+	check(t, s.CreateFile(id("storage", "RcloneRemote", "cloud"), spec{"remote": "store", "credentialRef": spec{"name": "prod-operator"}}, "remote"))
+	if err := doctorRemoteStorage(&wizard{Session: s}); err == nil || !strings.Contains(err.Error(), "reserved for") {
+		t.Fatal(err)
 	}
 }

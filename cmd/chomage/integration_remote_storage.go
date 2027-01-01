@@ -8,7 +8,6 @@ import (
 
 	"github.com/theking90000/chomage/applications/remote-storage/config"
 	"github.com/theking90000/chomage/packages/git/editor"
-	"gopkg.in/ini.v1"
 	"k8s.io/apimachinery/pkg/util/validation"
 )
 
@@ -40,6 +39,7 @@ func addRemoteStorage(w *wizard) error {
 	if err != nil {
 		return err
 	}
+	reserved := infrastructureCredentials(all)
 	var remotes, credentials []string
 	for _, item := range all {
 		name := item.ID().Name
@@ -47,7 +47,9 @@ func addRemoteStorage(w *wizard) error {
 		case id("storage", "RcloneRemote", name):
 			remotes = append(remotes, name)
 		case id("credentials", "Credential", name):
-			credentials = append(credentials, name)
+			if reserved[name] == "" {
+				credentials = append(credentials, name)
+			}
 		}
 	}
 	slices.Sort(remotes)
@@ -101,7 +103,8 @@ func addRemoteStorage(w *wizard) error {
 // or decrypt an existing file just to discover its section names.
 func (w *wizard) rcloneConfig(remote string, credentials []string) (string, string, error) {
 	if len(credentials) > 0 && !w.yes("Create a new Credential from rclone.conf?", true) {
-		name := w.ask("Operator-shared Credential ("+strings.Join(credentials, ", ")+")", "")
+		fmt.Fprintln(w.out, "Choose a Credential containing rclone.conf shared with the cluster operator. The CLI cannot verify encrypted contents or sharing.")
+		name := w.ask("Existing Credential ("+strings.Join(credentials, ", ")+")", "")
 		if !slices.Contains(credentials, name) {
 			return "", "", fmt.Errorf("unknown Credential/%s", name)
 		}
@@ -127,7 +130,7 @@ func (w *wizard) rcloneConfig(remote string, credentials []string) (string, stri
 		return "", "", err
 	}
 	defer clear(data)
-	sections := rcloneSections(data)
+	_, sections := config.Sections(data)
 	if len(sections) == 0 {
 		return "", "", errors.New("expected an unencrypted rclone.conf with a supported remote section and type")
 	}
@@ -150,19 +153,38 @@ func (w *wizard) rcloneConfig(remote string, credentials []string) (string, stri
 	return name, section, w.credential(name, data, w.shared()...)
 }
 
-func rcloneSections(data []byte) []string {
-	file, err := ini.Load(data)
-	if err != nil {
-		// Parse errors may contain credential values.
-		return nil
-	}
-	var sections []string
-	for _, section := range file.Sections() {
-		if section.Name() != ini.DefaultSection && config.ValidRemote(section.Name()) && section.KeysHash()["type"] != "" {
-			sections = append(sections, section.Name())
+// Use declared infrastructure references to exclude known non-rclone payloads.
+// A Credential alone carries no information about its contents or recipients.
+func infrastructureCredentials(all []editor.Resource) map[string]string {
+	reserved := map[string]string{}
+	for _, item := range all {
+		key, sp := item.ID(), item.Spec()
+		reserve := func(value any) {
+			if name, _ := value.(string); name != "" {
+				reserved[name] = key.Kind + "/" + key.Name
+			}
+		}
+		switch key {
+		case id("", "Cluster", key.Name):
+			reserve(key.Name + "-operator")
+			reserve(sp["secret"])
+			reserve(sp["trustdToken"])
+			reserve(sp["talosCA"])
+		case id("packages", "Package", "chomage-operator"):
+			reserve(operatorIdentity(sp))
+		case id("git", "GitSync", key.Name), id("kubernetes", "KubernetesConfiguration", key.Name):
+			reserve(sp["credentials"])
+		case id("etcd", "EtcdConfiguration", key.Name):
+			reserve(sp["ca"])
+		case id("networking", "NetworkMember", key.Name):
+			reserve(sp["key"])
+		case id("", "Machine", key.Name):
+			provisioning, _ := sp["provisioning"].(spec)
+			ssh, _ := provisioning["ssh"].(spec)
+			reserve(ssh["key"])
 		}
 	}
-	return sections
+	return reserved
 }
 
 func doctorRemoteStorage(w *wizard) error {
@@ -177,6 +199,7 @@ func doctorRemoteStorage(w *wizard) error {
 	if err != nil {
 		return err
 	}
+	reserved := infrastructureCredentials(all)
 	for _, item := range all {
 		name := item.ID().Name
 		sp := item.Spec()
@@ -189,6 +212,9 @@ func doctorRemoteStorage(w *wizard) error {
 			}
 			credential, _ := sp["credentialRef"].(spec)
 			key, _ := credential["name"].(string)
+			if owner := reserved[key]; owner != "" {
+				return fmt.Errorf("RcloneRemote/%s: Credential/%s is reserved for %s", name, key, owner)
+			}
 			ref = id("credentials", "Credential", key)
 		case id("storage", "RemoteStorageClass", name):
 			parent, _ := sp["basePath"].(string)

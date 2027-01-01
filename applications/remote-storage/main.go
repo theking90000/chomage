@@ -62,32 +62,61 @@ func field(o *object, path ...string) string {
 }
 
 func (c reconciler) Reconcile(ctx context.Context) (base.Result, error) {
+	list, err := c.client.Resource(remotes).List(ctx, meta.ListOptions{})
+	if err != nil {
+		return base.Result{}, err
+	}
+	var observations []observation
 	var results []base.Result
 	var errs []error
-	for _, kind := range []resource{remotes, offers} {
-		list, err := c.client.Resource(kind).List(ctx, meta.ListOptions{})
-		if err != nil {
-			errs = append(errs, err)
+	for i := range list.Items {
+		o := &list.Items[i]
+		if o.GetDeletionTimestamp() != nil {
 			continue
 		}
-		for i := range list.Items {
-			o := &list.Items[i]
-			if o.GetDeletionTimestamp() != nil {
-				continue
-			}
-			var r base.Result
-			if kind == remotes {
-				r, err = c.syncRemote(ctx, o)
-			} else {
-				r, err = c.syncClass(ctx, o)
-			}
-			if err != nil {
-				_, statusErr := c.report(ctx, kind, o, "ObservationFailed", "Check controller logs and API permissions.")
-				err = errors.Join(err, statusErr)
-				errs = append(errs, fmt.Errorf("%s/%s: %w", kind.Resource, o.GetName(), err))
-			}
-			results = append(results, r)
+		obs, err := c.observe(ctx, o)
+		if err != nil {
+			_, statusErr := c.report(ctx, remotes, o, "ObservationFailed", "Check controller logs and API permissions.")
+			errs = append(errs, fmt.Errorf("RcloneRemote/%s: %w", o.GetName(), errors.Join(err, statusErr)))
+			continue
 		}
+		observations = append(observations, obs)
+	}
+	// An incomplete inventory cannot establish that a name is safe to publish.
+	if len(errs) > 0 {
+		return base.Result{}, errors.Join(errs...)
+	}
+	markConflicts(observations)
+	available := map[string]*object{}
+	for _, obs := range observations {
+		o := obs.remote
+		r, err := c.report(ctx, remotes, o, obs.reason, obs.message)
+		if err != nil {
+			errs = append(errs, err)
+		}
+		if obs.created {
+			r.State = base.Pending
+		}
+		results = append(results, r)
+		if obs.reason == "Ready" {
+			available[o.GetName()] = o
+		}
+	}
+	list, err = c.client.Resource(offers).List(ctx, meta.ListOptions{})
+	if err != nil {
+		return compose.Merge(results...), errors.Join(append(errs, err)...)
+	}
+	for i := range list.Items {
+		o := &list.Items[i]
+		if o.GetDeletionTimestamp() != nil {
+			continue
+		}
+		r, err := c.syncClass(ctx, o, available[field(o, "spec", "remoteRef", "name")])
+		if err != nil {
+			_, statusErr := c.report(ctx, offers, o, "ObservationFailed", "Check controller logs and API permissions.")
+			errs = append(errs, fmt.Errorf("RemoteStorageClass/%s: %w", o.GetName(), errors.Join(err, statusErr)))
+		}
+		results = append(results, r)
 	}
 	return compose.Merge(results...), errors.Join(errs...)
 }

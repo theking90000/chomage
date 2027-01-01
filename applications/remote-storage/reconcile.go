@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"reflect"
+	"slices"
 	"time"
 
 	"github.com/theking90000/chomage/applications/remote-storage/config"
@@ -14,6 +16,7 @@ import (
 )
 
 const annotation = "credentials.chomage.dev/configData"
+const publishSecret = "csi.storage.k8s.io/node-publish-secret-name"
 const driver = "rclone.csi.veloxpack.io"
 
 func owner(o *object) []meta.OwnerReference {
@@ -22,12 +25,24 @@ func owner(o *object) []meta.OwnerReference {
 
 func secretName(o *object) string { return "rclone-" + string(o.GetUID()) }
 
-// Only the Credential reconciler writes configData. Keep its name stable across rotations.
-func (c reconciler) syncRemote(ctx context.Context, o *object) (base.Result, error) {
+type observation struct {
+	remote          *object
+	sections        []string
+	reason, message string
+	created         bool
+}
+
+// Read configuration before publishing any class. Veloxpack keys its global
+// configuration by INI section name, not by Secret or RcloneRemote UID.
+func (c reconciler) observe(ctx context.Context, o *object) (observation, error) {
+	obs := observation{remote: o}
 	ref := field(o, "spec", "credentialRef", "name")
-	if ref == "" || !config.ValidRemote(field(o, "spec", "remote")) {
-		return c.report(ctx, remotes, o, "InvalidSpec", "Check the Credential reference and remote section.")
+	selected := field(o, "spec", "remote")
+	if ref == "" || !config.ValidRemote(selected) {
+		obs.reason, obs.message = "InvalidSpec", "Check the Credential reference and remote section."
+		return obs, nil
 	}
+	obs.sections = []string{selected}
 	api := c.client.Resource(secrets).Namespace(c.namespace)
 	s, err := api.Get(ctx, secretName(o), meta.GetOptions{})
 	if apierrors.IsNotFound(err) {
@@ -39,20 +54,59 @@ func (c reconciler) syncRemote(ctx context.Context, o *object) (base.Result, err
 		s.SetAnnotations(map[string]string{annotation: ref})
 		s.SetOwnerReferences(owner(o))
 		_, err = api.Create(ctx, s, meta.CreateOptions{})
-		if err == nil {
-			return base.Result{State: base.Pending}, nil
-		}
+		obs.created = err == nil
 	}
 	if err != nil {
-		return base.Result{}, fmt.Errorf("credential request: %s", apierrors.ReasonForError(err))
+		return obs, fmt.Errorf("credential request: %s", apierrors.ReasonForError(err))
 	}
 	if !meta.IsControlledBy(s, o) || s.GetDeletionTimestamp() != nil || s.GetAnnotations()[annotation] != ref {
-		return c.report(ctx, remotes, o, "CredentialConflict", "Check the Secret owner and credential annotation.")
+		obs.reason, obs.message = "CredentialConflict", "Check the Secret owner and credential annotation."
+		return obs, nil
 	}
-	if field(s, "data", "configData") == "" {
-		return c.report(ctx, remotes, o, "WaitingForCredential", "Waiting for configData from Credential/"+ref)
+	encoded := field(s, "data", "configData")
+	if encoded == "" {
+		obs.reason, obs.message = "WaitingForCredential", "Waiting for configData from Credential/"+ref
+		return obs, nil
 	}
-	return c.report(ctx, remotes, o, "Ready", "The CSI configuration has been delivered.")
+	data, err := base64.StdEncoding.DecodeString(encoded)
+	defer clear(data)
+	if err == nil {
+		all, selectable := config.Sections(data)
+		obs.sections = all
+		if slices.Contains(selectable, selected) {
+			obs.reason, obs.message = "Ready", "The CSI configuration has been delivered."
+			return obs, nil
+		}
+	}
+	obs.reason, obs.message = "InvalidConfiguration", "Check the rclone configuration and selected section in Credential/"+ref
+	return obs, nil
+}
+
+// A single file may back several remotes selecting different sections.
+// Different files must have disjoint section names, even for nested remotes.
+func markConflicts(observations []observation) {
+	// Compare in resource order so the diagnostic stays stable across rounds.
+	sections := map[string][]*observation{}
+	conflict := func(a, b *observation) {
+		if a.reason != "RemoteNameConflict" {
+			a.reason = "RemoteNameConflict"
+			a.message = "An rclone section conflicts with RcloneRemote/" + b.remote.GetName() + ". Use unique section names."
+		}
+	}
+	for i := range observations {
+		obs := &observations[i]
+		for _, section := range obs.sections {
+			for _, other := range sections[section] {
+				sameFile := field(obs.remote, "spec", "credentialRef", "name") == field(other.remote, "spec", "credentialRef", "name")
+				if sameFile && field(obs.remote, "spec", "remote") != field(other.remote, "spec", "remote") {
+					continue
+				}
+				conflict(obs, other)
+				conflict(other, obs)
+			}
+			sections[section] = append(sections[section], obs)
+		}
+	}
 }
 
 func (c reconciler) policy(o, remote *object) fields {
@@ -66,7 +120,7 @@ func (c reconciler) policy(o, remote *object) fields {
 		"allow-other": "true",
 		"remote":      field(remote, "spec", "remote"),
 		"remotePath":  path,
-		"csi.storage.k8s.io/node-publish-secret-name":      secretName(remote),
+		publishSecret: secretName(remote),
 		"csi.storage.k8s.io/node-publish-secret-namespace": c.namespace,
 	}
 	if mode := field(o, "spec", "cacheMode"); mode != "" {
@@ -75,20 +129,38 @@ func (c reconciler) policy(o, remote *object) fields {
 	return fields{"provisioner": driver, "parameters": params, "reclaimPolicy": "Retain", "volumeBindingMode": "Immediate"}
 }
 
-func (c reconciler) syncClass(ctx context.Context, o *object) (base.Result, error) {
+func (c reconciler) syncClass(ctx context.Context, o, remote *object) (base.Result, error) {
 	name := field(o, "spec", "remoteRef", "name")
 	if name == "" || !config.ValidClass(field(o, "spec", "basePath"), field(o, "spec", "pathPolicy"), field(o, "spec", "cacheMode")) {
 		return c.report(ctx, offers, o, "InvalidSpec", "Check remoteRef, basePath, pathPolicy and cacheMode.")
 	}
-	remote, err := c.client.Resource(remotes).Get(ctx, name, meta.GetOptions{})
+	api := c.client.Resource(classes)
+	sc, err := api.Get(ctx, o.GetName(), meta.GetOptions{})
 	if err != nil && !apierrors.IsNotFound(err) {
 		return base.Result{}, err
 	}
-	if err != nil || remote.GetDeletionTimestamp() != nil || !ready(remote) {
+	if err == nil {
+		if !meta.IsControlledBy(sc, o) || field(sc, "provisioner") != driver {
+			return c.report(ctx, offers, o, "ClassConflict", "Check ownership of StorageClass/"+o.GetName())
+		}
+		if sc.GetDeletionTimestamp() != nil {
+			return c.report(ctx, offers, o, "Withdrawing", "Waiting for StorageClass removal.")
+		}
+		// A delete and recreation can happen between passes. The old class
+		// still references the previous remote UID through its immutable Secret name.
+		if remote == nil || field(sc, "parameters", publishSecret) != secretName(remote) {
+			uid, rv := sc.GetUID(), sc.GetResourceVersion()
+			err = api.Delete(ctx, sc.GetName(), meta.DeleteOptions{Preconditions: &meta.Preconditions{UID: &uid, ResourceVersion: &rv}})
+			if err != nil && !apierrors.IsNotFound(err) {
+				return base.Result{}, err
+			}
+			_, err = c.report(ctx, offers, o, "RemoteNotReady", "Waiting for RcloneRemote/"+name)
+			return base.Result{State: base.Pending}, err
+		}
+	}
+	if remote == nil {
 		return c.report(ctx, offers, o, "RemoteNotReady", "Waiting for RcloneRemote/"+name)
 	}
-	api := c.client.Resource(classes)
-	sc, err := api.Get(ctx, o.GetName(), meta.GetOptions{})
 	policy := c.policy(o, remote)
 	if apierrors.IsNotFound(err) {
 		desired := &object{Object: policy}
@@ -99,10 +171,7 @@ func (c reconciler) syncClass(ctx context.Context, o *object) (base.Result, erro
 		_, err = api.Create(ctx, desired, meta.CreateOptions{})
 		return base.Result{State: base.Pending}, err
 	}
-	if err != nil {
-		return base.Result{}, err
-	}
-	matches := meta.IsControlledBy(sc, o) && sc.GetDeletionTimestamp() == nil
+	matches := true
 	for key, value := range policy {
 		matches = matches && reflect.DeepEqual(sc.Object[key], value)
 	}
@@ -120,11 +189,6 @@ func condition(o *object) fields {
 		}
 	}
 	return nil
-}
-
-func ready(o *object) bool {
-	cond := condition(o)
-	return cond["status"] == "True" && cond["observedGeneration"] == o.GetGeneration()
 }
 
 func (c reconciler) report(ctx context.Context, kind resource, o *object, reason, message string) (base.Result, error) {

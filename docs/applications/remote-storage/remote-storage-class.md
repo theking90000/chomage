@@ -43,11 +43,17 @@ Binding is Immediate and reclamation is Retain.
 
 Choose `off`, `minimal`, `writes` or `full` in the wizard to set
 `spec.cacheMode`. Choosing `default` omits this field and uses the rclone
-default. Disk caches
-consume node space and pending writes can be lost when a plugin restarts.
+default. Disk caches consume node space and pending writes can be lost when a plugin restarts.
+
+Run `chomage doctor` to detect names shared by LocalStorageClass,
+PortableStorageClass and RemoteStorageClass. Each publishes a cluster-wide
+StorageClass, so choose a different name for each declaration.
 
 Check `kubectl describe remotestorageclass media`. For RemoteNotReady,
-check the referenced configuration. For ClassConflict inspect the existing
+check the referenced configuration. A missing or unready remote causes
+the controller to withdraw its managed StorageClass. Once ready, a recreated
+remote gets a new Secret and the controller republishes the class for new
+claims. Retained PVs still reference their original Secret. For ClassConflict inspect the existing
 StorageClass owner and parameters. The controller never adopts another
 class. The spec is immutable. Choose a new name to change the policy.
 Removing the declaration removes its owned class and leaves existing PVs intact.

@@ -4,7 +4,10 @@
 to request a CSI Secret. Run `chomage add remote-storage` and create a new
 remote. Choose an existing operator-shared Credential or encrypt the
 complete rclone configuration in the same commit. For an existing Credential,
-enter the section name directly. The wizard leaves its contents encrypted.
+enter the section name directly. The wizard excludes known infrastructure
+keys, including the operator identity. For other Credentials, verify that
+the file contains your section and is shared with the operator. The CLI
+cannot inspect encrypted contents or confirm recipients without decryption.
 
 ```yaml
 apiVersion: storage.chomage.dev/v1
@@ -26,10 +29,32 @@ rclone configuration password or a surrounding JSON object.
 
 Run `kubectl describe rcloneremote cloud`. The operator populates
 `configData` in Secret `rclone-<remote UID>` in `chomage-remote-storage`.
-Ready confirms delivery only. The driver parses the file at mount time.
+Ready means the file was delivered, the selected section has a type and
+no conflicting section was detected. Provider access is tested at mount
+time. For InvalidConfiguration check the section name and file format.
 For WaitingForCredential check the name and operator sharing. For
 CredentialConflict inspect Secret ownership and the
 `credentials.chomage.dev/configData` annotation.
+
+## Section names and collisions
+
+Veloxpack loads every section of a file into a configuration shared by
+mounts on a node. Use unique section names across Credentials, including
+helper sections used by `crypt` or `alias`. Two remotes can select different
+sections of the same Credential. For several classes using one section,
+reference the same RcloneRemote from each class.
+
+If two remotes select the same name or distinct files have overlapping
+sections, both report `Ready=False` with reason `RemoteNameConflict`.
+Check the other remote named in the condition. Stop affected workloads,
+verify their data destinations and rename conflicting sections and any
+references to them. Replace the declaration if its selected section changes.
+The controller withdraws affected classes and republishes them after
+resolution. Existing PVs and active mounts remain in place. Unmount old
+consumers before reusing a section name for another provider. This check
+covers only configurations managed by this controller.
+
+## Rotation and removal
 
 The spec is immutable. Rotate the contents of the same Credential and
 remount consumers to pick up new bytes. Deleting the remote removes its

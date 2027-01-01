@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"os"
 	"testing"
 
@@ -95,7 +96,6 @@ func TestPublication(t *testing.T) {
 		}
 	}
 	run(base.Pending)
-	run(base.Pending)
 	run(base.Blocked)
 	sc := client.Resource(classes)
 	if _, err := sc.Get(ctx, "media", meta.GetOptions{}); !apierrors.IsNotFound(err) {
@@ -106,7 +106,7 @@ func TestPublication(t *testing.T) {
 	if err != nil || s.GetAnnotations()[annotation] != "conf" || s.Object["data"] != nil {
 		t.Fatal(s, err)
 	}
-	s.Object["data"] = fields{"configData": "YWJj"}
+	s.Object["data"] = fields{"configData": base64.StdEncoding.EncodeToString([]byte("[s3]\ntype = s3\n"))}
 	if _, err := api.Update(ctx, s, meta.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
@@ -168,5 +168,157 @@ func TestPublication(t *testing.T) {
 	replacement, err := api.Get(ctx, "rclone-one", meta.GetOptions{})
 	if err != nil || !meta.IsControlledBy(replacement, r) || replacement.Object["data"] != nil {
 		t.Fatal(replacement, err)
+	}
+}
+
+func TestRemoteLifecycle(t *testing.T) {
+	ctx := t.Context()
+	client := fake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[resource]string{remotes: "RcloneRemoteList", offers: "RemoteStorageClassList"})
+	c := reconciler{client, "test"}
+	settle := func(want base.State) {
+		t.Helper()
+		for range 6 {
+			result, err := c.Reconcile(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.State == base.Pending {
+				continue
+			}
+			if result.State != want {
+				t.Fatal(result)
+			}
+			return
+		}
+		t.Fatal("controller did not settle")
+	}
+	add := func(name, uid, credential, section string) {
+		t.Helper()
+		obj := remote()
+		obj.SetName(name)
+		obj.SetUID(types.UID(uid))
+		obj.Object["spec"] = fields{"remote": section, "credentialRef": fields{"name": credential}}
+		if _, err := client.Resource(remotes).Create(ctx, obj, meta.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	deliver := func(uid, content string) {
+		t.Helper()
+		api := client.Resource(secrets).Namespace("test")
+		s, err := api.Get(ctx, "rclone-"+uid, meta.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.Object["data"] = fields{"configData": base64.StdEncoding.EncodeToString([]byte(content))}
+		if _, err = api.Update(ctx, s, meta.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	remove := func(name string) {
+		t.Helper()
+		if err := client.Resource(remotes).Delete(ctx, name, meta.DeleteOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	checkClass := func(name, secret string) {
+		t.Helper()
+		obj, err := client.Resource(classes).Get(ctx, name, meta.GetOptions{})
+		if secret == "" && apierrors.IsNotFound(err) {
+			return
+		}
+		if err != nil || secret == "" || field(obj, "parameters", publishSecret) != secret {
+			t.Fatalf("expected %s to reference %q, got %v %v", name, secret, obj, err)
+		}
+	}
+	reason := func(name, want string) {
+		t.Helper()
+		obj, err := client.Resource(remotes).Get(ctx, name, meta.GetOptions{})
+		if err != nil || condition(obj)["reason"] != want {
+			t.Fatal(name, want, err, obj)
+		}
+	}
+	for name, target := range map[string]string{"media": "cloud", "archive": "other"} {
+		o := offer(name, "Shared")
+		o.SetUID(types.UID(name))
+		o.Object["spec"].(fields)["remoteRef"] = fields{"name": target}
+		if _, err := client.Resource(offers).Create(ctx, o, meta.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const file = "[s3]\ntype = s3\n[wrapped]\ntype = crypt\nremote = s3:bucket\n"
+	add("cloud", "one", "conf", "s3")
+	settle(base.Blocked)
+	deliver("one", file)
+	settle(base.Blocked)
+	checkClass("media", "rclone-one")
+	// Duplicate selections are visible even before the second Secret arrives.
+	add("other", "two", "second", "s3")
+	settle(base.Blocked)
+	reason("cloud", "RemoteNameConflict")
+	reason("other", "RemoteNameConflict")
+	checkClass("media", "")
+	checkClass("archive", "")
+	remove("other")
+	add("other", "three", "second", "photos")
+	settle(base.Blocked)
+	deliver("three", "[photos]\ntype = s3\n[wrapped]\ntype = sftp\n")
+	settle(base.Blocked)
+	reason("cloud", "RemoteNameConflict")
+	reason("other", "RemoteNameConflict")
+	checkClass("media", "")
+	deliver("three", "[photos]\ntype = s3\n")
+	settle(base.Converged)
+	checkClass("media", "rclone-one")
+	checkClass("archive", "rclone-three")
+	// Rotation may remove the selected section.
+	deliver("three", "[changed]\ntype = s3\n")
+	settle(base.Blocked)
+	reason("other", "InvalidConfiguration")
+	checkClass("archive", "")
+	checkClass("media", "rclone-one")
+	remove("other")
+	add("other", "four", "conf", "wrapped")
+	settle(base.Blocked)
+	deliver("four", file)
+	settle(base.Converged)
+	checkClass("archive", "rclone-four")
+	remove("cloud")
+	settle(base.Blocked)
+	checkClass("media", "")
+	checkClass("archive", "rclone-four")
+	add("cloud", "five", "conf", "s3")
+	settle(base.Blocked)
+	deliver("five", file)
+	settle(base.Converged)
+	checkClass("media", "rclone-five")
+	// Recreate between passes, with a pre-delivered new Secret.
+	remove("cloud")
+	add("cloud", "six", "conf", "s3")
+	obj, err := client.Resource(remotes).Get(ctx, "cloud", meta.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = c.observe(ctx, obj); err != nil {
+		t.Fatal(err)
+	}
+	deliver("six", file)
+	settle(base.Converged)
+	checkClass("media", "rclone-six")
+	// Withdrawal must leave foreign classes alone.
+	sc, err := client.Resource(classes).Get(ctx, "media", meta.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sc.SetOwnerReferences(nil)
+	if _, err = client.Resource(classes).Update(ctx, sc, meta.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	remove("cloud")
+	settle(base.Blocked)
+	checkClass("media", "rclone-six")
+	for _, action := range client.Actions() {
+		if action.GetResource().Resource == "persistentvolumes" {
+			t.Fatal("unexpected PV operation", action)
+		}
 	}
 }
