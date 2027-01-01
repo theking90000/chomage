@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/theking90000/chomage/applications/backup/restic"
 )
 
 type backupOptions struct {
@@ -17,12 +19,6 @@ type backupOptions struct {
 	ExcludeIfPresent []string                   `json:"excludeIfPresent"`
 	ExcludeCaches    bool                       `json:"excludeCaches"`
 	Retention        map[string]json.RawMessage `json:"retention"`
-}
-
-type retentionResult struct {
-	Phase    string `json:"phase"`
-	Reason   string `json:"reason"`
-	ExitCode *int   `json:"exitCode,omitempty"`
 }
 
 const retentionTag = "chomage-retained-complete"
@@ -130,5 +126,5 @@ func retentionFailure(err error) *retentionResult {
 		return &retentionResult{Phase: "Failed", Reason: "WorkerError"}
 	}
 	code := exit.ExitCode()
-	return &retentionResult{Phase: "Failed", Reason: resticReason(code), ExitCode: &code}
+	return &retentionResult{Phase: "Failed", Reason: restic.Reason(code), ExitCode: &code}
 }

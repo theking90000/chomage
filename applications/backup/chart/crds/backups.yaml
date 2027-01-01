@@ -32,11 +32,23 @@ spec:
           properties:
             spec:
               type: object
-              required: [repository, source]
+              required: [repository]
               x-kubernetes-validations:
+                - rule: "has(self.source) != has(self.externalVolume)"
+                  message: Choose either a PVC or an externally managed volume.
                 - rule: self == oldSelf
                   message: Create a new request to change the specification.
               properties:
+                externalVolume:
+                  description: The named driver executes this transfer and owns its status.
+                  type: object
+                  required: [driver, handle]
+                  properties:
+                    driver:
+                      type: string
+                      maxLength: 253
+                      pattern: '^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$'
+                    handle: {type: string, minLength: 1, maxLength: 1024}
                 repository:
                   type: string
                   maxLength: 253

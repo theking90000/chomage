@@ -108,6 +108,11 @@ func (c reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 }
 
 func (c reconciler) sync(ctx context.Context, r resource, o *object) (base.Result, error) {
+	// External executors own their transfers and status. Only a PVC
+	// request authorizes this controller to create a worker Job.
+	if r != repos && field(o, "spec", "externalVolume", "driver") != "" {
+		return base.Result{State: base.Converged}, nil
+	}
 	old, _, _ := u.NestedMap(o.Object, "status")
 	terminal := old["phase"] == "Succeeded" || old["phase"] == "Failed"
 	if r != repos && terminal && old["jobName"] != nil && old["cleanup"] != "Complete" {

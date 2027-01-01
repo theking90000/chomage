@@ -245,3 +245,21 @@ func TestRestoreDestinationRecreated(t *testing.T) {
 		}
 	}
 }
+
+func TestExternalTransfersAreNeverScheduledAsPVCJobs(t *testing.T) {
+	client := fake.NewSimpleDynamicClient(runtime.NewScheme())
+	c := reconciler{client, "test", "test"}
+	for _, kind := range []string{"Backup", "Restore"} {
+		r := backups
+		if kind == "Restore" {
+			r = restores
+		}
+		o := request(kind, "node", fields{"repository": "repo", "externalVolume": fields{"driver": "example.test", "handle": "vol-123"}})
+		if _, err := c.sync(t.Context(), r, o); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(client.Actions()) > 0 {
+		t.Fatal("unexpected controller action", client.Actions())
+	}
+}
