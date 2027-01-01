@@ -12,7 +12,7 @@ and update the image, appVersion and guide together.
 ```sh
 helm lint chart --strict
 go test .
-helm template metrics chart --show-only templates/config.yaml | yq -r '.data["prometheus.yml"]' > /tmp/prometheus.yml
+helm template metrics chart --set storageClassName=local-ssd --show-only templates/config.yaml | yq -r '.data["prometheus.yml"]' > /tmp/prometheus.yml
 promtool check config /tmp/prometheus.yml
 helm package chart --destination /tmp
 ```

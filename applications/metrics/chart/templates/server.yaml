@@ -57,9 +57,5 @@ spec:
         - name: config
           configMap: {name: prometheus}
         - name: data
-          {{- if .Values.existingClaim }}
           persistentVolumeClaim:
-            claimName: {{ .Values.existingClaim | quote }}
-          {{- else }}
-          emptyDir: {}
-          {{- end }}
+            claimName: {{ default (include "metrics.claimName" .) .Values.existingClaim | quote }}

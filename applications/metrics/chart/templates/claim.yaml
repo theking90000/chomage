@@ -1,0 +1,19 @@
+{{- $class := required "set storageClassName to a filesystem StorageClass" .Values.storageClassName -}}
+{{- if and .Values.existingClaim .Values.claimName -}}
+{{- fail "set either existingClaim or claimName, not both" -}}
+{{- end -}}
+{{- if not .Values.existingClaim }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "metrics.claimName" . | quote }}
+  namespace: chomage-metrics
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: {{ $class | quote }}
+  resources:
+    requests:
+      storage: {{ .Values.storageSize | quote }}
+{{- end }}
