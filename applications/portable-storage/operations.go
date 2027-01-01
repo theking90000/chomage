@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"k8s.io/apimachinery/pkg/types"
+	"log"
 	"time"
 
 	"github.com/theking90000/chomage/applications/backup/restic"
@@ -35,7 +37,7 @@ func (s store) begin(ctx context.Context, v *volume) (*operation, error) {
 		spec["snapshot"] = x.Backup
 	}
 	api := s.client.Resource(res("backup.chomage.dev", resource)).Namespace("chomage-portable")
-	name := fmt.Sprintf("%s-%d-%d-%s", v.Name, x.Placement.Epoch, x.Completed, operationSuffix(x.Phase))
+	name := transferName(v)
 	o, err := api.Get(ctx, name, meta.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		o = &object{Object: fields{"apiVersion": "backup.chomage.dev/v1", "kind": kind, "spec": spec}}
@@ -60,6 +62,10 @@ func (s store) begin(ctx context.Context, v *volume) (*operation, error) {
 	return &operation{api, o, start}, nil
 }
 
+func transferName(v *volume) string {
+	x := v.State
+	return fmt.Sprintf("%s-%d-%d-%s", v.Name, x.Placement.Epoch, x.Completed, operationSuffix(x.Phase))
+}
 func operationSuffix(phase string) string {
 	switch phase {
 	case "Attaching":
@@ -71,7 +77,56 @@ func operationSuffix(phase string) string {
 	}
 }
 
+// The transfer result and the new authoritative snapshot/placement are
+// committed in one resourceVersion update. Any controller can finish it.
+type receipt struct {
+	Name   string        `json:"name"`
+	UID    types.UID     `json:"uid"`
+	Kind   string        `json:"kind"`
+	Start  time.Time     `json:"start"`
+	End    time.Time     `json:"end"`
+	Report restic.Report `json:"report"`
+}
+
+func (op *operation) result(r restic.Report) *receipt {
+	return &receipt{op.record.GetName(), op.record.GetUID(), op.record.GetKind(), op.started, time.Now().UTC(), r}
+}
+
+func (s store) publishReceipt(ctx context.Context, v *volume) error {
+	p := v.State.Receipt
+	resource := "backups"
+	if p.Kind == "Restore" {
+		resource = "restores"
+	}
+	api := s.client.Resource(res("backup.chomage.dev", resource)).Namespace(namespace)
+	o, err := api.Get(ctx, p.Name, meta.GetOptions{})
+	// An administrator may have removed the observation record. Never
+	// publish into its replacement or stall an already committed placement.
+	if apierrors.IsNotFound(err) || err == nil && o.GetUID() != p.UID {
+		log.Printf("%s %s removed before reporting for %s, retaining snapshot %s", p.Kind, p.Name, v.Name, v.State.Backup)
+		v.State.Receipt = nil
+		return s.save(ctx, v)
+	}
+	if err != nil {
+		return err
+	}
+	if !ownedRecord(o, v) {
+		return errors.New("result identity changed")
+	}
+	if str(o, "status", "phase") != "Succeeded" {
+		op := operation{api, o, p.Start}
+		if err = op.publish(ctx, p.Report, nil, p.End); err != nil {
+			return err
+		}
+	}
+	v.State.Receipt = nil
+	return s.save(ctx, v)
+}
+
 func (op *operation) finish(ctx context.Context, r restic.Report, err error) error {
+	return op.publish(ctx, r, err, time.Now().UTC())
+}
+func (op *operation) publish(ctx context.Context, r restic.Report, err error, end time.Time) error {
 	phase, reason := "Succeeded", "Completed"
 	if err != nil {
 		phase, reason = "Failed", "TransferFailed"
@@ -84,8 +139,8 @@ func (op *operation) finish(ctx context.Context, r restic.Report, err error) err
 	}
 	result := fields{
 		"phase": phase, "reason": reason,
-		"startedAt": op.started.Format(time.RFC3339), "completedAt": time.Now().UTC().Format(time.RFC3339),
-		"durationSeconds": int64(time.Since(op.started).Seconds()), "resticExitCode": int64(r.ExitCode),
+		"startedAt": op.started.Format(time.RFC3339), "completedAt": end.Format(time.RFC3339),
+		"durationSeconds": int64(end.Sub(op.started).Seconds()), "resticExitCode": int64(r.ExitCode),
 		"bytesProcessed": r.BytesProcessed, "filesProcessed": r.FilesProcessed,
 	}
 	if op.record.GetKind() == "Backup" {
@@ -127,8 +182,8 @@ func (s *server) observedTransfer(ctx context.Context, v *volume, now int64) err
 		defer cancel()
 		go s.watchPreparation(transferCtx, v.Name, v.State.Placement, cancel)
 	}
-	err = s.transfer(transferCtx, v, now, &report)
-	if op != nil {
+	err = s.transfer(transferCtx, v, now, &report, op)
+	if op != nil && err != nil {
 		if e := op.finish(ctx, report, err); e != nil {
 			return errors.Join(err, e)
 		}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"k8s.io/client-go/util/workqueue"
 	"log"
+	"os"
 	"reflect"
 	"slices"
 	"time"
@@ -61,10 +62,20 @@ func (s *server) run(ctx context.Context) {
 				log.Printf("classes: %v", err)
 			}
 		}
+		if s.node != "" {
+			if err := s.publishCapacity(ctx, receiverName(s.node)); err != nil {
+				log.Printf("capacity: %v", err)
+			}
+		}
 		list, err := s.client.Resource(volumes).List(ctx, meta.ListOptions{})
 		if err != nil {
 			log.Printf("volume inventory: %v", err)
 		} else {
+			if s.node == "" {
+				if err := s.syncGrants(ctx, os.Getenv("RECEIVERS"), list.Items); err != nil {
+					log.Printf("permissions: %v", err)
+				}
+			}
 			for i := range list.Items {
 				o := &list.Items[i]
 				if s.node != "" {
@@ -190,6 +201,12 @@ func nodeReady(n *object) bool {
 }
 func (s store) control(ctx context.Context, v *volume, now int64) error {
 	x := &v.State
+	if x.Receipt != nil {
+		return s.publishReceipt(ctx, v)
+	}
+	if changed, err := s.cacheResults(ctx, v); changed || err != nil {
+		return err
+	}
 	if len(x.Quarantine) > 0 {
 		changed, err := s.recoverPlacement(ctx, v)
 		if err != nil {
@@ -198,6 +215,17 @@ func (s store) control(ctx context.Context, v *volume, now int64) error {
 		if changed {
 			return s.save(ctx, v)
 		}
+	}
+	if x.Phase == "Detached" && x.LastNode != "" {
+		pending, err := s.hasAttachment(ctx, v.Name, x.LastNode)
+		if err != nil {
+			return err
+		}
+		if pending {
+			return nil
+		}
+		x.LastNode = ""
+		return s.save(ctx, v)
 	}
 	if x.Phase == "Detached" || x.NeedsRelease {
 		if err := s.releaseUnused(ctx, v); err != nil {
@@ -229,6 +257,7 @@ func (s store) control(ctx context.Context, v *volume, now int64) error {
 		if x.Backup != "" {
 			x.Cache = append(x.Cache, x.Placement)
 		}
+		x.LastNode = x.Placement.Node
 		x.release()
 		x.Reason = "PreparationCancelled"
 	} else if x.Phase == "Reserved" {
@@ -265,7 +294,15 @@ func (s store) control(ctx context.Context, v *volume, now int64) error {
 			}
 		}
 		if x.Phase == "Idle" && x.Lost == 0 && len(x.Reservations) == 0 && !x.Staged && len(x.Mounts) == 0 && now-x.Idle >= seconds(v.Spec.Policy.Delay) {
-			x.Phase = "Detaching"
+			// CSI may have committed Idle but lost its reply. Never reuse
+			// this node's attachment name before Kubernetes finishes deletion.
+			pending, e := s.attachmentExists(ctx, v)
+			if e != nil {
+				return e
+			}
+			if !pending {
+				x.Phase = "Detaching"
+			}
 		}
 	}
 	if changed || !reflect.DeepEqual(old, *x) {
@@ -287,8 +324,10 @@ func (s store) releaseUnused(ctx context.Context, v *volume) error {
 		if !slices.Contains(p.GetFinalizers(), key) {
 			continue
 		}
-		uses := func(c copyInfo) bool { return c.UID == string(p.GetUID()) }
-		if uses(v.State.Placement) || slices.ContainsFunc(v.State.Cache, uses) || slices.ContainsFunc(v.State.Quarantine, uses) {
+		uid := string(p.GetUID())
+		n := copyBytes(v, uid, time.Now().Unix(), v.State.Placement.UID == uid)
+		a := p.GetAnnotations()
+		if n > 0 && (a[pathKey(v)] != relative(v) || a[bytesPrefix+v.Name] == fmt.Sprint(n)) {
 			continue
 		}
 		latest, err := s.load(ctx, v.Name)
@@ -298,11 +337,14 @@ func (s store) releaseUnused(ctx context.Context, v *volume) error {
 		if latest.ResourceVersion != v.ResourceVersion {
 			return nil
 		}
-		a := p.GetAnnotations()
-		delete(a, bytesPrefix+v.Name)
-		delete(a, pathKey(v))
+		if n > 0 {
+			a[bytesPrefix+v.Name] = fmt.Sprint(n)
+		} else {
+			delete(a, bytesPrefix+v.Name)
+			delete(a, pathKey(v))
+			p.SetFinalizers(slices.DeleteFunc(p.GetFinalizers(), func(f string) bool { return f == key }))
+		}
 		p.SetAnnotations(a)
-		p.SetFinalizers(slices.DeleteFunc(p.GetFinalizers(), func(f string) bool { return f == key }))
 		if _, err = s.client.Resource(pools).Update(ctx, p, meta.UpdateOptions{}); err != nil {
 			return err
 		}
@@ -311,13 +353,16 @@ func (s store) releaseUnused(ctx context.Context, v *volume) error {
 }
 
 func (s store) attachmentExists(ctx context.Context, v *volume) (bool, error) {
+	return s.hasAttachment(ctx, v.Name, v.State.Placement.Node)
+}
+func (s store) hasAttachment(ctx context.Context, name, node string) (bool, error) {
 	list, err := s.client.Resource(res("storage.k8s.io", "volumeattachments")).List(ctx, meta.ListOptions{})
 	if err != nil {
 		return false, err
 	}
 	for i := range list.Items {
 		a := &list.Items[i]
-		if str(a, "spec", "attacher") == driver && str(a, "spec", "source", "persistentVolumeName") == v.Name && str(a, "spec", "nodeName") == v.State.Placement.Node {
+		if str(a, "spec", "attacher") == driver && str(a, "spec", "source", "persistentVolumeName") == name && str(a, "spec", "nodeName") == node {
 			return true, nil
 		}
 	}
@@ -356,7 +401,8 @@ func (s store) recoverPlacement(ctx context.Context, v *volume) (bool, error) {
 			changed = true
 			continue
 		}
-		blockers = append(blockers, "Pod/"+v.Spec.Namespace+"/"+r.Pod)
+		// Optimistic explicitly accepts a disconnected writer. Retain the
+		// Pod UID for diagnostics, without requiring forced Pod deletion.
 	}
 	api := s.client.Resource(res("storage.k8s.io", "volumeattachments"))
 	list, err := api.List(ctx, meta.ListOptions{})

@@ -35,6 +35,12 @@ func TestAbandonedPreparation(t *testing.T) {
 	if err := s.control(t.Context(), v, 100); err != nil {
 		t.Fatal(err)
 	}
+	if v.State.allows("b") {
+		t.Fatal("missing attachment barrier")
+	}
+	if err := s.control(t.Context(), v, 101); err != nil {
+		t.Fatal(err)
+	}
 	if !v.State.allows("b") || v.State.Backup == "" || v.State.Placement.Epoch != 2 || len(v.State.Cache) != 1 {
 		t.Fatal(v.State)
 	}
@@ -101,18 +107,26 @@ func TestCacheRetirementWhileAttachedElsewhere(t *testing.T) {
 		p.SetAnnotations(map[string]string{pathKey(v): relative(v), bytesPrefix + v.Name: "1"})
 		p.SetFinalizers([]string{group + "/consumer-" + v.Name})
 	}
-	s := server{node: "a", store: testStore(t, v, a, b)}
-	// A previous pass already removed the directory. Resume metadata cleanup.
+	s := server{node: "a", store: testStore(t, v, a, b, capacitySample("a"))}
+	// A missing repository must prevent eviction, including during drain.
 	ctx := t.Context()
-	if _, err := s.evict(ctx, v, 101, func(c copyInfo) error {
-		if c.Node != "a" || c.Epoch != 1 {
-			t.Fatal("wrong cache", c)
-		}
-		return os.ErrNotExist
-	}); err != nil {
+	if _, err := s.evict(ctx, v, 101, func(c copyInfo) error { t.Fatal("deleted without recovery proof"); return os.ErrNotExist }); err != nil {
 		t.Fatal(err)
 	}
-	if len(v.State.Cache) != 0 || !v.State.NeedsRelease {
+	if _, err := s.cacheResults(ctx, v); err != nil {
+		t.Fatal(err)
+	}
+	if len(v.State.Cache) != 1 || !v.State.EvictionBlocked {
+		t.Fatal(v.State)
+	}
+	// Simulate the versioned acknowledgement from a verified deletion.
+	if err := s.reportCache(ctx, v, v.State.Cache[0], true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.cacheResults(ctx, v); err != nil {
+		t.Fatal(err)
+	}
+	if v.State.EvictionBlocked || len(v.State.Cache) != 0 {
 		t.Fatal(v.State)
 	}
 	if err := s.control(ctx, v, 102); err != nil {
@@ -167,7 +181,7 @@ func TestOptimisticCleanupMatchesOnlyRevokedGeneration(t *testing.T) {
 	if _, err := s.get(ctx, va, "unverified"); err != nil {
 		t.Fatal("foreign generation removed", err)
 	}
-	if v.State.allows("b") || !slices.Contains(v.State.Blockers, "Pod/test/writer") {
+	if v.State.allows("b") || len(v.State.StalePods) != 1 || !slices.Contains(v.State.Blockers, "VolumeAttachment/unverified") {
 		t.Fatal(v.State)
 	}
 	if err := s.client.Resource(pods).Namespace("test").Delete(ctx, "writer", meta.DeleteOptions{}); err != nil {

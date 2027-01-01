@@ -139,7 +139,7 @@ func (s *server) ControllerUnpublishVolume(ctx context.Context, r *csi.Controlle
 		return nil, retry(err)
 	}
 	x := &v.State
-	if x.Placement.Node != r.NodeId || x.Phase == "Detached" || x.Phase == "Idle" || x.Phase == "Detaching" {
+	if x.Placement.Node != r.NodeId || x.Phase == "Detached" || x.Phase == "Reserved" || x.Phase == "Idle" || x.Phase == "Detaching" {
 		return done, nil
 	}
 	if x.Lost != 0 || x.Staged || len(x.Mounts) > 0 || x.Phase != "Attached" {

@@ -1,0 +1,67 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {namespace: chomage-portable, name: capacity-reader}
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {namespace: chomage-portable, name: capacity-reader}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: capacity-reader}
+subjects:
+  - {kind: ServiceAccount, namespace: chomage-portable, name: scheduler}
+{{- range $node := .Values.receivers }}
+{{- $name := printf "node-%.20s" (sha256sum $node) }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {namespace: chomage-portable, name: {{ $name }}}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  namespace: chomage-portable
+  name: {{ $name }}
+  labels: {portable.storage.chomage.dev/capacity: "true"}
+  annotations: {portable.storage.chomage.dev/node: {{ $node | quote }}}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {namespace: chomage-portable, name: {{ $name }}-capacity}
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [{{ $name }}]
+    verbs: [get, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {namespace: chomage-portable, name: {{ $name }}-capacity}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $name }}-capacity}
+subjects:
+  - {kind: ServiceAccount, namespace: chomage-portable, name: {{ $name }}}
+{{- range $kind := list "Role" "ClusterRole" }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: {{ $kind }}
+metadata:
+  name: {{ $name }}
+{{- if eq $kind "Role" }}
+  namespace: chomage-portable
+{{- end }}
+rules: []
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: {{ $kind }}Binding
+metadata:
+  name: {{ $name }}
+{{- if eq $kind "Role" }}
+  namespace: chomage-portable
+{{- end }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: {{ $kind }}, name: {{ $name }}}
+subjects:
+  - {kind: ServiceAccount, namespace: chomage-portable, name: {{ $name }}}
+{{- end }}
+{{- end }}

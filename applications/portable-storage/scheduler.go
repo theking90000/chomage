@@ -36,6 +36,7 @@ type plan struct {
 	requests []*volume
 	pools    []object
 	now      int64
+	budget   *budget
 }
 
 func (p *plan) Clone() fw.StateData   { return p } // immutable after PreFilter
@@ -68,17 +69,22 @@ func (s *plugin) PreFilter(ctx context.Context, cs fw.CycleState, pod *core.Pod,
 			return nil, fw.AsStatus(err)
 		}
 		p.pools = list.Items
+		p.budget, err = s.inventory(ctx, p.now)
+		if err != nil {
+			return nil, fw.AsStatus(err)
+		}
 	}
 	cs.Write(pluginName, p)
 	return nil, nil
 }
 func (x state) allows(node string) bool {
-	if x.Lost != 0 || len(x.Blockers) > 0 {
+	if x.Lost != 0 || x.LastNode != "" || len(x.Blockers) > 0 {
 		return false
 	}
 	switch x.Phase {
 	case "Detached":
-		return true
+		// Bound growth without ever discarding a quarantined generation.
+		return len(x.Cache)+len(x.Quarantine) < 128 && x.Receipt == nil
 	case "Reserved", "Attaching", "Attached", "Idle":
 		return x.Placement.Node == node
 	}
@@ -107,15 +113,19 @@ func (p *plan) choose(node string) ([]copyInfo, int64, error) {
 		var best *object
 		rank := -1
 		for _, pool := range candidates {
-			if pool == nil || !eligible(pool, v, node) {
+			if pool == nil || !eligibleAt(pool, v, node, p.now) {
 				continue
 			}
 			if x.Phase != "Detached" && x.Placement.UID != string(pool.GetUID()) {
 				continue
 			}
+			target := copyInfo{Node: node, UID: string(pool.GetUID())}
+			if x.Phase == "Detached" && (p.budget == nil || !p.budget.fits(node, target.UID, p.requests, append(chosen, target), p.now)) {
+				continue
+			}
 			r := 0
 			for _, c := range x.Cache {
-				if c.UID == string(pool.GetUID()) && c.Until > p.now && c.Snapshot == x.Backup {
+				if c.UID == string(pool.GetUID()) && reusable(x, c, p.now) {
 					r = 100
 				}
 			}
@@ -131,7 +141,7 @@ func (p *plan) choose(node string) ([]copyInfo, int64, error) {
 		if a == nil {
 			a = map[string]string{}
 		}
-		a[bytesPrefix+v.Name] = fmt.Sprint(v.Spec.Bytes)
+		a[bytesPrefix+v.Name] = fmt.Sprint(reservedBytes(v, string(best.GetUID()), p.now))
 		best.SetAnnotations(a)
 		chosen = append(chosen, copyInfo{Node: node, Pool: best.GetName(), UID: string(best.GetUID()), Epoch: x.Placement.Epoch + 1})
 		score += int64(rank)
@@ -160,13 +170,18 @@ func (s *plugin) Reserve(ctx context.Context, cs fw.CycleState, pod *core.Pod, n
 	if err != nil {
 		return fw.AsStatus(err)
 	}
+	var check []string
 	for i, old := range p.requests {
 		v := *old
 		x := &v.State
 		x.Conditions = slices.Clone(x.Conditions)
 		if x.Phase == "Detached" {
+
 			x.Phase = "Reserved"
 			x.Placement = targets[i]
+		}
+		if x.Phase == "Reserved" {
+			check = append(check, x.Placement.UID)
 		}
 		x.Reservations = cloneReservations(x.Reservations)
 		x.Reservations[string(pod.UID)] = reservation{pod.Name, time.Now().Unix() + 600}
@@ -177,7 +192,7 @@ func (s *plugin) Reserve(ctx context.Context, cs fw.CycleState, pod *core.Pod, n
 			return fw.AsStatus(err)
 		}
 	}
-	return nil
+	return fw.AsStatus(s.checkCapacity(ctx, node, check))
 }
 func cloneReservations(in map[string]reservation) map[string]reservation {
 	out := map[string]reservation{}
@@ -213,6 +228,7 @@ func (s *plugin) PreBind(ctx context.Context, cs fw.CycleState, pod *core.Pod, n
 	if p == nil {
 		return fw.AsStatus(fmt.Errorf("missing scheduling plan"))
 	}
+	var check []string
 	for _, old := range p.requests {
 		v, err := s.claim(ctx, pod.Namespace, old.Spec.Claim)
 		if err != nil {
@@ -221,9 +237,12 @@ func (s *plugin) PreBind(ctx context.Context, cs fw.CycleState, pod *core.Pod, n
 		if v == nil || v.Name != old.Name || !v.State.allows(node) || v.State.Placement.Node != node || v.State.Reservations[string(pod.UID)].Expires <= time.Now().Unix() {
 			return fw.AsStatus(fmt.Errorf("lost reservation for %s", old.Name))
 		}
+		if v.State.Phase == "Reserved" {
+			check = append(check, v.State.Placement.UID)
+		}
 		if err = s.hold(ctx, v); err != nil {
 			return fw.AsStatus(err)
 		}
 	}
-	return nil
+	return fw.AsStatus(s.checkCapacity(ctx, node, check))
 }

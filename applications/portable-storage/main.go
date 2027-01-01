@@ -42,6 +42,7 @@ func main() {
 	case "controller":
 		csi.RegisterControllerServer(g, s)
 		go s.serveMetrics(ctx)
+		go s.retention(ctx)
 	case "node":
 		if s.node == "" {
 			log.Fatal("missing NODE_NAME")

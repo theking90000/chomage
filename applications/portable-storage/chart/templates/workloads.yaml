@@ -71,6 +71,9 @@ spec:
         - name: driver
           image: {{ $image | quote }}
           args: [controller]
+          env:
+            - name: RECEIVERS
+              value: {{ join "," .Values.receivers | quote }}
           ports:
             - {name: metrics, containerPort: 9808}
           volumeMounts:
@@ -88,20 +91,31 @@ spec:
       volumes:
         - name: socket
           emptyDir: {}
+{{- range $node := .Values.receivers }}
+{{- $name := printf "node-%.20s" (sha256sum $node) }}
 ---
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
   namespace: chomage-portable
-  name: node
+  name: {{ $name }}
+  labels: {app: portable-node}
 spec:
   selector:
-    matchLabels: {app: portable-node}
+    matchLabels: {app: portable-node, receiver: {{ $name }} }
   template:
     metadata:
-      labels: {app: portable-node}
+      labels: {app: portable-node, receiver: {{ $name }} }
     spec:
-      serviceAccountName: node
+      serviceAccountName: {{ $name }}
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchFields:
+                  - key: metadata.name
+                    operator: In
+                    values: [{{ $node | quote }}]
       nodeSelector:
         kubernetes.io/os: linux
       containers:
@@ -120,7 +134,7 @@ spec:
             - {name: pods, mountPath: /var/lib/kubelet/pods, mountPropagation: Bidirectional}
             - {name: pools, mountPath: /var/mnt, mountPropagation: HostToContainer}
         - name: registrar
-          image: {{ .Values.registrar | quote }}
+          image: {{ $.Values.registrar | quote }}
           args: [--csi-address=/csi/csi.sock, --kubelet-registration-path=/var/lib/kubelet/plugins/portable.storage.chomage.dev/csi.sock]
           volumeMounts:
             - {name: socket, mountPath: /csi}
@@ -136,3 +150,4 @@ spec:
           hostPath: {path: /var/lib/kubelet/pods, type: Directory}
         - name: pools
           hostPath: {path: /var/mnt, type: Directory}
+{{- end }}

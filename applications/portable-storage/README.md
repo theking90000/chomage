@@ -26,7 +26,11 @@ independent writers.
   on independent S3-compatible HTTPS storage. Retain its repository ID,
   endpoint, password and access credentials independently of the cluster.
   The controller requests credential delivery to `chomage-portable`.
-  Each node driver can read the repository Secrets in that namespace.
+  The controller grants each receiver read access to the repository
+  Secrets for its placements and retained caches. It grants updates to
+  individual PortableVolumes only while placed on that node. A Secret
+  provides access to its entire repository. Use dedicated repositories
+  across trust boundaries.
 - Use dedicated writable pools labeled for portable workloads. For shared
   pools, upgrade Local Storage to the accompanying version first. Both
   provisioners must check each other's path reservations. Keep the
@@ -42,13 +46,19 @@ one chart per cluster through a Package with chart `portable-storage` and
 the published digest, or build locally from the repository root and use
 an image available on the target nodes.
 
+Set `spec.values.receivers` on the Package to a list of Kubernetes Node
+names. Each receiver gets a separate DaemonSet, service account, RBAC
+grants and capacity ConfigMap. Keep the receiver listed until all its
+placements, caches and pool holds have drained. Replace the sample names
+below with the actual Node names.
+
 ```sh
 docker build -f applications/portable-storage/Dockerfile -t portable:test .
 helm upgrade --install portable-storage applications/portable-storage/chart \
-  --namespace chomage-system --set image=portable:test
+  --namespace chomage-system --set image=portable:test --set 'receivers={node-a,node-b}'
 kubectl -n chomage-portable rollout status deployment/scheduler
 kubectl -n chomage-portable rollout status deployment/controller
-kubectl -n chomage-portable rollout status daemonset/node
+kubectl -n chomage-portable rollout status daemonset -l app=portable-node
 kubectl get nodes -L portable.storage.chomage.dev/enabled
 ```
 
@@ -128,7 +138,13 @@ node without a usable reservation. Recreate such Pods after fixing routing.
 
 Only ReadWriteOnce filesystem claims are supported. Pool accounting
 reserves advertised bytes against reported total capacity using versioned
-pool annotations. Fresh allocations check free blocks locally. There are
+pool annotations. Receivers report free and total blocks every five
+seconds. New allocations require a sample at most 30 seconds old. The
+scheduler groups mounts on the same filesystem per node, counts each
+generation including quarantined data, and checks pending writes against
+free space again during reservation and before binding. Only an exact,
+unexpired cache can offset a new copy. The node rechecks local space.
+There are
 no directory quotas. Leave headroom for caches, snapshots, restore staging
 and unrelated disk usage. The allocator uses a greedy pool choice and
 can reject a multi-volume placement requiring a different combination.
@@ -154,13 +170,19 @@ can reject a multi-volume placement requiring a different combination.
    Pods can join that machine. Incompatible consumers wait in the scheduler.
 6. After unpublish, unstage and controller detach, Idle retains placement
    for the grace period. A quick restart on that node reuses the data.
-   Once idle with no reservations, Detaching blocks new writers. The
+   After the grace period, the controller waits for reservations and
+   the old VolumeAttachment to disappear. Detaching blocks new writers. The
    final snapshot must succeed before the controller record becomes
    Detached. A later scheduling cycle selects a new node and generation.
 7. Clean caches can be reused with Restic verification. Each node removes
    expired caches even while another node owns the active placement.
-   Pool withdrawal accelerates cache eviction. Quarantined copies keep
-   a pool hold until an administrator resolves them.
+   Pool withdrawal accelerates cache eviction. Changing selector labels
+   does not prevent an existing owner from draining. Before deletion
+   the receiver verifies the repository ID and streams the entire current
+   snapshot through Restic. Budget for the read traffic. A failed check
+   preserves the copy and sets `CacheEvictionBlocked`. Quarantined copies
+   keep a pool hold until an administrator resolves them. At 128 retained
+   copies, new placements wait for cleanup.
 
 A keyed queue runs up to four transfers per node, one per volume. Losing
 all reservations before successful publication cancels preparation.
@@ -195,8 +217,13 @@ kubectl -n chomage-portable get backups,restores -l portable.storage.chomage.dev
 Look for phase, reason, duration, snapshot, processed bytes and warnings.
 Retries reuse the same operation record. The PortableVolume snapshot
 pointer determines which completed backup is authoritative.
-Retention forgets superseded tracked snapshots on later
-successful transfers. Schedule repository pruning separately. Interrupted
+A pending result is committed with the placement so the controller can
+finish reporting after a restart. Keep the Backup records as the retention
+index. Deleting a record manually can leave an untracked snapshot.
+The controller checks for expired records every minute. It forgets
+superseded owned snapshots after `backup.retention` and protects current
+recovery points. It retains successful Restore records for seven days and
+failed records for 30 days. Schedule repository pruning separately. Interrupted
 or superseded transfers can leave untracked snapshots. Inspect them before
 manual cleanup. Protect active snapshots from unrelated retention rules.
 
@@ -215,7 +242,10 @@ manual cleanup. Protect active snapshots from unrelated retention rules.
 ### Resolve blocked failover
 
 Inspect `status.recoveryBlockers` and the `RecoveryBlocked` condition on
-the PortableVolume. The controller requests deletion only for a matching
+the PortableVolume. An old Pod UID alone sets `PreviousPodPresent` and
+allows optimistic recovery to proceed. Kubernetes still controls eviction
+and replacement, including StatefulSet identity. The controller requests
+deletion only for a matching
 revoked generation on the old machine. UID and resourceVersion preconditions
 protect replacements. The external attacher still owns its finalizers.
 
@@ -246,8 +276,9 @@ kubectl create -f recovery.json
 ```
 
 Review the manifest before creation. The script needs kubectl, Restic,
-jq and Python 3. It reads the encrypted contract tag, checks the repository
-identity and prints a new record bound to the target PVC UID. It cannot
+jq and Python 3. It checks the encrypted contract, exact byte count,
+filesystem RWO mode, class ownership, binding policy and Ready repository
+identity before printing a record bound to the target PVC UID. It cannot
 replace an existing record with `kubectl create`. Start the new consumer
 only after creation. Confirm its files and a new successful backup before
 retiring the old claim. Never infer ownership from a reused name.
@@ -287,8 +318,8 @@ From the repository root, with Restic 0.18.1 on PATH, run
 ```sh
 go test -count=1 ./applications/portable-storage ./applications/storage
 go vet ./applications/portable-storage ./applications/storage
-helm lint applications/portable-storage/chart --strict --set image=portable:test
-helm template portable-storage applications/portable-storage/chart --include-crds --set image=portable:test
+helm lint applications/portable-storage/chart --strict --set image=portable:test --set 'receivers={node-a,node-b}'
+helm template portable-storage applications/portable-storage/chart --include-crds --set image=portable:test --set 'receivers={node-a,node-b}'
 ```
 
 On a disposable two-node cluster with the class installed, run

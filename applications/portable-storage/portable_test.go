@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -42,11 +43,18 @@ func testVolume() *volume {
 	v.Spec.Policy.Timeout = "10m"
 	return v
 }
+func testBudget() *budget {
+	return &budget{samples: map[string]sample{"a/a": {1, 10 << 30, 10 << 30, 100}, "b/b": {2, 10 << 30, 10 << 30, 100}}}
+}
+func capacitySample(node string) *object {
+	b, _ := json.Marshal(sample{1, 10 << 30, 10 << 30, time.Now().Unix()})
+	return &object{Object: fields{"apiVersion": "v1", "kind": "ConfigMap", "metadata": fields{"name": receiverName(node), "namespace": namespace, "labels": fields{driver + "/capacity": "true"}, "annotations": fields{driver + "/node": node}}, "data": fields{node: string(b)}}}
+}
 func TestEligibilityAndCache(t *testing.T) {
 	v := testVolume()
 	v.State.Backup = strings.Repeat("a", 64)
 	v.State.Cache = []copyInfo{{UID: "b", Snapshot: v.State.Backup, Until: 200}}
-	p := plan{[]*volume{v}, []object{*testPool("a"), *testPool("b")}, 100}
+	p := plan{[]*volume{v}, []object{*testPool("a"), *testPool("b")}, 100, testBudget()}
 	if _, score, e := p.choose("b"); e != nil || score != 100 {
 		t.Fatal(score, e)
 	}
@@ -77,7 +85,7 @@ func TestEligibilityAndCache(t *testing.T) {
 	}
 }
 func TestConcurrentFirstConsumers(t *testing.T) {
-	client := fake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{pools: "StoragePoolList", volumes: "PortableVolumeList"}, testPool("a"), testPool("b"))
+	client := fake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{pools: "StoragePoolList", volumes: "PortableVolumeList", capacities: "ConfigMapList"}, testPool("a"), testPool("b"), capacitySample("a"), capacitySample("b"))
 	pl := plugin{store{client}}
 	ctx := t.Context()
 	var wg sync.WaitGroup
@@ -85,7 +93,7 @@ func TestConcurrentFirstConsumers(t *testing.T) {
 	for _, node := range []string{"a", "b"} {
 		wg.Go(func() {
 			cs := framework.NewCycleState()
-			cs.Write(pluginName, &plan{requests: []*volume{testVolume()}, pools: []object{*testPool(node)}})
+			cs.Write(pluginName, &plan{budget: testBudget(), requests: []*volume{testVolume()}, pools: []object{*testPool(node)}})
 			pod := &core.Pod{ObjectMeta: meta.ObjectMeta{Name: node, UID: types.UID(node)}}
 			if st := pl.Reserve(ctx, cs, pod, node); st.IsSuccess() {
 				winners <- node
@@ -102,7 +110,7 @@ func TestConcurrentFirstConsumers(t *testing.T) {
 	if e != nil || v.State.Placement.Node != winner || len(v.State.Reservations) != 1 {
 		t.Fatal(v, e)
 	}
-	p := plan{requests: []*volume{v}, pools: []object{*testPool("a"), *testPool("b")}}
+	p := plan{budget: testBudget(), requests: []*volume{v}, pools: []object{*testPool("a"), *testPool("b")}}
 	for _, n := range []string{"a", "b"} {
 		if _, _, e = p.choose(n); (e == nil) != (n == winner) {
 			t.Fatalf("retry on %s: %v", n, e)
@@ -145,7 +153,10 @@ func TestCSIRejectsMisplacementAndActiveDetach(t *testing.T) {
 	v := testVolume()
 
 	v.State = state{Phase: "Attached", Staged: true, Placement: copyInfo{Node: "a", UID: "a", Pool: "a", Epoch: 4}}
-	s := server{store: store{fake.NewSimpleDynamicClient(runtime.NewScheme(), testPool("a"))}}
+	p := testPool("a")
+	p.SetAnnotations(map[string]string{pathKey(v): relative(v)})
+	p.SetFinalizers([]string{group + "/consumer-" + v.Name})
+	s := server{store: store{fake.NewSimpleDynamicClient(runtime.NewScheme(), p)}}
 	ctx := context.Background()
 
 	if err := s.save(ctx, v); err != nil {
@@ -189,7 +200,21 @@ func TestResticRoundTrip(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	id, err := r.backup(ctx, src, testVolume())
+	if r.verify(ctx) == nil {
+		t.Fatal("wrong repository accepted")
+	}
+	cfg, e := r.run(ctx, "", "cat", "config")
+	if e != nil {
+		t.Fatal(e)
+	}
+	var pin struct{ ID string }
+	if e = json.Unmarshal(cfg, &pin); e != nil {
+		t.Fatal(e)
+	}
+	r.pin = pin.ID
+	v := testVolume()
+	v.Spec.RepositoryID = r.pin
+	id, err := r.backup(ctx, src, v)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,8 +235,27 @@ func TestResticRoundTrip(t *testing.T) {
 	if _, e = os.Stat(dst + "/obsolete"); !os.IsNotExist(e) {
 		t.Fatal("stale cache entry survived")
 	}
-	if r.verify(ctx) == nil {
-		t.Fatal("wrong repository accepted")
+	if e = r.proveReadable(ctx, id); e != nil {
+		t.Fatal(e)
+	}
+	v.State.Backup = id
+	if r.forget(ctx, v, id) == nil {
+		t.Fatal("forgot authoritative snapshot")
+	}
+	v.State.Backup = ""
+	v.Spec.UID = "another"
+	if r.forget(ctx, v, id) == nil {
+		t.Fatal("forgot foreign snapshot")
+	}
+	v.Spec.UID = "aaa"
+	if e = r.forget(ctx, v, id); e != nil {
+		t.Fatal(e)
+	}
+	if e = r.forget(ctx, v, id); e != nil {
+		t.Fatal(e)
+	}
+	if e = r.proveReadable(ctx, id); e == nil {
+		t.Fatal("missing snapshot accepted")
 	}
 	if r.restore(ctx, dst, "latest") == nil {
 		t.Fatal("unverified restore")

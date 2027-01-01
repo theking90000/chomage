@@ -149,16 +149,11 @@ func (s *server) directory(ctx context.Context, v *volume, c copyInfo, create bo
 	if err != nil {
 		return "", err
 	}
-	if c.Node != s.node || str(p, "spec", "machine") != s.node || string(p.GetUID()) != c.UID || p.GetAnnotations()[pathKey(v)] != relative(v) || !slices.Contains(p.GetFinalizers(), group+"/consumer-"+v.Name) {
-		return "", errors.New("pool hold missing")
+	root, err := existingRoot(p, v, c, s.node)
+	if err != nil {
+		return "", err
 	}
-	root := str(p, "status", "mountPath")
-	if !eligible(p, v, s.node) && p.GetDeletionTimestamp() == nil {
-		return "", errors.New("pool is unavailable")
-	}
-	if filepath.Dir(root) != "/var/mnt" {
-		return "", errors.New("unexpected pool root")
-	}
+
 	ok, err := mounted(root)
 	if err != nil || !ok {
 		return "", errors.New("pool filesystem not mounted")
@@ -214,6 +209,7 @@ func (s *server) prepare(ctx context.Context, v *volume, dir string, now int64, 
 		}
 		old, e := s.directory(ctx, v, c, false)
 		if e == nil {
+			reused = true
 			if err = unix.Rename(old, dir); err != nil {
 				return err
 			}
@@ -221,7 +217,6 @@ func (s *server) prepare(ctx context.Context, v *volume, dir string, now int64, 
 			return e
 		}
 		x.Cache = slices.Delete(x.Cache, i, i+1)
-		reused = true
 		break
 	}
 	if !reused && !restoreFits(dir, v.Spec.Bytes) {
@@ -276,6 +271,9 @@ func (s *server) work(ctx context.Context, v *volume, now int64) error {
 	default:
 		return nil
 	}
+	if x.Receipt != nil {
+		return nil
+	}
 	err = s.observedTransfer(ctx, v, now)
 	if err != nil && !apierrors.IsConflict(err) {
 		// Re-read before reporting. Never publish partially prepared state.
@@ -287,7 +285,7 @@ func (s *server) work(ctx context.Context, v *volume, now int64) error {
 	}
 	return err
 }
-func (s *server) transfer(ctx context.Context, v *volume, now int64, report *restic.Report) error {
+func (s *server) transfer(ctx context.Context, v *volume, now int64, report *restic.Report, op *operation) error {
 	x := &v.State
 	dir, err := s.directory(ctx, v, x.Placement, x.Phase == "Attaching")
 	if err != nil {
@@ -298,6 +296,9 @@ func (s *server) transfer(ctx context.Context, v *volume, now int64, report *res
 			return err
 		}
 		x.Phase = "Attached"
+		if op != nil {
+			x.Receipt = op.result(*report)
+		}
 		x.Reason = ""
 		return s.save(ctx, v)
 	}
@@ -314,10 +315,8 @@ func (s *server) transfer(ctx context.Context, v *volume, now int64, report *res
 		return err
 	}
 	now = time.Now().Unix()
-	if x.History == nil {
-		x.History = map[string]int64{}
-	}
-	x.History[id] = now
+
+	x.Receipt = op.result(*report)
 	x.Backup = id
 	x.Completed = now
 	x.Reason = ""
@@ -331,30 +330,22 @@ func (s *server) transfer(ctx context.Context, v *volume, now int64, report *res
 	if err = s.save(ctx, v); err != nil {
 		return err
 	}
-	// Publishing the snapshot succeeded. A later retention problem must
-	// not misreport the authoritative recovery point as a failed transfer.
-	if err = s.expire(ctx, v, r, now); err != nil {
-		report.Retention = &restic.RetentionResult{Phase: "Failed", Reason: "RetentionFailed"}
-		log.Printf("retention %s: %v", v.Name, err)
-	}
 	return nil
 }
-func (s store) expire(ctx context.Context, v *volume, r repository, now int64) error {
-	for id, t := range v.State.History {
-		if id == v.State.Backup || !digest.MatchString(id) || now-t < seconds(v.Spec.Policy.Backup.Retention) {
-			continue
-		}
-		// Only forget explicitly tracked, superseded snapshots. Never use a
-		// repository-wide retention selector on a shared BackupRepository.
-		if _, err := r.run(ctx, "", "forget", id); err != nil {
-			return err
-		}
-		fresh, err := s.load(ctx, v.Name)
-		if err != nil {
-			return err
-		}
-		delete(fresh.State.History, id)
-		return s.save(ctx, fresh)
+
+func (r repository) proveReadable(ctx context.Context, id string) error {
+	if !digest.MatchString(id) {
+		return errors.New("missing snapshot")
+	}
+	if err := r.verify(ctx); err != nil {
+		return err
+	}
+	// Stream the full tree to a discard sink. A metadata-only check cannot
+	// detect an unreadable data pack. No file names or bytes enter logs.
+	cmd := exec.CommandContext(ctx, "restic", "--no-cache", "--retry-lock=30s", "dump", id, "/")
+	cmd.Env = r.env
+	if err := cmd.Run(); err != nil {
+		return errors.New("snapshot unreadable")
 	}
 	return nil
 }
@@ -363,7 +354,7 @@ func (s store) expire(ctx context.Context, v *volume, r repository, now int64) e
 // succeeds and the versioned cache update is visible to the controller.
 func (s *server) evict(ctx context.Context, v *volume, now int64, remove func(copyInfo) error) (bool, error) {
 	x := &v.State
-	for i, c := range x.Cache {
+	for _, c := range x.Cache {
 		if c.Node != s.node || (c.Epoch >= x.Placement.Epoch && x.Phase != "Detached") || !digest.MatchString(x.Backup) {
 			continue
 		}
@@ -374,15 +365,53 @@ func (s *server) evict(ctx context.Context, v *volume, now int64, remove func(co
 				continue
 			}
 		}
+		if e := s.checkEviction(ctx, v); e != nil {
+			if !x.EvictionBlocked {
+				return true, s.reportCache(ctx, v, c, false)
+			}
+			continue
+		}
 		err := remove(c)
 		if err != nil && !os.IsNotExist(err) {
 			log.Printf("cache cleanup %s generation %d: %v", v.Name, c.Epoch, err)
 			continue
 		}
-		x.Cache = slices.Delete(x.Cache, i, i+1)
-		x.NeedsRelease = true
-		return true, s.save(ctx, v)
+		return true, s.reportCache(ctx, v, c, true)
 	}
 
 	return false, nil
+}
+
+// A label selects new allocations only. A consumer that already owns
+// the path must be able to back up and drain after a label change.
+func existingRoot(p *object, v *volume, c copyInfo, node string) (string, error) {
+	if c.Node != node || str(p, "spec", "machine") != node || string(p.GetUID()) != c.UID || p.GetAnnotations()[pathKey(v)] != relative(v) || !slices.Contains(p.GetFinalizers(), group+"/consumer-"+v.Name) {
+		return "", errors.New("pool hold missing")
+	}
+	if !ready(p) && p.GetDeletionTimestamp() == nil {
+		return "", errors.New("pool unavailable")
+	}
+	root := str(p, "status", "mountPath")
+	if filepath.Dir(root) != "/var/mnt" || filepath.Clean(root) != root {
+		return "", errors.New("invalid mount path")
+	}
+	return root, nil
+}
+
+func (s *server) checkEviction(ctx context.Context, v *volume) error {
+	repo, err := s.repository(ctx, v)
+	if err != nil {
+		return err
+	}
+	if err = repo.proveReadable(ctx, v.State.Backup); err != nil {
+		return err
+	}
+	fresh, err := s.load(ctx, v.Name)
+	if err != nil {
+		return err
+	}
+	if fresh.ResourceVersion != v.ResourceVersion {
+		return errors.New("volume changed during verification")
+	}
+	return nil
 }
