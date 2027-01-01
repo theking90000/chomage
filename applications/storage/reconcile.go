@@ -10,6 +10,7 @@ import (
 
 	"github.com/theking90000/chomage/applications/storage/config"
 	"github.com/theking90000/chomage/base"
+	poolpath "github.com/theking90000/chomage/packages/storagepool/reservation"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	quantity "k8s.io/apimachinery/pkg/api/resource"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -172,15 +173,13 @@ func (c reconciler) provision(ctx context.Context, pvc, sc *object, pvs map[stri
 	// Reservations also cover competing requests before a PV exists.
 	fullPath := path.Join(t.root, relative)
 	for name, pv := range pvs {
-		if usesPool(pv, t.pool) && config.Overlap(field(pv, "spec", "local", "path"), fullPath) {
+		if usesPool(pv, t.pool) && poolpath.Overlap(field(pv, "spec", "local", "path"), fullPath) {
 			return blocked("Directory overlaps PV/" + name)
 		}
 	}
 	annotations := t.pool.GetAnnotations()
-	for k, v := range annotations {
-		if strings.HasPrefix(k, reservation) && k != reservation+id && config.Overlap(v, relative) {
-			return blocked("Directory overlaps " + strings.TrimPrefix(k, reservation))
-		}
+	if key := poolpath.Conflict(annotations, reservation+id, relative); key != "" {
+		return blocked("Directory overlaps " + strings.TrimPrefix(key, reservation))
 	}
 	if held, ok := annotations[reservation+id]; ok && held != relative {
 		return blocked("Directory changed after reservation. Recreate the claim.")
@@ -268,7 +267,7 @@ func (c reconciler) cleanup(ctx context.Context, p *object, id string, waiting b
 		root := field(p, "status", "mountPath")
 		dir := p.GetAnnotations()[reservation+id]
 		other := field(pv, "spec", "local", "path")
-		if !path.IsAbs(root) || !config.ValidPath(dir) || !path.IsAbs(other) || config.Overlap(path.Join(root, dir), path.Clean(other)) {
+		if !path.IsAbs(root) || !config.ValidPath(dir) || !path.IsAbs(other) || poolpath.Overlap(path.Join(root, dir), path.Clean(other)) {
 			return blocked("Check conflicting PV/" + name + " before releasing the pool")
 		}
 		if waiting && p.GetDeletionTimestamp() == nil {

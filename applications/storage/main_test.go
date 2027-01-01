@@ -12,6 +12,7 @@ import (
 	"github.com/theking90000/chomage/packages/compose"
 	"github.com/theking90000/chomage/packages/resources"
 	"github.com/theking90000/chomage/packages/resources/server"
+	poolpath "github.com/theking90000/chomage/packages/storagepool/reservation"
 	batch "k8s.io/api/batch/v1"
 	core "k8s.io/api/core/v1"
 	storage "k8s.io/api/storage/v1"
@@ -493,5 +494,18 @@ func TestPoolWithdrawalDuringWorkerRecovery(t *testing.T) {
 		if a.Matches("patch", "storagepools") && !drained && !strings.Contains(string(a.(ktesting.PatchAction).GetPatch()), provisioner+"/consumer-one") {
 			t.Fatal("released pool before worker deletion")
 		}
+	}
+}
+
+func TestForeignPoolReservation(t *testing.T) {
+	f := setup(t)
+	p := f.read(pools, "data")
+	key := poolpath.Prefix("archive.storage.chomage.dev") + "one"
+	p.SetAnnotations(map[string]string{key: "archive/photos"})
+	f.save(pools, p)
+	f.claim("one", "archive")
+	f.settle()
+	if f.read(jobs, "pvc-one") != nil || f.read(pools, "data").GetAnnotations()[key] != "archive/photos" {
+		t.Fatal("foreign reservation was reused or released")
 	}
 }

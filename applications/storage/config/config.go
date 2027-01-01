@@ -17,7 +17,3 @@ func ValidPath(s string) bool {
 	}
 	return true
 }
-
-func Overlap(a, b string) bool {
-	return a == b || strings.HasPrefix(a, b+"/") || strings.HasPrefix(b, a+"/")
-}
