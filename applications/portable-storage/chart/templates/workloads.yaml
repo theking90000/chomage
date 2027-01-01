@@ -65,6 +65,9 @@ spec:
   template:
     metadata:
       labels: {app: portable-controller}
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9808"
     spec:
       serviceAccountName: controller
       containers:
