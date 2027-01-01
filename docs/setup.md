@@ -65,6 +65,8 @@ Run these from the repository root with no pending Git changes.
 | Declare a [StoragePool](resources/storage.chomage.dev/storage-pool.md) on system storage or an existing partition | `chomage storage pool add` |
 | Declare the [Storage application](applications/storage/README.md) | `chomage add storage` |
 | Create [LocalStorageClass](applications/storage/local-storage-class.md) on a writable pool | `chomage storage class add` |
+| Install [Portable Storage](applications/portable-storage/README.md) | `chomage add portable-storage` |
+| Create a [PortableStorageClass](applications/portable-storage/portable-storage-class.md) | `chomage storage portable-class add` |
 | Install [Remote Storage](applications/remote-storage/README.md), connect an [RcloneRemote](applications/remote-storage/rclone-remote.md) and publish a [RemoteStorageClass](applications/remote-storage/remote-storage-class.md) | `chomage add remote-storage` |
 | Encrypt a file of up to 128 KiB and save it in Git | `chomage credential add` |
 | Protect new credentials with a separate passphrase | `chomage identity create` |

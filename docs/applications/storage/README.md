@@ -6,7 +6,7 @@ Kubernetes schedules each workload on the machine that holds its data.
 
 ## Choose a storage class
 
-| | LocalStorage | PortableStorage ([proposed](https://github.com/theking90000/chomage/pull/165)) | [RemoteStorage](../remote-storage/README.md) |
+| | LocalStorage | [PortableStorage](../portable-storage/README.md) | [RemoteStorage](../remote-storage/README.md) |
 | --- | --- | --- | --- |
 | Data location | One machine | Local disk with Restic recovery | Remote provider |
 | Backing resource | `StoragePool` | `StoragePool` | `RcloneRemote` |

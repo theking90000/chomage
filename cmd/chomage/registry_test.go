@@ -13,7 +13,7 @@ func testRegistry(t *testing.T) string {
 	t.Helper()
 	t.Setenv("DOCKER_CONFIG", t.TempDir())
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != "HEAD" || r.URL.Path != "/v2/charts/remote-storage/manifests/main" && r.URL.Path != "/v2/charts/storage/manifests/main" && r.URL.Path != "/v2/charts/backup/manifests/main" && r.URL.Path != "/v2/charts/git-watch/manifests/main" && r.URL.Path != "/v2/charts/ingress/manifests/main" && r.URL.Path != "/v2/charts/metrics-server/manifests/main" && r.URL.Path != "/v2/charts/certs/manifests/main" && r.URL.Path != "/v2/charts/dns/manifests/main" && r.URL.Path != "/v2/charts/edge/manifests/main" && r.URL.Path != "/v2/charts/auto-updater/manifests/main" && r.URL.Path != "/v2/charts/git-editor/manifests/main" && r.URL.Path != "/v2/charts/operator/manifests/main" {
+		if r.Method != "HEAD" || r.URL.Path != "/v2/charts/remote-storage/manifests/main" && r.URL.Path != "/v2/charts/portable-storage/manifests/main" && r.URL.Path != "/v2/charts/storage/manifests/main" && r.URL.Path != "/v2/charts/backup/manifests/main" && r.URL.Path != "/v2/charts/git-watch/manifests/main" && r.URL.Path != "/v2/charts/ingress/manifests/main" && r.URL.Path != "/v2/charts/metrics-server/manifests/main" && r.URL.Path != "/v2/charts/certs/manifests/main" && r.URL.Path != "/v2/charts/dns/manifests/main" && r.URL.Path != "/v2/charts/edge/manifests/main" && r.URL.Path != "/v2/charts/auto-updater/manifests/main" && r.URL.Path != "/v2/charts/git-editor/manifests/main" && r.URL.Path != "/v2/charts/operator/manifests/main" {
 			http.NotFound(w, r)
 			return
 		}
