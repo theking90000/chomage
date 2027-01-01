@@ -88,6 +88,7 @@ spec:
                 source: {type: string}
                 reason: {type: string}
                 activeBackup: {type: string}
+                lastHandledRequestAt: {type: string}
                 lastScheduleTime: {type: string, format: date-time}
                 nextScheduleTime: {type: string, format: date-time}
                 lastSuccessfulTime: {type: string, format: date-time}
