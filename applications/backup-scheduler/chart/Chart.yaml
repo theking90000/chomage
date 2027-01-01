@@ -1,0 +1,4 @@
+apiVersion: v2
+name: backup-scheduler
+description: Schedule filesystem backups from BackupPolicy resources
+version: 0.1.0
