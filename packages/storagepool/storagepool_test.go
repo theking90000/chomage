@@ -184,7 +184,7 @@ func testPoolLifecycle(t *testing.T, system bool) {
 		if (err != nil) != (reason == "ObservationFailed") || h.writes != writes || len(conditions) != 1 || conditions[0].(fields)["reason"] != reason {
 			t.Fatalf("want %s, writes=%d, error=%v, status=%v", reason, h.writes, err, o.Object["status"])
 		}
-		if (field(o, "status", "mountPath") == "/var/mnt/media") != (reason == "Mounted") {
+		if (field(o, "status", "mountPath") == "/var/mnt/media") != (reason == "Mounted" || reason == "PoolInUse") {
 			t.Fatal(o)
 		}
 	}

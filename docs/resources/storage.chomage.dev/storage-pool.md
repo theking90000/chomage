@@ -122,12 +122,27 @@ across system pools or interpret them as free space.
 Readiness records the last observation. Stop consumers before disconnecting a
 drive. Status alone cannot protect in-flight writes against physical removal.
 
+## Share a pool between provisioners
+
+Consumers reserve a pool-relative directory with an annotation named
+`<owner>/path-<id>`. The owner is `storage.chomage.dev` or a subdomain
+of it. Each provisioner uses its own owner and removes only its own keys.
+The [reservation package](../../../packages/storagepool/reservation/paths.go)
+checks every owner's reservations for equal, parent and child paths.
+An unrelated annotation or a sibling directory does not conflict.
+
+Read the pool again after any version conflict. Write the path reservation
+and consumer finalizer together before preparing data. Release both only
+after the directory is no longer in use.
+
 ## Remove a pool
 
 Before using the mount, each consumer must add its own
 `storage.chomage.dev/consumer-<UID>` finalizer to the pool. Once deletion
 starts, Kubernetes rejects new finalizers. The operator reports `PoolInUse`
-and keeps the mount until every consumer releases its finalizer. Let the
+and keeps the mount and its path until every consumer releases its
+finalizer. During this drain, the path supports cleanup and does not
+indicate readiness for new allocations. Let the
 consumer controllers finish cleanup before stopping them.
 
 Stop consumers, then remove the StoragePool declaration while the original

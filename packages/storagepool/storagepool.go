@@ -188,6 +188,11 @@ func (v *observation) status(obj *u.Unstructured) map[string]any {
 	if v.reason == "ObservationFailed" {
 		ready = "Unknown"
 	}
+	// The immutable pool name determines the drain path even after a
+	// controller restart. PoolInUse is not evidence that the disk is mounted.
+	if v.reason == "PoolInUse" {
+		result["mountPath"] = v.volume.MountPath()
+	}
 	if v.reason == "Mounted" {
 		ready = "True"
 		result["mountPath"] = v.volume.MountPath()
