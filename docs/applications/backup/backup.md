@@ -9,11 +9,16 @@ apiVersion: backup.chomage.dev/v1
 kind: Backup
 metadata:
   name: library-001
-  namespace: photos
+  namespace: backups
 spec:
   repository: primary
+  sourceNamespace: photos
   source: library-disk
 ```
+
+This example creates the Backup in `backups` and reads `photos/library-disk`.
+The Job, Pod and worker Secrets live in `photos`. Check the Backup status in
+`backups`. Omit `sourceNamespace` when the PVC and Backup share a namespace.
 
 ## Spec
 
@@ -24,7 +29,8 @@ The specification is immutable. Resource names can be up to 253 characters.
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `repository` | string | Required name of the cluster-wide BackupRepository. |
-| `source` | string | Required PVC name in the Backup namespace. |
+| `source` | string | Required PVC name for a filesystem backup. |
+| `sourceNamespace` | string | Optional PVC namespace. Defaults to the Backup namespace. Requires `source`. |
 
 ## Source requirements
 
@@ -156,6 +162,7 @@ Paths below are relative to `spec`. Required fields inside optional objects appl
 | `externalVolume.handle` | string | Required · min length `1` · max length `1024` |
 | `repository` | string | Required · max length `253` · pattern `^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$` |
 | `source` | string | Required for PVC transfers · max length `253` · pattern `^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$` |
+| `sourceNamespace` | string | Optional with `source` · max length `63` · pattern `^[a-z0-9]([-a-z0-9]*[a-z0-9])?$` |
 | `tags` | string[] | Optional · max items `32` · item pattern `^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,62}$` |
 | `exclude` | string[] | Optional · max items `64` · item minLength `1` · item maxLength `256` |
 | `excludeIfPresent` | string[] | Optional · max items `16` · item minLength `1` · item maxLength `128` |
