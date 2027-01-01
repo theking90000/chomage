@@ -74,10 +74,20 @@ spec:
         - name: driver
           image: {{ $image | quote }}
           args: [controller]
+{{- if .Values.namespaceRouting }}
+          env:
+            - {name: POD_ROUTING, value: "true"}
+{{- end }}
           ports:
+{{- if .Values.namespaceRouting }}
+            - {name: routing, containerPort: 8443}
+{{- end }}
             - {name: metrics, containerPort: 9808}
           volumeMounts:
             - {name: socket, mountPath: /csi}
+{{- if .Values.namespaceRouting }}
+            - {name: routing, mountPath: /routing, readOnly: true}
+{{- end }}
         - name: provisioner
           image: {{ .Values.provisioner | quote }}
           args: [--csi-address=/csi/csi.sock, --extra-create-metadata, --timeout=60s]
@@ -91,6 +101,10 @@ spec:
       volumes:
         - name: socket
           emptyDir: {}
+{{- if .Values.namespaceRouting }}
+        - name: routing
+          secret: {secretName: portable-routing}
+{{- end }}
 ---
 apiVersion: apps/v1
 kind: DaemonSet

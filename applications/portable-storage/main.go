@@ -42,6 +42,9 @@ func main() {
 	case "controller":
 		csi.RegisterControllerServer(g, s)
 		go s.serveMetrics(ctx)
+		if os.Getenv("POD_ROUTING") == "true" {
+			go s.serveRouting(ctx)
+		}
 		go s.retention(ctx)
 	case "node":
 		if s.node == "" {

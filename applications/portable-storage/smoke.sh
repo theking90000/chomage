@@ -26,7 +26,6 @@ apiVersion: v1
 kind: Pod
 metadata: {name: $1}
 spec:
-  schedulerName: portable
   nodeSelector:
     kubernetes.io/hostname: "$host"
   containers:
@@ -38,6 +37,7 @@ spec:
     - name: data
       persistentVolumeClaim: {claimName: data}
 YAML
+  test "$(k get pod "$1" -o jsonpath='{.spec.schedulerName}')" = portable
 }
 pod first "$2"
 pod second "$2"
