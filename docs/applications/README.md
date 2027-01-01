@@ -25,6 +25,8 @@ to Kubernetes Services through Envoy.
 
 [Storage](storage/README.md) provisions local PVs for scheduled claims.
 
+[Remote Storage](remote-storage/README.md) mounts existing directories or gives each claim a separate path through rclone.
+
 [Backup](backup/README.md) saves a filesystem PVC to a Restic repository
 and restores a selected snapshot into an empty PVC.
 

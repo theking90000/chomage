@@ -18,6 +18,8 @@ Each resource describes one part of your installation. Use the same name to refe
 [Storage](../applications/storage/README.md) publishes local persistent volumes.
 
 - [LocalStorageClass](../applications/storage/local-storage-class.md) offers a StoragePool through a Kubernetes StorageClass.
+- [RcloneRemote](../applications/remote-storage/rclone-remote.md) requests the rclone configuration for a named remote.
+- [RemoteStorageClass](../applications/remote-storage/remote-storage-class.md) publishes a shared or per-claim path through CSI.
 
 [Backup](../applications/backup/README.md) provides a cluster-wide repository and two namespaced operations.
 

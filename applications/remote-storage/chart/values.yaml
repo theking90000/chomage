@@ -1,0 +1,6 @@
+image: ""
+csi:
+  driver: ghcr.io/veloxpack/csi-driver-rclone:v0.5.1@sha256:5262a32f897fef82b70d07c0593816f2309a573af82901146aeb00328184a519
+  provisioner: registry.k8s.io/sig-storage/csi-provisioner:v6.2.0@sha256:6be9f63ca4caa6c46aae55aa372500949d8a21473d72f819da1f746076b32d4e
+  registrar: registry.k8s.io/sig-storage/csi-node-driver-registrar:v2.16.0@sha256:ab482308a4921e28a6df09a16ab99a457e9af9641ff44fb1be1a690d07ce8b70
+  liveness: registry.k8s.io/sig-storage/livenessprobe:v2.18.0@sha256:c4cc074199c045dd73ab85f28897e2a32f4d6f38ffdba4f3b13b8007ccbd3570
