@@ -20,6 +20,7 @@ Applications extend a cluster independently. Installing [DNS](dns/README.md), fo
 | [Portable Storage](portable-storage/README.md) | Recover a local volume on another machine | Uses Backup to restore a snapshot on an eligible storage pool. |
 | [Remote Storage](remote-storage/README.md) | Mount directories from an external provider | Uses rclone to access remote files. |
 | [Backup](backup/README.md) | Back up a filesystem claim and restore a snapshot to a new claim | Stores Restic snapshots on S3-compatible storage. |
+| [Backup Scheduler](backup-scheduler/README.md) | Schedule recurring PVC backups | Creates Backup requests and tracks their results. |
 
 ## Automation and metrics
 

@@ -18,6 +18,7 @@ Install the corresponding [application](../applications/README.md) to use its re
 | `storage.chomage.dev` | [Portable Storage](../applications/portable-storage/README.md) | [PortableStorageClass](../applications/portable-storage/portable-storage-class.md), [PortableVolume](../applications/portable-storage/portable-volume.md) |
 | `storage.chomage.dev` | [Remote Storage](../applications/remote-storage/README.md) | [RcloneRemote](../applications/remote-storage/rclone-remote.md), [RemoteStorageClass](../applications/remote-storage/remote-storage-class.md) |
 | `backup.chomage.dev` | [Backup](../applications/backup/README.md) | [BackupRepository](../applications/backup/backup-repository.md), [Backup](../applications/backup/backup.md), [Restore](../applications/backup/restore.md) |
+| `backup.chomage.dev` | [Backup Scheduler](../applications/backup-scheduler/README.md) | [BackupPolicy](../applications/backup-scheduler/backup-policy.md) |
 
 ## API groups
 

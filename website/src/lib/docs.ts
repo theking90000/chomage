@@ -50,6 +50,7 @@ const groups = {
     application("portable-storage"),
     application("remote-storage"),
     application("backup"),
+    application("backup-scheduler"),
     application("git-watch"),
     "docs/applications/git-editor.md",
     "docs/applications/auto-updater.md",

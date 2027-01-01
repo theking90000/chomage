@@ -3,7 +3,7 @@
 Connect a [BackupRepository](backup-repository.md), then create one
 [Backup](backup.md) per recovery point and one [Restore](restore.md)
 per recovery attempt.
-Each ordinary PVC request runs once. For recurring snapshots, your automation must create a new Backup name each time. Retention determines what to keep. This version supports Restic
+Each ordinary PVC request runs once. For recurring snapshots, use [Backup Scheduler](../backup-scheduler/README.md). Retention determines what to keep. This version supports Restic
 repositories on S3-compatible storage over HTTPS and filesystem volumes.
 
 Before sharing credentials, [configure the cluster identity and operator](../../init-example.md#sync-from-git).
@@ -29,13 +29,19 @@ spec:
 
 The helper can also connect a repository in the same commit. For upgrades from PV-based requests, finish outstanding operations before switching to PVC names. Replaying a PV name can select unrelated data.
 
+Before setting `spec.sourceNamespace`, upgrade the controller, its ClusterRole
+and the [Backup CRD](../../../applications/backup/chart/crds/backups.yaml).
+Helm skips existing CRDs on upgrade. An older installation can ignore the
+field and select a same-named PVC in the Backup namespace.
+
 ### Trust and permissions
 
 Use this version in a trusted cluster. There is no per-repository access
 policy. The controller can read PVCs and Secrets, list Pods,
 create Secrets, and create and delete Jobs across namespaces.
 A user who can submit Backup or
-Restore requests can select any repository. Users able to read Secrets or
+Restore requests can select any repository. Anyone who can create a Backup
+can also select a PVC in any namespace. Users able to read Secrets or
 run Pods in a participating namespace may access the repository credentials
 and all of its snapshots. Restrict write access to the three resources.
 
@@ -141,7 +147,7 @@ repository credentials to recover the full ID.
 
 ## Restore into an empty claim
 
-Create an unused, empty filesystem PVC in the same namespace. Keep other
+Create an unused, empty filesystem PVC in the Restore namespace. Keep other
 workloads away until restore finishes. Replace the example ID with the
 64-character ID of a successful backup.
 

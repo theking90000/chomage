@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"reflect"
+	"slices"
 	"syscall"
 	"time"
 
@@ -88,11 +89,11 @@ func (c reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 		}
 		for i := range list.Items {
 			o := &list.Items[i]
-			if o.GetDeletionTimestamp() != nil {
+			if o.GetDeletionTimestamp() != nil && (r != backups || !slices.Contains(o.GetFinalizers(), workerFinalizer)) {
 				continue
 			}
 			// Repository probes run beside the controller. PVC Jobs must run
-			// in the namespace of the request and its claim.
+			// in the namespace of the claim.
 			scoped := c
 			if r != repos {
 				scoped.namespace = o.GetNamespace()
@@ -107,6 +108,8 @@ func (c reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 	return compose.Merge(results...), errors.Join(failures...)
 }
 
+const workerFinalizer = "backup.chomage.dev/worker-cleanup"
+
 func (c reconciler) sync(ctx context.Context, r resource, o *object) (base.Result, error) {
 	// External executors own their transfers and status. Only a PVC
 	// request authorizes this controller to create a worker Job.
@@ -115,14 +118,39 @@ func (c reconciler) sync(ctx context.Context, r resource, o *object) (base.Resul
 	}
 	old, _, _ := u.NestedMap(o.Object, "status")
 	terminal := old["phase"] == "Succeeded" || old["phase"] == "Failed"
-	if r != repos && terminal && old["jobName"] != nil && old["cleanup"] != "Complete" {
+	request := c.api(r)
+	cleanup := terminal && old["jobName"] != nil && old["cleanup"] != "Complete"
+	if ns := field(o, "spec", "sourceNamespace"); r == backups && ns != "" && ns != o.GetNamespace() {
+		c.namespace = ns
+		// Kubernetes cannot garbage-collect a Job across namespaces. Register
+		// cleanup before creation, even if the first status write never succeeds.
+		finalizers := o.GetFinalizers()
+		deleting := o.GetDeletionTimestamp() != nil
+		if deleting {
+			done, err := c.removeWorker(ctx, o, backupJobName(o))
+			if err != nil || !done {
+				return base.Result{State: base.Pending}, err
+			}
+		}
+		need := !deleting && (!terminal || cleanup)
+		if need != slices.Contains(finalizers, workerFinalizer) {
+			if need {
+				o.SetFinalizers(append(finalizers, workerFinalizer))
+			} else {
+				o.SetFinalizers(slices.DeleteFunc(finalizers, func(f string) bool { return f == workerFinalizer }))
+			}
+			_, err := request.Update(ctx, o, meta.UpdateOptions{})
+			return base.Result{State: base.Pending}, err
+		}
+	}
+	if r != repos && cleanup {
 		done, err := c.removeWorker(ctx, o, field(o, "status", "jobName"))
 		if err != nil || !done {
 			return base.Result{State: base.Pending}, err
 		}
 		old["cleanup"] = "Complete"
 		o.Object["status"] = old
-		_, err = c.api(r).UpdateStatus(ctx, o, meta.UpdateOptions{})
+		_, err = request.UpdateStatus(ctx, o, meta.UpdateOptions{})
 		return base.Result{State: base.Pending}, err
 	}
 	next, err := c.observe(ctx, r, o, old)
@@ -138,7 +166,7 @@ func (c reconciler) sync(ctx context.Context, r resource, o *object) (base.Resul
 	}
 	if !reflect.DeepEqual(old, next) {
 		o.Object["status"] = next
-		_, err = c.api(r).UpdateStatus(ctx, o, meta.UpdateOptions{})
+		_, err = request.UpdateStatus(ctx, o, meta.UpdateOptions{})
 		// Persist failure before stopping the worker so a restart cannot
 		// recreate the Job against a different claim.
 		if err == nil && r == backups && (reason == "SourceChanged" || reason == "SourceApprovalConflict") {

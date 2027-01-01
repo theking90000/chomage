@@ -19,6 +19,7 @@ order. Independent work can move ahead in parallel.
 ## 3. Run applications that need persistent data
 
 - [x] **[Backup](../docs/applications/backup/README.md)** — Save Restic snapshots of filesystem claims and restore them into empty claims.
+- [x] **[Backup Scheduler](../docs/applications/backup-scheduler/README.md)** — Schedule PVC backups and track recent results.
 - [x] **[Local Storage](../docs/applications/storage/README.md)** — Provision volumes on a specific machine from a storage pool.
 - [x] **[Portable Storage](../docs/applications/portable-storage/README.md)** — Recover a volume on another eligible machine from a verified Restic snapshot.
 - [x] **[Remote Storage](../docs/applications/remote-storage/README.md)** — Mount shared or per-claim directories through rclone.
