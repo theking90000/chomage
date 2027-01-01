@@ -1,0 +1,7 @@
+apiVersion: v2
+name: grafana
+description: Persistent Grafana with optional Chomage SSO
+version: 0.1.0
+appVersion: "13.4.1"
+sources:
+  - https://github.com/grafana/grafana

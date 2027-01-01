@@ -1,0 +1,81 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: grafana
+  namespace: chomage-grafana
+spec:
+  selector: {app.kubernetes.io/name: grafana}
+  ports: [{name: http, port: 3000}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: grafana
+  namespace: chomage-grafana
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app.kubernetes.io/name: grafana}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: grafana}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 472
+        fsGroup: 472
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: grafana
+          image: grafana/grafana:13.4.1@sha256:5733544633c2af3000acf7cb689848aaa9a87f8562d15e3f27b3f0f1341263a7
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: ["ALL"]}
+          readinessProbe:
+            httpGet: {path: /api/health, port: 3000}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/grafana}
+          {{- if .Values.ingress.enabled }}
+          envFrom:
+            - prefix: OIDC_
+              secretRef: {name: grafana-oidc, optional: true}
+          command: [/bin/sh, -ec]
+          args:
+            - |
+              if [ -n "$OIDC_client_id" ]; then
+                export GF_AUTH_GENERIC_OAUTH_CLIENT_ID="$OIDC_client_id"
+                export GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET="${OIDC_client_secret:?}"
+                export GF_AUTH_GENERIC_OAUTH_AUTH_URL="${OIDC_authorization_url:?}"
+                export GF_AUTH_GENERIC_OAUTH_TOKEN_URL="${OIDC_token_url:?}"
+                export GF_AUTH_GENERIC_OAUTH_API_URL="${OIDC_userinfo_url:?}"
+                export GF_AUTH_GENERIC_OAUTH_JWK_SET_URL="${OIDC_jwks_url:?}"
+                export GF_AUTH_GENERIC_OAUTH_ENABLED=true
+              fi
+              exec /run.sh
+          {{- end }}
+          env:
+            - name: GF_SECURITY_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: grafana-security, key: admin-password}
+            - name: GF_SECURITY_SECRET_KEY
+              valueFrom:
+                secretKeyRef: {name: grafana-security, key: secret-key}
+            {{- if .Values.ingress.enabled }}
+            - {name: GF_SERVER_ROOT_URL, value: {{ printf "https://%s/" (trim .Values.ingress.domain) | quote }}}
+            - {name: GF_SECURITY_COOKIE_SECURE, value: "true"}
+            - {name: GF_AUTH_GENERIC_OAUTH_NAME, value: SSO}
+            - {name: GF_AUTH_GENERIC_OAUTH_SCOPES, value: "openid profile email"}
+            - {name: GF_AUTH_GENERIC_OAUTH_VALIDATE_ID_TOKEN, value: "true"}
+            - {name: GF_AUTH_GENERIC_OAUTH_ROLE_ATTRIBUTE_STRICT, value: "true"}
+            - name: GF_AUTH_GENERIC_OAUTH_ROLE_ATTRIBUTE_PATH
+              value: >-
+                type(permissions) == 'array' &&
+                (contains(permissions, 'admin') && 'Admin' ||
+                contains(permissions, 'write') && 'Editor' ||
+                contains(permissions, 'read') && 'Viewer') || ''
+            {{- end }}
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: grafana-data}

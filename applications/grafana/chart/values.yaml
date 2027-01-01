@@ -1,0 +1,6 @@
+# Required filesystem StorageClass for the 5 GiB SQLite volume.
+storageClassName: ""
+ingress:
+  enabled: false
+  edge: internet
+  domain: ""

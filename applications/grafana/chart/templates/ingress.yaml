@@ -1,0 +1,33 @@
+{{- if .Values.ingress.enabled }}
+{{- $domain := required "set ingress.domain" (trim .Values.ingress.domain) }}
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: grafana
+  namespace: chomage-grafana
+spec:
+  parentRefs:
+    - group: edge.chomage.dev
+      kind: Edge
+      name: {{ required "set ingress.edge" .Values.ingress.edge | quote }}
+  hostnames: [{{ $domain | quote }}]
+  rules:
+    - backendRefs:
+        - name: grafana
+          port: 3000
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana
+  namespace: chomage-grafana
+  labels:
+    sso.chomage.dev/client: "true"
+data:
+  client.yaml: |
+    version: v1
+    displayName: Grafana
+    redirectUris: [{{ printf "https://%s/login/generic_oauth" $domain | quote }}]
+    permissions: [{name: read}, {name: write}, {name: admin}]
+    secretName: grafana-oidc
+{{- end }}

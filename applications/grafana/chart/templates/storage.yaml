@@ -1,0 +1,41 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: chomage-grafana
+  annotations:
+    helm.sh/resource-policy: keep
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: grafana-data
+  namespace: chomage-grafana
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: {{ required "set storageClassName" (trim .Values.storageClassName) | quote }}
+  resources:
+    requests:
+      storage: 5Gi
+---
+{{- /* Keep the encryption key and initial password with the database across upgrades. */}}
+{{- $secret := lookup "v1" "Secret" "chomage-grafana" "grafana-security" }}
+{{- if and (not $secret) (lookup "v1" "PersistentVolumeClaim" "chomage-grafana" "grafana-data") }}
+{{- fail "restore grafana-security before reusing grafana-data" }}
+{{- end }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: grafana-security
+  namespace: chomage-grafana
+  annotations:
+    helm.sh/resource-policy: keep
+data:
+{{- if $secret }}
+  admin-password: {{ required "missing admin-password" (index $secret.data "admin-password") | quote }}
+  secret-key: {{ required "missing secret-key" (index $secret.data "secret-key") | quote }}
+{{- else }}
+  admin-password: {{ randAlphaNum 32 | b64enc | quote }}
+  secret-key: {{ randAlphaNum 48 | b64enc | quote }}
+{{- end }}
