@@ -63,17 +63,7 @@ the new occupant may inherit access until the operator updates Talos.
 
 ## Apply and verify
 
-Save the first example as `policy.yaml`. Check the selected nodes before
-applying it. Inspect the generated rules for this policy by owner UID.
-
-```sh
-kubectl get nodes -l scraper=true -o wide
-kubectl apply -f policy.yaml
-uid=$(kubectl get firewallpolicy kubelet-scrape -o jsonpath='{.metadata.uid}')
-kubectl get firewallrules -o json | jq --arg uid "$uid" '
-  .items[] | select(any(.metadata.ownerReferences[]?; .uid == $uid))
-  | {machine: .spec.machine, sources: .spec.sources, generation: .metadata.generation, status}'
-```
+Check which nodes match the selector before publishing.
 
 Check for one rule per destination with `status.ready: true` and
 `status.observedGeneration` equal to its generation. Verify connectivity
@@ -92,3 +82,19 @@ name gets a new rule because its UID changed. The previous rule remains
 bound to the original hardware until cleanup succeeds. Replacing hardware
 under the same Node UID leaves the original rule blocked. See
 [machine identity and removal](firewall-rule.md#machine-identity-and-removal).
+
+## FirewallPolicy field reference
+
+`networking.chomage.dev/v1` · Cluster scope · `firewallpolicies`
+
+Paths below are relative to `spec`. Required fields inside optional objects apply when the object is present.
+
+| Field | Type | Presence and constraints |
+| --- | --- | --- |
+| `nodeSelector` | map | Required · max keys `1` |
+| `protocol` | string | Required · `tcp`, `udp` |
+| `ports` | integer[] | Required · min items `1` · max items `256` · item minimum `1` · item maximum `65535` |
+| `sources` | object[] | Required · min items `1` · max items `256` |
+| `sources[].namespace` | string | Optional · max length `63` · pattern `^[a-z0-9]([-a-z0-9]*[a-z0-9])?$` |
+| `sources[].podSelector` | map | Optional · min keys `1` · max keys `1` |
+| `sources[].nodeSelector` | map | Optional · min keys `1` · max keys `1` |

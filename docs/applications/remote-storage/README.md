@@ -4,7 +4,24 @@ Mount media, archives and other files through [Veloxpack CSI](https://github.com
 Applications use ordinary filesystem PVCs. [Compare storage options](../storage/README.md#choose-a-storage-class)
 before choosing where to keep application state.
 
-## Install
+## Installation
+
+```sh
+chomage add remote-storage
+```
+
+Use the [official repository and chart digest](../README.md#declare-a-package-in-yaml) for the YAML alternative.
+
+```yaml package
+apiVersion: packages.chomage.dev/v1
+kind: Package
+metadata:
+  name: remote-storage
+spec:
+  repositoryRef: {name: official}
+  chart: remote-storage
+  digest: "sha256:<64 hexadecimal characters>"
+```
 
 Install once per cluster. The chart includes the controller, both CRDs,
 the CSI provisioner and a privileged Linux node plugin. Check FUSE support
@@ -12,11 +29,9 @@ on each node, kubelet mount propagation under `/var/lib/kubelet` and network
 access to the provider. Remove any competing installation of the same CSI
 driver before installing this chart, after migrating its users.
 
-Run one command from your infrastructure checkout.
+The optional image overrides under `spec.values.csi` are `driver`, `provisioner`, `registrar` and `liveness`. Keep the published versions together for compatibility.
 
-```sh
-chomage add remote-storage
-```
+## Connect a remote
 
 1. On first use, select the chart repository and tag. The CLI pins the
    digest in Package/remote-storage. Choose **Configure remote storage now?**
@@ -33,22 +48,11 @@ chomage add remote-storage
 4. Create [RemoteStorageClass/media](remote-storage-class.md) with base
    path `bucket/media`, policy `Shared` and the default cache mode. You
    can also stop after declaring a new remote and add its class later.
-5. Review the declarations together. Confirm once to make one local Git
-   commit. Cancelling leaves the checkout unchanged.
+5. Review the declarations together. Confirm once to make one local Git commit.
 
-Run `chomage doctor`, review the commit and push your branch to Flux.
 To add another class, repeat `chomage add remote-storage`. The wizard
 skips the installed package. Reuse `cloud` and choose `archives`,
 `bucket/archives` and `PerClaim` for separate directories.
-
-Check the installation.
-
-```sh
-kubectl -n chomage-remote-storage rollout status deployment/csi-rclone-controller
-kubectl -n chomage-remote-storage rollout status daemonset/csi-rclone-node
-kubectl wait --for=condition=Ready rcloneremote/cloud remotestorageclass/media
-kubectl get storageclass media -o yaml
-```
 
 ## Mount a shared folder
 
@@ -73,9 +77,7 @@ spec:
 
 The requested size participates in binding. Provider quotas still apply.
 For a reader, set `readOnly: true` on the Pod's PVC volume and mount.
-A bound PVC confirms provisioning. Start a Pod and read a known file to
-verify credentials and the actual path. Check `kubectl describe pod` for
-mount failures and the node plugin logs on the affected node.
+A bound PVC confirms provisioning. Start a Pod and read a known file to verify credentials and the actual path.
 
 ## What readers can observe
 

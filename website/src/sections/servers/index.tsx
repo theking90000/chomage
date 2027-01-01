@@ -85,15 +85,11 @@ function Requirements() {
         <div>
           <div className="requirementsInner">
             <p>
-              Describe a physical server or a virtual machine.{" "}
+              Automatic installation requires a Debian 13 KVM guest.{" "}
               <strong>Back up your files first.</strong> Installing Talos erases
               the system disk.
             </p>
-            <Link
-              prefetch={false}
-              className="more"
-              href="/docs/resources/talos.chomage.dev/talos-enrollment"
-            >
+            <Link prefetch={false} className="more" href="/docs/machines">
               Setup guide <Icon name="out" />
             </Link>
           </div>

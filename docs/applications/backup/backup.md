@@ -1,7 +1,7 @@
 # Backup CRD
 
 A Backup requests one Restic snapshot of a filesystem PersistentVolumeClaim (PVC). After
-[installing Backup](README.md#install), select a cluster-wide
+[installing Backup](README.md#installation), select a cluster-wide
 [BackupRepository](backup-repository.md) and a PVC.
 
 ```yaml
@@ -16,6 +16,8 @@ spec:
 ```
 
 ## Spec
+
+For an ordinary filesystem claim, supply `source`. Exactly one of `source` and `externalVolume` is required. The latter is for an external driver such as [Portable Storage](../portable-storage/README.md). Its `driver` identifies the executor and `handle` identifies the volume. The driver owns the transfer and status. Declaring an external volume alone starts no PVC worker.
 
 The specification is immutable. Resource names can be up to 253 characters.
 
@@ -54,13 +56,8 @@ a consistent application export when related files must agree.
 
 ## Verify the snapshot
 
-```sh
-kubectl -n photos get backups.backup.chomage.dev library-001 -o yaml
-```
-
 For `Pending`, check `status.reason`. Verify repository readiness and volume binding.
-While `Running`, [follow the
-Job logs](README.md#follow-progress).
+See [operation results](README.md#read-the-result) for completion and cleanup.
 
 Use the full `status.snapshot` ID for a [Restore](restore.md) only after
 `status.phase` reaches `Succeeded`. Restic exit code 3 produces
@@ -145,3 +142,54 @@ if the tagging report was lost.
 Check `status.retention.phase`, `reason` and the optional `exitCode`.
 A failed forget leaves `status.phase: Succeeded` and the snapshot ID intact.
 An absent retention report gives no confirmation that cleanup ran.
+
+## Backup field reference
+
+`backup.chomage.dev/v1` · Namespaced scope · `backups`
+
+Paths below are relative to `spec`. Required fields inside optional objects apply when the object is present.
+
+| Field | Type | Presence and constraints |
+| --- | --- | --- |
+| `externalVolume` | object | Required when `source` is absent |
+| `externalVolume.driver` | string | Required · max length `253` · pattern `^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$` |
+| `externalVolume.handle` | string | Required · min length `1` · max length `1024` |
+| `repository` | string | Required · max length `253` · pattern `^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$` |
+| `source` | string | Required for PVC transfers · max length `253` · pattern `^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$` |
+| `tags` | string[] | Optional · max items `32` · item pattern `^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,62}$` |
+| `exclude` | string[] | Optional · max items `64` · item minLength `1` · item maxLength `256` |
+| `excludeIfPresent` | string[] | Optional · max items `16` · item minLength `1` · item maxLength `128` |
+| `excludeCaches` | boolean | Optional |
+| `retention` | object | Optional · min keys `1` |
+| `retention.last` | integer | Optional · min `1` · format `int32` |
+| `retention.hourly` | integer | Optional · min `1` · format `int32` |
+| `retention.daily` | integer | Optional · min `1` · format `int32` |
+| `retention.weekly` | integer | Optional · min `1` · format `int32` |
+| `retention.monthly` | integer | Optional · min `1` · format `int32` |
+| `retention.yearly` | integer | Optional · min `1` · format `int32` |
+| `retention.within` | string | Optional · min length `2` · pattern `^([1-9][0-9]{0,3}y)?([1-9][0-9]{0,3}m)?([1-9][0-9]{0,3}d)?([1-9][0-9]{0,3}h)?$` |
+
+Reported fields under `status`.
+
+| Field | Type | Constraints |
+| --- | --- | --- |
+| `retention` | object | — |
+| `retention.phase` | string | `Succeeded`, `Failed` |
+| `retention.reason` | string | — |
+| `retention.exitCode` | integer | — |
+| `phase` | string | — |
+| `reason` | string | — |
+| `jobName` | string | — |
+| `jobUID` | string | — |
+| `podName` | string | — |
+| `startedAt` | string | format `date-time` |
+| `completedAt` | string | format `date-time` |
+| `durationSeconds` | integer | format `int64` |
+| `exitCode` | integer | — |
+| `resticExitCode` | integer | — |
+| `warnings` | string[] | — |
+| `snapshot` | string | — |
+| `bytesProcessed` | integer | format `int64` |
+| `filesProcessed` | integer | format `int64` |
+| `bytesAdded` | integer | format `int64` |
+| `cleanup` | string | — |

@@ -10,7 +10,7 @@ export function Updates() {
   return (
     <section id="updates" aria-labelledby="release-title">
       <div className="wrap">
-        <Kicker number="07">Distributions</Kicker>
+        <Kicker number="07">Reconciliation</Kicker>
         <h2 id="release-title">
           One system. <em>Two roles.</em>
         </h2>

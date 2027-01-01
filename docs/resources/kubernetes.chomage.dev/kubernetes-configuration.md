@@ -17,13 +17,15 @@ spec:
 
 ## spec
 
+`kubernetes.chomage.dev/v1` · Cluster scope · `kubernetesconfigurations`
+
 | Field | Type | Contract |
 | --- | --- | --- |
-| `version` | `string` | Required. Talos-compatible Kubernetes release in `major.minor.patch` form. |
-| `podSubnets` | `string[]` | Required. One or two pod CIDRs, primary family first. |
-| `serviceSubnets` | `string[]` | Required. Service CIDRs matching the number and family order of `podSubnets`. |
-| `credentials` | `string` | Required. [Credential](../credentials.chomage.dev/credential.md) name for Kubernetes CA pairs, service account signing key, bootstrap token and encryption key. |
-| `allowSchedulingOnControlPlanes` | `boolean` | Defaults to `true`. Setting `false` applies the standard control-plane `NoSchedule` taint. |
+| `allowSchedulingOnControlPlanes` | boolean | Setting `false` applies the standard control-plane `NoSchedule` taint. Optional · default `true` |
+| `version` | string | Talos-compatible Kubernetes release in `major.minor.patch` form. Required · pattern `^[0-9]+\.[0-9]+\.[0-9]+$` |
+| `podSubnets` | string[] | One or two pod CIDRs, primary family first. Required · min items `1` · max items `2` · item minLength `1` · item maxLength `43` |
+| `serviceSubnets` | string[] | Service CIDRs matching the number and family order of `podSubnets`. Required · min items `1` · max items `2` · item minLength `1` · item maxLength `43` |
+| `credentials` | string | [Credential](../credentials.chomage.dev/credential.md) name for Kubernetes CA pairs, service account signing key, bootstrap token and encryption key. Required · min length `1` · max length `253` |
 
 ## Network constraints
 
@@ -53,11 +55,6 @@ the updated `chomage-k8s` against the cluster repository to apply the
 setting to installed machines. Upgrading the operator alone leaves the
 Talos configuration unchanged.
 
-```sh
-kubectl get csr --field-selector=spec.signerName=kubernetes.io/kubelet-serving
-kubectl get nodes -o wide
-```
-
 If a request stays pending, compare the authenticated node name and
 requested addresses with the live Node and the cluster's
 [TalosEnrollment](../talos.chomage.dev/talos-enrollment.md).
@@ -68,8 +65,6 @@ may include the machine name as its only DNS name. Missing or ambiguous
 declarations leave the request pending. Keep the operator and inventory
 available for renewals. Without the operator, arrange separate approval.
 
-Restrict writes to the cluster inventory. The operator reads live
-declarations, and removing a file from Git alone leaves the corresponding
-cluster resource in place. Retire obsolete declarations in the cluster too.
+Restrict writes to the cluster inventory. The operator reads live declarations. [Flux pruning](../git.chomage.dev/git-sync.md#removing-resources) can remove managed objects. Check for obsolete declarations published outside that inventory.
 
 [API definition](../../../packages/kubernetes/crds/kubernetesconfigurations.yaml)

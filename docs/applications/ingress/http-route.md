@@ -23,7 +23,7 @@ spec:
 ```
 
 Keep the route in the Service namespace. The Edge is cluster-scoped, so
-omit `parentRefs[].namespace`. If you omit `group` and `kind`, Gateway API
+omit `parentRefs[].namespace` and `sectionName`. The optional parent `port` selects the HTTP listener (default 80). TCP 443 is reserved for HTTPS. The [host port restrictions](README.md#listener-conflicts) also apply. If you omit `group` and `kind`, Gateway API
 defaults to a Gateway and Chomage ignores the route. See the
 [Gateway migration guide](gateway.md) for older manifests.
 
@@ -56,6 +56,12 @@ If a backend cannot be resolved, its share of traffic receives HTTP 500.
 Other backends keep their weights and unrelated paths continue routing.
 Use Service `internalTrafficPolicy: Local` to restrict forwarding to ready
 endpoints on the receiving node. Schedule the workload independently.
+
+## Shared hostnames
+
+The oldest valid claim sets the Edge, HTTP port, DNS and HTTPS policy. Incompatible claims fail with `HostnameConflict` for the whole route. A missing Edge retains its claim. For compatible routes, exact paths take precedence over longer non-root prefixes, then regular expressions and the root fallback. Method, header and query specificity break ties before creation time, namespace, name and rule order.
+
+An identical match belongs to one winner. A route that loses every match reports `MatchConflict`. Other matches on a partially overlapping route remain active.
 
 ## HTTPRoute filters
 
@@ -128,7 +134,7 @@ backendRefs:
 
 ## Check the route
 
-Run `kubectl -n apps get httproute web -o yaml` and inspect
+Inspect
 `status.parents` for `ingress.chomage.dev/controller`.
 
 | Condition | What to check when false |
@@ -140,10 +146,9 @@ Run `kubectl -n apps get httproute web -o yaml` and inspect
 | `TLSReady` | Inspect the [Certificate](../certs/certificate.md), Secret and any cross-namespace permissions. |
 
 If the controller has no entry in `status.parents`, check the parent group
-and kind first. Inspect the controller logs with
-`kubectl -n chomage-ingress logs deployment/ingress`. For example,
+and kind first. For example,
 `HTTPRoute apps/web Accepted=NoMatchingParent` means the controller
-could not find the referenced Edge. Check `kubectl get edges.edge.chomage.dev`.
+could not find the referenced Edge.
 An ignored legacy Gateway parent gets a separate warning and does not
 block reconciliation.
 

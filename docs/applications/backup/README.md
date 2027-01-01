@@ -3,50 +3,31 @@
 Connect a [BackupRepository](backup-repository.md), then create one
 [Backup](backup.md) per recovery point and one [Restore](restore.md)
 per recovery attempt.
-Each operation runs a Kubernetes Job. This version supports Restic
+Each ordinary PVC request runs once. For recurring snapshots, your automation must create a new Backup name each time. Retention determines what to keep. This version supports Restic
 repositories on S3-compatible storage over HTTPS and filesystem volumes.
 
-## Install
+Before sharing credentials, [configure the cluster identity and operator](../../init-example.md#sync-from-git).
 
-**Upgrade from PV sources** — stop submitting requests and let the old
-controller finish all backups and temporary claim cleanup. Check that no
-Backup still has the `backup.chomage.dev/temporary-claim` finalizer.
-Update the CRD and controller, then create new requests using PVC names.
-Do not replay old PV manifests. The same string may select unrelated data.
+## Installation
 
-Run `chomage add backup` in your infrastructure checkout. On the first run,
-select the chart repository and tag. The CLI resolves the chart digest
-and prepares a [Package](../../resources/packages.chomage.dev/package.md).
-The published chart pins the worker and controller image.
+```sh
+chomage add backup
+```
 
-Choose whether to [connect a repository](#connect-a-repository) in the same
-commit. Answer **no** to install only the Package. Either way, review the
-proposed declarations and confirm the local commit. Run `chomage doctor`,
-review `git show` and push the commit.
+Use the [official repository and chart digest](../README.md#declare-a-package-in-yaml) for the YAML alternative.
 
-```yaml
+```yaml package
 apiVersion: packages.chomage.dev/v1
 kind: Package
 metadata:
   name: backup
 spec:
-  repositoryRef:
-    name: official
+  repositoryRef: {name: official}
   chart: backup
-  digest: sha256:1111111111111111111111111111111111111111111111111111111111111111
+  digest: "sha256:<64 hexadecimal characters>"
 ```
 
-The digest above is an example. Keep the one resolved by the CLI.
-After pushing, wait for the controller to start.
-
-```sh
-kubectl -n chomage-system rollout status deployment/backup
-```
-
-One controller in `chomage-system` serves all namespaces. Declare a
-cluster-wide BackupRepository once. Submit a Backup in the source PVC’s namespace and a
-Restore in the destination PVC’s namespace. The controller creates the Job and requests credential
-delivery there automatically. No namespace-specific installation is needed.
+The helper can also connect a repository in the same commit. For upgrades from PV-based requests, finish outstanding operations before switching to PVC names. Replaying a PV name can select unrelated data.
 
 ### Trust and permissions
 
@@ -57,11 +38,6 @@ A user who can submit Backup or
 Restore requests can select any repository. Users able to read Secrets or
 run Pods in a participating namespace may access the repository credentials
 and all of its snapshots. Restrict write access to the three resources.
-
-Workers run without a service account token. Filesystem workers use root
-and DAC_OVERRIDE to read private files. Restore also uses CHOWN and FOWNER.
-Kubernetes scheduling, storage access modes and Pod security rules still
-apply.
 
 ## Connect a repository
 
@@ -137,17 +113,11 @@ spec:
     name: backup-primary
 ```
 
-The controller requests the `repository` key of an owned Secret using
-`credentials.chomage.dev/repository`. An internal Job verifies access to
-the repository after credential delivery and again when the Secret in
-`chomage-system` changes. Wait for the [Ready condition](backup-repository.md#verify-access)
-before submitting a Backup or Restore.
-
-```sh
-kubectl wait --for=condition=Ready backuprepositories.backup.chomage.dev/primary --timeout=2m
-```
+Wait for the [repository's Ready condition](backup-repository.md#verify-access) before requesting a backup or restore.
 
 ## Take a backup
+
+The example requires a bound filesystem claim named `library-disk` in `photos`. Pause writes or use an application-consistent export before publishing if files must agree. The copy reads live files.
 
 ```yaml
 apiVersion: backup.chomage.dev/v1
@@ -160,16 +130,9 @@ spec:
   source: library-disk
 ```
 
-Use the PVC name from the `NAME` column of `kubectl -n photos get pvc`.
 Backup [requires a bound filesystem claim](backup.md#source-requirements)
-and mounts it read-only. This is a live file copy. Pause writers
-or use an application-consistent export when files must agree with one
-another. Kubernetes applies the PV's node affinity. An existing writer or
+and mounts it read-only. Kubernetes applies the PV's node affinity. An existing writer or
 a restrictive access mode may prevent mounting.
-
-```sh
-kubectl -n photos get backups.backup.chomage.dev library-001 -o yaml
-```
 
 Wait for `status.phase: Succeeded` and save the full `status.snapshot`.
 Restic tags the snapshot with `backup-<Backup UID>`. If cluster state is
@@ -196,32 +159,17 @@ spec:
 
 The controller waits while another active Pod references the destination.
 The worker rejects any directory entry, including `lost+found`, before
-running Restic with verification and overwrite disabled. These checks do
+running Restic with verification enabled and overwriting disabled. These checks do
 not lock the PVC against a concurrent writer. A failed restore can leave
 partial files. Inspect them and retry with a fresh empty claim.
 
-## Follow progress
+## Rebuild from Git
 
-Once the Job starts, follow the worker's JSON logs. For a restore, substitute
-`restores.backup.chomage.dev` and the Restore name in the first command.
-
-```sh
-job=$(kubectl -n photos get backups.backup.chomage.dev library-001 -o jsonpath='{.status.jobName}')
-kubectl -n photos logs -f "job/$job" -c restic
-```
-
-The worker emits one line every 10 seconds until Restic finishes. Short
-operations may finish before the first line. During quiet periods the worker
-repeats the last known counters. Before the first sample, only the operation,
-event and elapsed time are available.
-
-```json
-{"event":"progress","operation":"Backup","elapsedSeconds":10,"percentage":42,"bytesProcessed":42000,"bytesTotal":100000,"filesProcessed":12,"filesTotal":30,"remainingSeconds":14}
-```
-
-Totals and estimates can change as Restic discovers files. A progress value
-of 100% can precede verification. Check the resource status for the final
-outcome.
+1. Prepare a recovery branch before enabling synchronization on a replacement cluster. Omit old Backup and Restore requests, active workloads and automated scheduling. A recreated request runs again even if it succeeded on the previous cluster.
+2. Recover the encrypted credentials and the original [repository ID](backup-repository.md#preserve-the-identity-across-cluster-loss). Disable initialization. Verify that the current generation has a True Ready condition and the expected repository ID.
+3. With the preserved Restic credentials and repository URL, use `restic snapshots --json --tag chomage-volume=photos/library-disk`. Check the time, source and request tag before selecting the full ID. Reused claim names can share a history.
+4. Provision a separate empty destination. If the filesystem root includes `lost+found`, use a class that provides an empty subdirectory, such as a [new local directory](../storage/local-storage-class.md#request-a-new-directory). Repeating the same filesystem provisioning can reproduce the problem.
+5. Publish only the new Restore request for that destination. Confirm [successful recovery](restore.md#verify-recovery), snapshot ID, counts and cleanup. Check the restored contents before pointing the workload at the new claim and resuming writes. Preserve the old data until you have verified the application.
 
 ## Read the result
 

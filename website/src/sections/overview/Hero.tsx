@@ -78,8 +78,8 @@ export function Hero() {
             Your stack, <span>in sync.</span>
           </h1>
           <p>
-            Describe your infrastructure. Chomage agents keep your machines,
-            networks and clusters in sync.
+            Describe your infrastructure. Chomage keeps your machines, networks
+            and clusters in sync.
           </p>
           <div className="actions row">
             <a className="btn" href="#cluster">

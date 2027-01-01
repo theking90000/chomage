@@ -42,3 +42,31 @@ The spec is immutable. Create a new class to change the policy for future
 claims. Check `status.ready` for publication. Pool and repository health
 are checked separately. See the [PVC and Pod example](README.md#request-storage)
 and [API definition](../../../applications/portable-storage/chart/crds/portablestorageclasses.yaml).
+
+## PortableStorageClass field reference
+
+`storage.chomage.dev/v1` · Cluster scope · `portablestorageclasses`
+
+Paths below are relative to `spec`. Required fields inside optional objects apply when the object is present.
+
+| Field | Type | Presence and constraints |
+| --- | --- | --- |
+| `poolSelector` | object | Required |
+| `poolSelector.matchLabels` | map | Required · min keys `1` |
+| `backup` | object | Required |
+| `backup.repository` | string | Required · max length `253` · pattern `^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$` |
+| `backup.interval` | string | Optional · default `1h` · pattern `^[1-9][0-9]{0,3}[smhd]$` |
+| `backup.retention` | string | Optional · default `30d` · pattern `^[1-9][0-9]{0,3}[smhd]$` |
+| `reattachPolicy` | string | Optional · `Strict`, `Optimistic` · default `Strict` |
+| `failureTimeout` | string | Optional · default `10m` · pattern `^[1-9][0-9]{0,3}[smhd]$` |
+| `detachDelay` | string | Optional · default `5m` · pattern `^[0-9]{1,4}[smhd]$` |
+| `cache` | object | Optional · default `{}` |
+| `cache.retention` | string | Optional · default `72h` · pattern `^[0-9]{1,4}[smhd]$` |
+| `reclaimPolicy` | string | Optional · `Retain` · default `Retain` |
+
+Reported fields under `status`.
+
+| Field | Type | Constraints |
+| --- | --- | --- |
+| `reason` | string | — |
+| `ready` | boolean | — |

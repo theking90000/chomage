@@ -1,12 +1,10 @@
 import { test, expect } from "@playwright/test";
 
-test("follow the system guide to a distribution and its setup", async ({
-  page,
-}) => {
+test("follow reconciliation to package management", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("link", { name: "Read the docs" }).click();
   const article = page.locator("article");
-  await article.getByRole("link", { name: "Distributions" }).click();
+  await article.getByRole("link", { name: "Reconciliation" }).click();
   await expect(page).toHaveURL(/\/docs\/distributions$/);
   await expect(article).toContainText("chomage-k8s");
   await expect(article).toContainText("chomage-operator");
@@ -164,6 +162,9 @@ test("open Ingress and find its CRDs and migration guides in navigation and sear
     ["Gateway CRD migration", "gateway"],
     ["HTTPRoute CRD", "http-route"],
     ["ReferenceGrant CRD", "reference-grant"],
+    ["TCPRoute CRD", "tcp-route"],
+    ["TLSRoute CRD", "tls-route"],
+    ["UDPRoute CRD", "udp-route"],
   ]) {
     const url = "/docs/applications/ingress/" + slug;
     await expect(
@@ -178,4 +179,19 @@ test("open Ingress and find its CRDs and migration guides in navigation and sear
     ).toHaveAttribute("href", url);
     await dialog.getByRole("button", { name: "Close" }).click();
   }
+});
+
+test("expand a Package beside the CLI and find the application API", async ({
+  page,
+}) => {
+  await page.goto("/docs/applications/git-watch");
+  const article = page.locator("article");
+  await expect(article).toContainText("chomage add git-watch");
+  const declaration = article.locator("details");
+  await expect(declaration.locator("pre")).toBeHidden();
+  await declaration.locator("summary").click();
+  await expect(declaration.locator("pre")).toContainText("chart: git-watch");
+  await article.getByRole("link", { name: "GitWatch", exact: true }).click();
+  await expect(page).toHaveURL(/git-watch\/git-watch$/);
+  await expect(article).toContainText("ingress.domain");
 });

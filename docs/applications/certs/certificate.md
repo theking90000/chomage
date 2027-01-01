@@ -33,12 +33,6 @@ editor identifies resources by API version, kind and name.
 
 ## Verify
 
-```sh
-kubectl -n production get certificates.certs.chomage.dev website -o yaml
-kubectl -n production describe certificates.cert-manager.io website
-kubectl -n production get secret website-tls
-```
-
 Look for `status.reason: Ready`, a current `status.observedGeneration`
 and the expiry in `status.notAfter`. Certs omits the expiry until cert-manager
 reports a Ready condition for the current generation of its Certificate.
@@ -60,3 +54,23 @@ its owned cert-manager Certificate. Secret retention follows cert-manager's
 owner reference configuration.
 
 [API definition](../../../applications/certs/chart/templates/certificates.yaml)
+
+## Certificate field reference
+
+`certs.chomage.dev/v1` · Namespaced scope · `certificates`
+
+Paths below are relative to `spec`. Required fields inside optional objects apply when the object is present.
+
+| Field | Type | Presence and constraints |
+| --- | --- | --- |
+| `secretName` | string | Required · max length `253` · pattern `^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$` |
+| `dnsNames` | string[] | Required · min items `1` · max items `100` · item maxLength `239` · item pattern `^(\*\.)?[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?(\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)*$` |
+
+Reported fields under `status`.
+
+| Field | Type | Constraints |
+| --- | --- | --- |
+| `observedGeneration` | integer | format `int64` |
+| `reason` | string | — |
+| `issuerReason` | string | — |
+| `notAfter` | string | format `date-time` |

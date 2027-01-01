@@ -31,12 +31,14 @@ spec:
 
 ## spec
 
+`talos.chomage.dev/v1` · Cluster scope · `talosconfigurations`
+
 | Field | Type | Contract |
 | --- | --- | --- |
-| `cluster` | `string` | Required. Cluster name. |
-| `type` | `string` | Required. `controlplane` or `worker`. |
-| `etcd` | `string` | [EtcdConfiguration](../etcd.chomage.dev/etcd-configuration.md) name. Required for Kubernetes control planes and forbidden on workers. |
-| `kubernetes` | `string` | [KubernetesConfiguration](../kubernetes.chomage.dev/kubernetes-configuration.md) name. Selects Kubernetes components for this role. |
+| `cluster` | string | Cluster name. Required · min length `1` · max length `253` |
+| `type` | string | Role for enrolled machines. Required · `controlplane`, `worker` |
+| `etcd` | string | [EtcdConfiguration](../etcd.chomage.dev/etcd-configuration.md) name. Required for Kubernetes control planes and forbidden on workers. Conditional · min length `1` · max length `253` |
+| `kubernetes` | string | [KubernetesConfiguration](../kubernetes.chomage.dev/kubernetes-configuration.md) name. Selects Kubernetes components for this role. Optional · min length `1` · max length `253` |
 
 ## Component selection
 

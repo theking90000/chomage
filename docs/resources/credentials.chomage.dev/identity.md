@@ -1,6 +1,6 @@
 # Identity
 
-Identity supplies one age private identity to agents that resolve [Credentials](credential.md). In `chomage-k8s`, the identity can be unlocked once for use across the reconciliation run.
+Identity supplies one age private identity for decrypting [Credentials](credential.md). In `chomage-k8s`, the identity can be unlocked once for use across the reconciliation run.
 
 ```yaml
 apiVersion: credentials.chomage.dev/v1
@@ -17,10 +17,12 @@ spec:
 
 ## spec
 
+`credentials.chomage.dev/v1` · Cluster scope · `identities`
+
 | Field | Type | Contract |
 | --- | --- | --- |
-| `encryptionMode` | `string` | Required. Declares the existing format of `spec.identity`. Changing this field never encrypts or rewrites the key. |
-| `identity` | `string` | Required. One age private identity in the declared format. |
+| `encryptionMode` | string | Declares the existing format of `spec.identity`. Changing this field never encrypts or rewrites the key. Required · `passphrase`, `none` |
+| `identity` | string | One age private identity in the declared format. Required · min length `1` · max length `65536` |
 
 ## Encryption modes
 

@@ -38,8 +38,8 @@ export default function Packages() {
             <Kicker number="02">Combinations</Kicker>
             <h2>Better together.</h2>
             <p>
-              A distribution combines packages. One prepares your servers from
-              your computer. Another runs inside your cluster.
+              A repository describes your servers and applications. Flux follows
+              your branch while your computer is offline.
             </p>
           </div>
           <div className="parts">

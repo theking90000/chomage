@@ -1,53 +1,27 @@
 # Metrics Server
 
-Metrics Server provides recent pod and node CPU and memory usage for
-`kubectl top` and resource-based autoscaling. Install one instance per
-cluster. It keeps recent samples in memory.
+Metrics Server provides recent pod and node CPU and memory measurements for resource-based autoscaling. Samples live in memory. Use a separate monitoring system for historical data.
 
-## Install
-
-In your cluster repository, run the helper, review the proposed commit
-and confirm it. Choose `chomage` for the repository name to match the
-example, or reuse an existing Repository such as `official`. Select the
-official OCI URL and the `main` chart tag. The helper resolves the tag to
-a digest once.
+## Installation
 
 ```sh
 chomage add metrics-server
-chomage doctor
-git push
 ```
 
-The helper commits a [Package](../resources/packages.chomage.dev/package.md)
-and creates the Repository if needed. The following declaration needs no
-values. For manual installation replace the example digest with the result
-of `oras resolve ghcr.io/theking90000/chomage/charts/metrics-server:main`.
+Use the [official repository and chart digest](README.md#declare-a-package-in-yaml) for the YAML alternative.
 
-```yaml
+```yaml package
 apiVersion: packages.chomage.dev/v1
 kind: Package
 metadata:
   name: metrics-server
 spec:
-  repositoryRef:
-    name: chomage
+  repositoryRef: {name: official}
   chart: metrics-server
-  digest: sha256:1111111111111111111111111111111111111111111111111111111111111111
+  digest: "sha256:<64 hexadecimal characters>"
 ```
 
-## Verify
-
-Once Flux applies the commit, allow time for the firewall rules and
-the first samples. The doctor command checks the Git declaration.
-Use these commands to check the running cluster.
-
-```sh
-kubectl get packages.packages.chomage.dev metrics-server -o yaml
-kubectl -n chomage-metrics-server rollout status deployment/metrics-server
-kubectl wait --for=condition=Available apiservice/v1beta1.metrics.k8s.io --timeout=2m
-kubectl top nodes
-kubectl top pods -A
-```
+Install once per cluster. Metrics Server needs [kubelet serving certificates](../resources/kubernetes.chomage.dev/kubernetes-configuration.md#kubelet-serving-certificates) and a functioning [FirewallPolicy](../resources/networking.chomage.dev/firewall-policy.md).
 
 ## Defaults and overrides
 
@@ -75,17 +49,4 @@ The policy grants access to all nodes from control-plane IPs and
 Metrics Server pod IPs. Flannel can masquerade other workloads behind
 those same node IPs. Restrict access to the namespace and its labels.
 
-## Troubleshooting and removal
-
-- For pending pods, check node labels, taints and available resources.
-- For missing samples, inspect `kubectl -n chomage-metrics-server logs deployment/metrics-server`.
-  For TLS errors, check [kubelet serving certificate issuance](../resources/kubernetes.chomage.dev/kubernetes-configuration.md#kubelet-serving-certificates).
-  For timeouts, inspect
-  [generated rules](../resources/networking.chomage.dev/firewall-policy.md#apply-and-verify).
-- For an unavailable APIService, run `kubectl describe apiservice v1beta1.metrics.k8s.io`.
-  The chart pins the service certificate in the APIService and reuses the
-  TLS Secret across upgrades. Plan rotation before its ten-year expiry.
-- Before removal, check autoscalers that use CPU or memory. Remove the
-  declaration using the [Package removal instructions](../resources/packages.chomage.dev/package.md#flux).
-  Keep Flux, the operator and target machines online
-  during cleanup. Helm retains the namespace.
+Before removal, identify autoscalers that depend on these measurements. Keep the operator and target machines online during firewall cleanup.
