@@ -33,7 +33,7 @@ func TestPodDiscovery(t *testing.T) {
 		"__meta_kubernetes_pod_annotation_prometheus_io_scrape",
 		"__meta_kubernetes_pod_annotation_prometheus_io_port",
 		"target_label: __meta_kubernetes_pod_container_port_number",
-		"__meta_kubernetes_pod_annotation_prometheus_io_node_label", "target_label: scrape_node",
+		"source_labels: [__meta_kubernetes_pod_node_name]\n            target_label: scrape_node",
 	} {
 		if !strings.Contains(manifest, want) {
 			t.Errorf("missing %q", want)
@@ -46,12 +46,12 @@ func TestPodDiscovery(t *testing.T) {
 
 func TestScopedDiscoveryAndStorage(t *testing.T) {
 	manifest := render(t, "--set", "namespaces={alpha,beta},existingClaim=history,retentionSize=4GB,retentionTime=7d")
-	for _, want := range []string{`namespace: "alpha"`, `namespace: "beta"`, `names: ["alpha","beta"]`, `claimName: "history"`, `time: "7d"`, `size: "4GB"`} {
+	for _, want := range []string{`namespace: "alpha"`, `namespace: "beta"`, `names: ["alpha","beta"]`, `claimName: "history"`, `time: "7d"`, "kind: ClusterRoleBinding\nmetadata: {name: chomage-metrics-kubelet}", "role: node", `size: "4GB"`} {
 		if !strings.Contains(manifest, want) {
 			t.Errorf("missing %q", want)
 		}
 	}
-	if strings.Contains(manifest, "kind: PersistentVolumeClaim") || strings.Count(manifest, "kind: RoleBinding") != 2 || strings.Contains(manifest, "kind: ClusterRoleBinding") || strings.Contains(manifest, "emptyDir:") {
+	if strings.Contains(manifest, "kind: PersistentVolumeClaim") || strings.Count(manifest, "kind: RoleBinding") != 2 || strings.Count(manifest, "kind: ClusterRoleBinding") != 1 || strings.Contains(manifest, "emptyDir:") {
 		t.Fatal("unexpected discovery scope or storage")
 	}
 }
@@ -88,7 +88,7 @@ func TestInvalidStorage(t *testing.T) {
 }
 
 func TestGrafanaProvisioning(t *testing.T) {
-	var dashboard struct {
+	type dashboard struct {
 		UID    string
 		Tags   []string
 		Panels []struct {
@@ -96,6 +96,7 @@ func TestGrafanaProvisioning(t *testing.T) {
 			Targets    []struct{ Expr string }
 		}
 	}
+	var overview, workloads dashboard
 	var source struct {
 		Prune       bool
 		Datasources []struct{ UID, Type, URL string }
@@ -115,7 +116,10 @@ func TestGrafanaProvisioning(t *testing.T) {
 			t.Fatalf("invalid Grafana ConfigMap: %v", err)
 		}
 		if cm.Metadata.Labels["grafana.chomage.dev/dashboard"] == "true" {
-			if err := json.Unmarshal([]byte(cm.Data["metrics.json"]), &dashboard); err != nil {
+			if err := json.Unmarshal([]byte(cm.Data["metrics.json"]), &overview); err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal([]byte(cm.Data["workloads.json"]), &workloads); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -132,34 +136,37 @@ func TestGrafanaProvisioning(t *testing.T) {
 	if ds.UID != "chomage-prometheus" || ds.Type != "prometheus" || ds.URL != "http://prometheus.chomage-metrics.svc:9090" {
 		t.Fatal(ds)
 	}
-	if dashboard.UID != "chomage-metrics" || !slices.Contains(dashboard.Tags, "chomage") || len(dashboard.Panels) == 0 {
-		t.Fatal("missing Metrics dashboard")
-	}
-	for _, p := range dashboard.Panels {
-		if p.Datasource.UID != ds.UID || len(p.Targets) == 0 || p.Targets[0].Expr == "" {
-			t.Fatal(p)
+	for uid, dashboard := range map[string]dashboard{"chomage-metrics": overview, "chomage-workloads": workloads} {
+		if dashboard.UID != uid || !slices.Contains(dashboard.Tags, "chomage") || len(dashboard.Panels) == 0 {
+			t.Fatal("missing Metrics dashboard")
+		}
+		for _, p := range dashboard.Panels {
+			if p.Datasource.UID != ds.UID || len(p.Targets) == 0 || p.Targets[0].Expr == "" {
+				t.Fatal(p)
+			}
 		}
 	}
 }
 
-func TestClusterMetrics(t *testing.T) {
-	plain := render(t)
-	for _, unexpected := range []string{"nodes/metrics", "role: node", "kind: FirewallPolicy", "workloads.json:", "nodeSelector:"} {
-		if strings.Contains(plain, unexpected) {
-			t.Errorf("unexpected default %s", unexpected)
-		}
-	}
-	scoped := render(t, "--set", "clusterMetrics=true,namespaces={alpha},scraperNodeSelector.scraper=yes")
-	for _, want := range []string{"resources: [nodes/metrics]", "ports: [10250]", "metrics_path: /metrics/cadvisor", "metrics_path: /metrics/resource", "workloads.json:", "namespace: \"alpha\""} {
-		if !strings.Contains(scoped, want) {
+func TestKubeletDiscovery(t *testing.T) {
+	manifest := render(t)
+	for _, want := range []string{
+		"resources: [nodes]", "resources: [nodes/metrics]", "kind: FirewallPolicy",
+		"ports: [10250]", "podSelector:\n        matchLabels: {app: prometheus}",
+		"nodeSelector:\n        matchLabels: {kubernetes.io/os: linux}",
+	} {
+		if !strings.Contains(manifest, want) {
 			t.Errorf("missing %s", want)
 		}
 	}
-	if strings.Contains(scoped, "nodes/proxy") || strings.Contains(scoped, "insecure_skip_verify") || strings.Count(scoped, `{"scraper":"yes"}`) != 2 {
-		t.Fatal("unexpected access or placement")
+	if strings.Contains(manifest, "nodes/proxy") || strings.Contains(manifest, "insecure_skip_verify") {
+		t.Fatal("unexpected kubelet proxy access or insecure TLS")
 	}
 	var cm struct{ Data map[string]string }
-	for _, doc := range strings.Split(scoped, "\n---\n") {
+	for _, doc := range strings.Split(manifest, "\n---\n") {
+		if strings.Contains(doc, "kind: Deployment") && strings.Contains(doc, "nodeSelector:") {
+			t.Error("kubelet discovery must not constrain Prometheus placement")
+		}
 		if !strings.Contains(doc, "prometheus.yml: |") {
 			continue
 		}
@@ -170,9 +177,10 @@ func TestClusterMetrics(t *testing.T) {
 	var cfg struct {
 		Jobs []map[string]any `json:"scrape_configs"`
 	}
-	if err := yaml.Unmarshal([]byte(cm.Data["prometheus.yml"]), &cfg); err != nil || len(cfg.Jobs) < 4 {
+	if err := yaml.Unmarshal([]byte(cm.Data["prometheus.yml"]), &cfg); err != nil || len(cfg.Jobs) != 4 {
 		t.Fatal("invalid scrape config", err)
 	}
+	paths := map[string]string{"kubelet": "/metrics", "kubelet-resource": "/metrics/resource", "cadvisor": "/metrics/cadvisor"}
 	for _, job := range cfg.Jobs {
 		if job["follow_redirects"] != false {
 			t.Fatal("redirects enabled")
@@ -181,8 +189,20 @@ func TestClusterMetrics(t *testing.T) {
 			if job["authorization"] != nil {
 				t.Fatal("pod scrape carries credentials")
 			}
-		} else if job["scheme"] != "https" || job["tls_config"] == nil || job["authorization"] == nil || job["metric_relabel_configs"] == nil {
+			continue
+		}
+		name, _ := job["job_name"].(string)
+		tls, _ := job["tls_config"].(map[string]any)
+		auth, _ := job["authorization"].(map[string]any)
+		const sa = "/var/run/secrets/kubernetes.io/serviceaccount/"
+		if job["metrics_path"] != paths[name] || job["scheme"] != "https" ||
+			tls["ca_file"] != sa+"ca.crt" || auth["credentials_file"] != sa+"token" ||
+			job["metric_relabel_configs"] == nil {
 			t.Fatalf("invalid secure job %v", job)
 		}
+		delete(paths, name)
+	}
+	if len(paths) != 0 {
+		t.Errorf("missing jobs %v", paths)
 	}
 }

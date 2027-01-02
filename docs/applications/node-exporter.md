@@ -14,15 +14,16 @@ The container drops Linux capabilities and uses a recursively read-only mount.
 Use a kernel and container runtime with recursive read-only mount support.
 Mounts added later may require a new exporter Pod to become visible.
 
-Reserve TCP 9100 on the node's primary address. The endpoint exposes host
-information without authentication. Protect it with the Talos firewall.
-The [FirewallPolicy](../resources/networking.chomage.dev/firewall-policy.md)
-allows Prometheus Pods in `chomage-metrics` and control-plane node addresses
-to reach this port. Other traffic sharing a permitted address can also
-reach it. If Prometheus runs on workers behind masquerading, set
-`spec.values.scraperNodeSelector` to a map of labels matching those trusted
-nodes. A nonempty map replaces the default control-plane selector.
-This setting only changes firewall access.
+Reserve TCP 9100 on the primary address of each Linux node. The endpoint
+exposes host information **without authentication**. Use Talos with the
+default ingress action set to `block` and give the operator Talos API access
+to apply the [FirewallPolicy](../resources/networking.chomage.dev/firewall-policy.md).
+
+The policy allows Pods labelled `app: prometheus` in `chomage-metrics`
+and the internal addresses of **all Linux nodes**. Flannel can replace a
+Pod's source address with its node's address. Any traffic sharing one of
+these addresses can reach the endpoint, including other workloads behind
+the same translation. Only install it if you trust those sources.
 
 ## Install
 
@@ -49,12 +50,20 @@ image with a SHA-256 digest to override it.
 
 ## View node history
 
-Use a Metrics version that supports `prometheus.io/node-label`. Include
-`chomage-node-exporter` in both discovery scopes if restricted. In Grafana,
-open **Chomage → Nodes** and choose a node. Each successful scrape has
-`up{namespace="chomage-node-exporter",job="kubernetes-pods"} = 1`.
-Host collection works independently of kubelet scraping.
+Host collection works independently of kubelet scraping. Use a
+[Metrics](metrics.md#publish-a-target) version that adds `scrape_node` to
+Pod scrapes. If you limit discovery, include `chomage-node-exporter` in
+Metrics `spec.values.namespaces`. In [Grafana](grafana/discovery.md), include
+both `chomage-node-exporter` and `chomage-metrics` in
+`spec.values.discoveryNamespaces` for the dashboard and its data source.
+
+In Grafana Explore, select **Chomage Prometheus** and query
+`up{namespace="chomage-node-exporter",job="kubernetes-pods"}`. Look for
+a value of `1` for each expected `scrape_node`. A value of `0` means the
+scrape failed. Check the listener and the node's firewall rule. Open
+**Chomage → Nodes** and choose a node.
 
 Removing the Package stops new measurements and withdraws the dashboard
-and firewall policy. The privileged namespace remains. Restrict its use
-even after removal.
+and firewall policy. Keep the nodes reachable until the operator removes
+the firewall grants. Stored samples expire with Metrics retention.
+The privileged namespace remains. Restrict its use even after removal.

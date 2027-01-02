@@ -30,9 +30,6 @@ func addChartPackage(w *wizard, chart, hint string) error {
 	}
 	if chart == "metrics" {
 		values := spec{"storageClassName": w.ask("Prometheus storage class name", "")}
-		if w.yes("Collect kubelet metrics for all namespaces and schedule Prometheus on control-plane nodes?", false) {
-			values["clusterMetrics"] = true
-		}
 		if err := validateMetricsStorage(values); err != nil {
 			return err
 		}

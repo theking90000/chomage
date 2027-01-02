@@ -14,16 +14,27 @@ func TestNodeExporter(t *testing.T) {
 	if err != nil {
 		t.Skip("Helm is unavailable")
 	}
-	out, err := exec.Command(helm, "template", "node-exporter", "chart", "--set", "scraperNodeSelector.trusted=yes").CombinedOutput()
+	out, err := exec.Command(helm, "template", "node-exporter", "chart").CombinedOutput()
 	if err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
-	for _, s := range []string{"kind: DaemonSet", "hostNetwork: true", "automountServiceAccountToken: false", "recursiveReadOnly: Enabled", "runAsNonRoot: true", "--web.listen-address=[$(HOST_IP)]:9100", `prometheus.io/node-label: "true"`, `prometheus.io/port: "9100"`, "ports: [9100]", `matchLabels: {"trusted":"yes"}`, "node-exporter@sha256:"} {
-		if !strings.Contains(string(out), s) {
+	manifest := string(out)
+	for _, s := range []string{
+		"kind: DaemonSet", "hostNetwork: true", "automountServiceAccountToken: false",
+		"recursiveReadOnly: Enabled", "runAsNonRoot: true", "node-exporter@sha256:",
+		"--web.listen-address=[$(HOST_IP)]:9100", `prometheus.io/scrape: "true"`, `prometheus.io/port: "9100"`,
+		"kind: FirewallPolicy", "ports: [9100]",
+		`- namespace: chomage-metrics
+      podSelector:
+        matchLabels: {app: prometheus}`,
+		`- nodeSelector:
+        matchLabels: {kubernetes.io/os: linux}`,
+	} {
+		if !strings.Contains(manifest, s) {
 			t.Errorf("missing %s", s)
 		}
 	}
-	for _, doc := range strings.Split(string(out), "\n---\n") {
+	for _, doc := range strings.Split(manifest, "\n---\n") {
 		if !strings.Contains(doc, "nodes.json:") {
 			continue
 		}

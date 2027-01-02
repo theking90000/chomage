@@ -22,7 +22,7 @@ var integrations = map[string]integration{
 	"grafana":            chartIntegration("grafana", "Back up grafana-data and its original encryption Credential together."),
 	"ingress":            {Add: addIngress, Doctor: doctorIngress},
 	"metrics":            chartIntegration("metrics", "Prometheus stores its history in a persistent volume in chomage-metrics."),
-	"node-exporter":      chartIntegration("node-exporter", "Include chomage-node-exporter in scoped Metrics and Grafana discovery."),
+	"node-exporter":      chartIntegration("node-exporter", "Host metrics on TCP 9100 are unauthenticated. The firewall allows all Linux node addresses."),
 	"kube-state-metrics": chartIntegration("kube-state-metrics", "The exporter reads cluster-wide object state and exposes metrics for all namespaces on Pod port 8080."),
 	"metrics-server":     chartIntegration("metrics-server", "After syncing, run kubectl top nodes and kubectl top pods -A."),
 	"sso":                {Add: addSSO, Doctor: doctorSSO},

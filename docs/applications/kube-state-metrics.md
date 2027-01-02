@@ -40,7 +40,7 @@ Use a SHA-256 digest for any replacement image.
 
 Once the pod is ready it serves `/metrics` on TCP 8080. It works without
 a collector or dashboard. To keep history, include `chomage-kube-state-metrics`
-in [Metrics](metrics.md) pod discovery. Cluster metrics can stay disabled.
+in [Metrics](metrics.md) pod discovery.
 
 Query `up{job="kubernetes-pods",namespace="chomage-kube-state-metrics"}`
 in Prometheus. A value of 1 means the scrape succeeded. A value of 0
