@@ -1,0 +1,36 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: chomage-grafana
+  annotations:
+    helm.sh/resource-policy: keep
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: grafana-data
+  namespace: chomage-grafana
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: {{ required "set storageClassName" (trim .Values.storageClassName) | quote }}
+  resources:
+    requests:
+      storage: 5Gi
+---
+{{- $key := required "set credentialsRef.name" (trim .Values.credentialsRef.name) }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: grafana-security
+  namespace: chomage-grafana
+  annotations:
+    credentials.chomage.dev/secret-key: {{ $key | quote }}
+    {{- with .Values.adminPasswordRef }}
+    {{- if eq $key .name }}
+    {{- fail "use different Credentials for encryption and admin login" }}
+    {{- end }}
+    credentials.chomage.dev/admin-password: {{ .name | quote }}
+    {{- end }}
+type: Opaque

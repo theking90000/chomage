@@ -1,0 +1,9 @@
+# Required filesystem StorageClass for the 5 GiB SQLite volume.
+storageClassName: ""
+credentialsRef:
+  name: "" # Stable encryption key
+# Without a local password, a domain and SSO are required.
+# adminPasswordRef: {name: grafana-admin}
+ingress:
+  edge: internet
+  domain: ""

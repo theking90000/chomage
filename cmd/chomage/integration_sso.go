@@ -1,8 +1,6 @@
 package main
 
 import (
-	"crypto/rand"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/mail"
@@ -48,39 +46,12 @@ func addSSO(w *wizard) error {
 	if err := validateSSO(values); err != nil {
 		return err
 	}
-	if _, err := w.Get(id("credentials", "Credential", name)); errors.Is(err, editor.ErrNotFound) {
-		if err := generateSSOKey(w, name); err != nil {
-			return err
-		}
-	} else if err != nil {
+	if err := w.ensureSharedCredential(name); err != nil {
 		return err
 	}
 	pkg["values"] = values
 	fmt.Fprintf(w.out, "After HTTPS is ready at https://%s, retrieve the one-time link from Secret chomage-system/bootstrap-admin-login-code. Back up the Credential and SQLite volume together.\n", domain)
 	return w.add(key, pkg)
-}
-
-func generateSSOKey(w *wizard, name string) error {
-	cluster, err := w.cluster()
-	if err != nil {
-		return err
-	}
-	if cluster == "" || !w.yes("Generate Credential/"+name+" and share it with the "+cluster+" operator?", true) {
-		return errors.New("provide an existing operator-shared encryption Credential")
-	}
-	if w.personal == nil {
-		beside := w.beside
-		if err := w.unlock(); err != nil {
-			return err
-		}
-		w.beside = beside
-	}
-	if err := w.loadOperatorKey(cluster); err != nil {
-		return err
-	}
-	var key [32]byte
-	rand.Read(key[:])
-	return w.credential(name, []byte(base64.StdEncoding.EncodeToString(key[:])), w.shared()...)
 }
 
 func validateSSO(values spec) error {

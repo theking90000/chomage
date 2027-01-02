@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"crypto/rand"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -289,6 +290,32 @@ func (w *wizard) loadOperatorKey(name string) error {
 
 func (w *wizard) shared() []age.Recipient {
 	return []age.Recipient{w.personal.Recipient(), w.op.Recipient()}
+}
+
+func (w *wizard) ensureSharedCredential(name string) error {
+	if _, err := w.Get(id("credentials", "Credential", name)); !errors.Is(err, editor.ErrNotFound) {
+		return err
+	}
+	cluster, err := w.cluster()
+	if err != nil {
+		return err
+	}
+	if cluster == "" || !w.yes("Generate Credential/"+name+" and share it with the "+cluster+" operator?", true) {
+		return errors.New("provide an existing operator-shared Credential")
+	}
+	if w.personal == nil {
+		beside := w.beside
+		if err := w.unlock(); err != nil {
+			return err
+		}
+		w.beside = beside
+	}
+	if err := w.loadOperatorKey(cluster); err != nil {
+		return err
+	}
+	var key [32]byte
+	rand.Read(key[:])
+	return w.credential(name, []byte(base64.StdEncoding.EncodeToString(key[:])), w.shared()...)
 }
 
 func (w *wizard) addCredential(name string, data []byte) error {
