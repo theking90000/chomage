@@ -27,7 +27,7 @@ import (
 	"github.com/theking90000/chomage/packages/resources"
 	"github.com/theking90000/chomage/packages/resources/server"
 	"github.com/theking90000/chomage/packages/talos"
-	"github.com/theking90000/chomage/packages/talosenrollment/internal/debian"
+	"github.com/theking90000/chomage/packages/talosenrollment/internal/linuxhost"
 )
 
 // Exercise the boundary between two native Talos configurations. Only the
@@ -91,7 +91,7 @@ func TestEnrollmentConfiguration(t *testing.T) {
 	// A worker can be the only declared machine. Its installer must never
 	// receive the signing key used to issue the caller's client certificate.
 	const mac = "02:00:00:00:00:01"
-	f := debian.Facts{Arch: "amd64", SSHPeerIPv4: "192.0.2.2", Identity: debian.Identity{Disk: "/dev/vda", MAC: mac}, Link: debian.Link{MAC: mac}}
+	f := linuxhost.Facts{Arch: "amd64", SSHPeerIPv4: "192.0.2.2", Identity: linuxhost.Identity{Disk: "/dev/vda", MAC: mac}, Link: linuxhost.Link{MAC: mac}}
 	create("talos.chomage.dev", "talosconfigurations", "TalosConfiguration", "worker", object{"type": "worker", "cluster": "harbor"})
 	target.config, err = talos.Current(ctx, target.Configuration)
 	check(err)
@@ -137,11 +137,11 @@ func TestEnrollmentConfiguration(t *testing.T) {
 
 	for _, value := range [][]byte{laptopKey, []byte("UnattendedInstallConfig"), []byte("DiscoveryIdentityConfig"), []byte("DiscoveryServiceConfig"), []byte("machine:")} {
 		if bytes.Contains(temp, value) {
-			t.Fatal("leaked install data into GRUB")
+			t.Fatal("leaked install data into maintenance")
 		}
 	}
 	if !bytes.Contains(temp, key) {
-		t.Fatal("direct GRUB boot missing permanent node key")
+		t.Fatal("direct maintenance boot missing permanent node key")
 	}
 	data, err := target.installConfig(ctx, f)
 	check(err)
@@ -161,7 +161,7 @@ func TestEnrollmentConfiguration(t *testing.T) {
 		live := *o
 		live.Active = nil
 		live.BootID = "cccccccc-cccc-cccc-cccc-cccccccccccc"
-		live.Metal, live.Release, live.UUID, live.Stage = true, debian.Version, "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", "maintenance"
+		live.Metal, live.Release, live.UUID, live.Stage = true, linuxhost.Version, "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", "maintenance"
 		disk := talos.Disk{Path: "/dev/vda", Size: 1 << 30, Writable: true}
 		live.Disks = []talos.Disk{disk}
 		live.Addresses = append(live.Addresses, talos.Address{Link: "eth0", Index: 1, Prefix: netip.MustParsePrefix("192.0.2.3/24"), Scope: "global", Method: "dhcp"})
@@ -169,6 +169,24 @@ func TestEnrollmentConfiguration(t *testing.T) {
 		facts, err := target.maintenanceFacts(&live)
 		if err != nil {
 			t.Fatal(err)
+		}
+		previous := facts
+		previous.BootID = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+		previous.Identity.Disk = "/dev/sda"
+		previous.GuestAddress = "192.0.2.4"
+		boot := attempt{facts: previous}
+		if !boot.matchesMaintenance(facts) || boot.matchesMaintenance(previous) {
+			t.Fatal("expected a new maintenance boot on the same host")
+		}
+		other := facts
+		other.Identity.Bytes++
+		if boot.matchesMaintenance(other) {
+			t.Fatal("accepted a different disk capacity")
+		}
+		other = facts
+		other.Identity.UUID = "dddddddd-dddd-dddd-dddd-dddddddddddd"
+		if boot.matchesMaintenance(other) {
+			t.Fatal("accepted another host")
 		}
 		restored, err := target.installConfig(ctx, facts)
 		defer clear(restored)
@@ -345,7 +363,7 @@ func TestEnrollmentConfiguration(t *testing.T) {
 			defer clear(installed)
 			permanent, err := parse(installed)
 			if err != nil || !reflect.DeepEqual(carrier, permanent.find("WireguardConfig", "wg0")) {
-				t.Fatal("GRUB and installed topologies differ")
+				t.Fatal("Maintenance and installed topologies differ")
 			}
 			apiRule := guestDocs.find("NetworkRuleConfig", "chomage-talos")
 			if !reflect.DeepEqual(apiRule, rule("chomage-talos", "tcp", []any{object{"subnet": guest.from.Topology.Address}}, apiPort)) {

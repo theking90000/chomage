@@ -1,11 +1,10 @@
-package debian
+package linuxhost
 
 import (
 	"bufio"
 	"context"
 	"crypto/sha256"
 	_ "embed"
-	"encoding/base64"
 	"fmt"
 	"io"
 	"net/http"
@@ -15,14 +14,11 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/theking90000/chomage/packages/talosenrollment/internal/debian/internal/embedded"
+	"github.com/theking90000/chomage/packages/talosenrollment/internal/linuxhost/internal/embedded"
 )
 
 //go:embed ramboot.py
 var ramBoot string
-
-//go:embed grubboot.py
-var grubBoot string
 
 const Version = "v1.15.0"
 
@@ -73,23 +69,21 @@ func (a asset) load(ctx context.Context) ([]byte, error) {
 	return b, nil
 }
 
-func (f Facts) UsesGRUB() bool { return len(f.grub) == 64 }
-
 func (f Facts) Eligible() error {
 	switch {
 	case f.Identity.UUID == "":
 		return fmt.Errorf("%w, missing hardware UUID", ErrIdentity)
-	case f.HandoffGuard != "clear" || !f.BootIdle || f.grub == "pending" || f.KexecLoaded:
+	case f.HandoffGuard != "clear" || !f.BootIdle || f.KexecLoaded:
 		return fmt.Errorf("%w, existing handoff or system transition, inspect the guest console", ErrPrerequisite)
-	case f.Lockdown != "none" || f.Firmware == "bios" && f.SecureBoot != "not-applicable" ||
+	case f.Lockdown != "none" || f.Firmware == "non-efi" && f.SecureBoot != "not-applicable" ||
 		f.Firmware == "uefi" && f.SecureBoot != "disabled" && f.SecureBoot != "absent":
 		return fmt.Errorf("%w, kernel lockdown or Secure Boot active or unknown", ErrPrerequisite)
 	case f.SwapTotalBytes != 0:
 		return fmt.Errorf("%w, swap is enabled", ErrPrerequisite)
 	case !f.Link.bootRoute() || f.Link.MTU < 1500:
 		return fmt.Errorf("%w, expected one default route and uplink MTU of at least 1500", ErrPrerequisite)
-	case !f.UsesGRUB() && (!f.KexecConfigured || !f.KexecFileConfigured || f.KexecDisabled):
-		return fmt.Errorf("%w, no usable GRUB one-shot or kexec file loading", ErrPrerequisite)
+	case !f.KexecFileConfigured || f.KexecDisabled:
+		return fmt.Errorf("%w, require CONFIG_KEXEC_FILE=y and enabled kexec file loading", ErrPrerequisite)
 	}
 	return f.checkLayout()
 }
@@ -152,17 +146,10 @@ func (g *Guest) Stage(ctx context.Context, f Facts, downloaded *Images, config [
 		serial = "ttyAMA0"
 	}
 	args := "talos.platform=metal console=" + serial + " console=tty0 talos.halt_if_installed=1 init_on_alloc=1 slab_nomerge pti=on consoleblank=0 nvme_core.io_timeout=4294967295 printk.devkmsg=on selinux=1 module.sig_enforce=1 proc_mem.force_override=never"
-	grub := ""
-	if f.UsesGRUB() {
-		// An early config would replace the restricted maintenance network.
-		grub = " " + f.grub
-	} else {
-		args += " talos.config.early=" + fallbackFirewall()
-	}
 	tailHash := fmt.Sprintf("%x", sha256.Sum256(tail))
-	manifest := fmt.Sprintf("%s %s %s %s %s %s %s %s %d %s %s%s\n%d %s\n%d %s\n%d %s\n%s\n",
+	manifest := fmt.Sprintf("%s %s %s %s %s %s %s %s %d %s %s\n%d %s\n%d %s\n%d %s\n%s\n",
 		f.BootID, f.SSHPeerIPv4, f.GuestAddress, f.GuestPort, f.Arch, Version, f.Link.Name, f.Link.MAC, f.Link.PrefixLength, f.Link.Gateway,
-		f.SecureBoot, grub, k.size, k.digest, init.size, init.digest, len(tail), tailHash, args)
+		f.SecureBoot, k.size, k.digest, init.size, init.digest, len(tail), tailHash, args)
 	latest, err := g.Inspect()
 	if err != nil || latest.AvailableBytes < (512<<20)+3*total {
 		return nil, ErrPrerequisite
@@ -187,7 +174,7 @@ func (g *Guest) Stage(ctx context.Context, f Facts, downloaded *Images, config [
 		return nil, ErrStaging
 	}
 	session.Stderr = &bounded{conn: g.conn}
-	program := bootProbes + "\n" + grubBoot + "\n" + ramBoot
+	program := secureBootProbe + "\n" + ramBoot
 	command := `/usr/bin/python3 -I -B -S -c '` + strings.ReplaceAll(program, "'", `'\''`) + "'"
 	if session.Start(g.command(command)) != nil {
 		return nil, ErrStaging
@@ -244,13 +231,4 @@ func (t *Transfer) Dispatch() bool {
 	}
 	_, err = t.output.ReadByte()
 	return err == io.EOF && t.session.Wait() == nil
-}
-
-// If the embedded full configuration is missing, keep ingress closed.
-func fallbackFirewall() string {
-	const rule = "apiVersion: v1alpha1\nkind: NetworkDefaultActionConfig\ningress: block\n"
-	// One RFC 8878 single-segment frame containing a final raw block.
-	n := len(rule)
-	frame := []byte{0x28, 0xb5, 0x2f, 0xfd, 0x20, byte(n), byte(n<<3 | 1), byte(n >> 5), 0}
-	return base64.StdEncoding.EncodeToString(append(frame, rule...))
 }

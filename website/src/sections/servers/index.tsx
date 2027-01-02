@@ -85,7 +85,7 @@ function Requirements() {
         <div>
           <div className="requirementsInner">
             <p>
-              Automatic installation requires a Debian 13 KVM guest.{" "}
+              Automatic installation requires Linux with kexec support.{" "}
               <strong>Back up your files first.</strong> Installing Talos erases
               the system disk.
             </p>

@@ -1,4 +1,4 @@
-package debian
+package linuxhost
 
 import (
 	"fmt"
@@ -39,10 +39,10 @@ func GPT(id, arch string) Role {
 	return Unknown
 }
 
-// Accept the Debian root and optional firmware partitions only.
+// Accept the Linux root and optional firmware partitions only.
 func (f Facts) checkLayout() error {
 	if f.ExtraStorage {
-		return fmt.Errorf("%w, additional storage detected outside the Debian system disk, inspect lsblk -o NAME,TYPE,SIZE,RO,PTTYPE,FSTYPE,MOUNTPOINTS and check for loaded optical media", ErrPrerequisite)
+		return fmt.Errorf("%w, additional storage detected outside the Linux system disk, inspect lsblk -o NAME,TYPE,SIZE,RO,PTTYPE,FSTYPE,MOUNTPOINTS and check for loaded optical media", ErrPrerequisite)
 	}
 	var root, esp, bios bool
 	for _, p := range f.Partitions {

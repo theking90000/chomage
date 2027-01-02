@@ -10,7 +10,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/theking90000/chomage/packages/credentials"
-	"github.com/theking90000/chomage/packages/talosenrollment/internal/debian"
+	"github.com/theking90000/chomage/packages/talosenrollment/internal/linuxhost"
 )
 
 // The pins only constrain what we may observe after dispatch. They do not
@@ -21,12 +21,12 @@ type attempt struct {
 	networkRevision       string
 	accessFrom            string
 	baseHash, installHash [32]byte
-	facts                 debian.Facts
+	facts                 linuxhost.Facts
 	submitted             bool
 	expires               time.Time
 }
 
-func (t *target) attempt(f debian.Facts, payload []byte) *attempt {
+func (t *target) attempt(f linuxhost.Facts, payload []byte) *attempt {
 	return &attempt{request: t.request, machineRev: t.machineRev, networkRevision: t.node.Revision, accessFrom: t.accessFrom,
 		facts: f, baseHash: sha256.Sum256(t.config), installHash: sha256.Sum256(payload), expires: time.Now().Add(10 * time.Minute)}
 }
@@ -64,7 +64,7 @@ func (t *target) sshKey(ctx context.Context) ([]byte, error) {
 	return key, nil
 }
 
-func (t *target) checkUplink(f debian.Facts) error {
+func (t *target) checkUplink(f linuxhost.Facts) error {
 	subnet := t.node.Subnet
 	uplink := netip.PrefixFrom(netip.MustParseAddr(f.GuestAddress), f.Link.PrefixLength)
 	if t.selection.Kubernetes != "" {
@@ -78,7 +78,7 @@ func (t *target) checkUplink(f debian.Facts) error {
 	}
 	if subnet.Overlaps(uplink) ||
 		(f.SSHPeerIPv4 != "" && subnet.Contains(netip.MustParseAddr(f.SSHPeerIPv4))) || subnet.Contains(netip.MustParseAddr(f.Link.Gateway)) {
-		return blocked("WireGuard subnet overlaps the Debian management network")
+		return blocked("WireGuard subnet overlaps the Linux management network")
 	}
 	for _, ip := range f.Link.Resolvers {
 		if subnet.Contains(ip) {
@@ -88,11 +88,11 @@ func (t *target) checkUplink(f debian.Facts) error {
 	for _, r := range f.Link.Routes {
 		dst := netip.MustParsePrefix(r.Destination)
 		if dst.Bits() != 0 && subnet.Overlaps(dst) {
-			return blocked("WireGuard subnet overlaps a Debian uplink route")
+			return blocked("WireGuard subnet overlaps a Linux uplink route")
 		}
 		for _, ip := range []string{r.Source, r.Gateway} {
 			if ip != "" && subnet.Contains(netip.MustParseAddr(ip)) {
-				return blocked("WireGuard subnet conflicts with a Debian route")
+				return blocked("WireGuard subnet conflicts with a Linux route")
 			}
 		}
 	}
@@ -107,12 +107,8 @@ func (r *reconciler) provision(ctx context.Context, t, relay *target) error {
 		return blocked("Machine/%s requires a valid Credential name in spec.provisioning.ssh.key", t.Machine)
 	}
 	access := "root"
-	switch s.User {
-	case "debian":
-		access = "debian using sudo -n"
-	case "root", "":
-	default:
-		return blocked("inspection requires an explicit root or debian provisioning account")
+	if s.User != "" && s.User != "root" {
+		access = fmt.Sprintf("%q using sudo -n", s.User)
 	}
 	if s.Port == 0 {
 		s.Port = 22
@@ -132,7 +128,7 @@ func (r *reconciler) provision(ctx context.Context, t, relay *target) error {
 		return err
 	}
 	keyHash := sha256.Sum256(key)
-	guest, err := debian.Open(ctx, s, key)
+	guest, err := linuxhost.Open(ctx, s, key)
 	clear(key)
 	if err != nil {
 		return blocked("open pinned SSH connection to Machine/%s: %v", t.Machine, err)
@@ -157,18 +153,14 @@ func (r *reconciler) provision(ctx context.Context, t, relay *target) error {
 	if err = t.approveBoot(ctx, f); err != nil {
 		return err
 	}
-	if f.UsesGRUB() {
-		payload, err = t.maintenanceConfig(ctx, f)
-		if err != nil {
-			return err
-		}
-		defer clear(payload)
-	} else {
-		a.submitted = true
+	maintenance, err := t.maintenanceConfig(ctx, f)
+	if err != nil {
+		return err
 	}
+	defer clear(maintenance)
 	images, err := f.Download(ctx)
 	if err != nil {
-		return blocked("download or verify Talos %s for %s: %v", debian.Version, f.Arch, err)
+		return blocked("download or verify Talos %s for %s: %v", linuxhost.Version, f.Arch, err)
 	}
 	check := func() error {
 		current, err := a.check(ctx, t)
@@ -189,7 +181,7 @@ func (r *reconciler) provision(ctx context.Context, t, relay *target) error {
 	if err = check(); err != nil {
 		return err
 	}
-	transfer, err := guest.Stage(ctx, f, images, payload)
+	transfer, err := guest.Stage(ctx, f, images, maintenance)
 	if err != nil {
 		return blocked("stage verified Talos boot on Machine/%s: %v", t.Machine, err)
 	}
@@ -202,7 +194,7 @@ func (r *reconciler) provision(ctx context.Context, t, relay *target) error {
 		return err
 	}
 	if err = transfer.Recheck(); err != nil {
-		return blocked("Debian boot, guard or disk changed before handoff")
+		return blocked("Linux boot, guard or disk changed before handoff")
 	}
 	if err = ctx.Err(); err != nil {
 		return err
@@ -214,5 +206,5 @@ func (r *reconciler) provision(ctx context.Context, t, relay *target) error {
 	if !transfer.Dispatch() {
 		return pending("handoff response lost, verify the boot without replaying it")
 	}
-	return pending("dispatched approved Debian handoff, verify the new boot")
+	return pending("dispatched approved Linux handoff, verify the new boot")
 }

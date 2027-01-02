@@ -10,7 +10,7 @@ import (
 	"golang.org/x/sys/unix"
 	"golang.org/x/term"
 
-	"github.com/theking90000/chomage/packages/talosenrollment/internal/debian"
+	"github.com/theking90000/chomage/packages/talosenrollment/internal/linuxhost"
 )
 
 // The controlling terminal is independent of the declaration source and stdin.
@@ -48,25 +48,22 @@ func approve(ctx context.Context, description, phrase string) error {
 	return ctx.Err()
 }
 
-func (t *target) approveBoot(ctx context.Context, f debian.Facts) error {
+func (t *target) approveBoot(ctx context.Context, f linuxhost.Facts) error {
 	pin, _, _, _, err := ssh.ParseAuthorizedKey([]byte(f.SSHHostKey))
 	if err != nil {
 		return blocked("invalid SSH host key")
 	}
-	what := fmt.Sprintf("Machine/%s at %q port %d, SSH %s\nHardware UUID %s, uplink %s, Debian boot %s\nRoot disk %s (%d bytes), Talos %s %s, TalosConfiguration/%s, NetworkMember/%s",
+	what := fmt.Sprintf("Machine/%s at %q port %d, SSH %s\nHardware UUID %s, uplink %s, Linux boot %s\nRoot disk %s (%d bytes), Talos %s %s, TalosConfiguration/%s, NetworkMember/%s",
 		t.Machine, t.provisioning.SSH.Address, f.SSHPort, ssh.FingerprintSHA256(pin), f.Identity.UUID, f.Identity.MAC, f.BootID,
-		f.Identity.Disk, f.Identity.Bytes, debian.Version, f.Arch, t.Configuration, t.Network.Member)
+		f.Identity.Disk, f.Identity.Bytes, linuxhost.Version, f.Arch, t.Configuration, t.Network.Member)
 	if t.provisioning.SSH.HostKey == "" {
 		what += "\nFirst use. Verify the SSH fingerprint independently before approving."
 	}
-	if f.UsesGRUB() {
-		return approve(ctx, what+"\nStage a one-shot GRUB image containing this node's WireGuard private key and reboot into Talos maintenance.",
-			"BOOT "+t.Machine+" "+f.BootID)
-	}
-	return approveErase(ctx, t.Machine, what+"\nStart the installer through kexec.", f)
+	return approve(ctx, what+"\nBoot Talos maintenance with kexec. The in-memory image contains this node's WireGuard private key.",
+		"BOOT "+t.Machine+" "+f.BootID)
 }
 
-func approveErase(ctx context.Context, machine, what string, f debian.Facts) error {
+func approveErase(ctx context.Context, machine, what string, f linuxhost.Facts) error {
 	return approve(ctx, what+"\nInstalling Talos will permanently erase this disk.",
 		"ERASE "+machine+" "+f.Identity.Disk+" "+f.BootID)
 }

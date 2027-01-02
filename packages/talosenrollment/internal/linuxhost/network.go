@@ -1,4 +1,4 @@
-package debian
+package linuxhost
 
 import (
 	"cmp"
@@ -164,7 +164,7 @@ func (l *Link) ipv4Method(v sections, dynamic bool) error {
 			continue
 		}
 		if len(fields) != 2 || method != "" {
-			return fmt.Errorf("%w, ambiguous IPv4 method on the Debian uplink", ErrUnsupported)
+			return fmt.Errorf("%w, ambiguous IPv4 method on the Linux uplink", ErrUnsupported)
 		}
 		method = fields[1]
 	}
@@ -172,7 +172,7 @@ func (l *Link) ipv4Method(v sections, dynamic bool) error {
 		return nil
 	}
 	if dynamic {
-		return fmt.Errorf("%w, static Debian uplink has a dynamic address", ErrUnsupported)
+		return fmt.Errorf("%w, static Linux uplink has a dynamic address", ErrUnsupported)
 	}
 	l.StaticIPv4 = true
 	for _, raw := range strings.Fields(v["resolvers"]) {
@@ -231,7 +231,7 @@ func (l *Link) routes(raw string, ipv6, required bool) error {
 		}
 		if required && prefix.Bits() == 0 {
 			if l.StaticIPv4 && r.Protocol == "dhcp" {
-				return fmt.Errorf("%w, static Debian uplink has a DHCP default route", ErrUnsupported)
+				return fmt.Errorf("%w, static Linux uplink has a DHCP default route", ErrUnsupported)
 			}
 			if r.Gateway == "" || r.Gateway == l.Address || l.Gateway != "" || r.Source != "" && r.Source != l.Address {
 				return fmt.Errorf("%w, ambiguous default route", ErrUnsupported)

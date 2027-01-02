@@ -5,6 +5,7 @@ test("mobile navigation and server requirements", async ({ page }) => {
   await expect(page.locator("html")).toHaveClass(/paused/);
   const details = page.getByRole("button", { name: "What can I connect?" });
   await details.click();
+  await expect(page.getByText(/Linux with kexec support/)).toBeVisible();
   await page.getByRole("link", { name: "Setup guide" }).focus();
   await page.keyboard.press("Escape");
   await expect(details).toBeFocused();

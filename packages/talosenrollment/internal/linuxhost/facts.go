@@ -1,11 +1,10 @@
-package debian
+package linuxhost
 
 import (
 	"bytes"
 	"encoding/hex"
 	"fmt"
 	"net/netip"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -15,49 +14,46 @@ import (
 // Facts is an observation of one boot. Paths, network addresses and device
 // identifiers are inventory data and should stay out of public diagnostics.
 type Facts struct {
-	OSID         string
-	Version      string
-	Arch         string
-	Firmware     string
-	Hypervisor   string
+	Arch     string
+	Firmware string
+
 	UUIDSource   string
 	BootID       string
 	GuestAddress string
 	GuestPort    string
 	SSHPeerIPv4  string
 	// These pins come from the verified SSH transport, never from stdout.
-	SSHHostKey          string
-	SSHUser             string
-	SSHPort             uint16
-	ExtraStorage        bool
-	emptyROM            string // Verified empty drives, pinned across handoff inspections.
-	Identity            Identity
-	RootPartition       string
-	PartitionTable      string
-	TableUUID           string
-	LogicalSectorBytes  int64
-	Partitions          []Partition
-	Link                Link
-	MemoryBytes         int64
-	AvailableBytes      int64
-	SwapTotalBytes      int64
-	SwapFreeBytes       int64
-	grub                string // Digest of a usable GRUB configuration, "none" or "pending".
-	KexecConfigured     bool
+	SSHHostKey         string
+	SSHUser            string
+	SSHPort            uint16
+	ExtraStorage       bool
+	emptyROM           string // Verified empty drives, pinned across handoff inspections.
+	Identity           Identity
+	RootPartition      string
+	PartitionTable     string
+	TableUUID          string
+	LogicalSectorBytes int64
+	Partitions         []Partition
+	Link               Link
+	MemoryBytes        int64
+	AvailableBytes     int64
+	SwapTotalBytes     int64
+	SwapFreeBytes      int64
+
 	KexecFileConfigured bool
 	KexecLoaded         bool
 	KexecDisabled       bool
-	KexecTool           bool
-	HandoffGuard        string // "clear" or the root-owned guard's device and inode.
-	BootIdle            bool   // Running, no scheduled shutdown or queued jobs.
-	Lockdown            string
-	SecureBoot          string
+
+	HandoffGuard string // "clear" or the root-owned guard's device and inode.
+	BootIdle     bool   // Running, no scheduled shutdown or queued jobs.
+	Lockdown     string
+	SecureBoot   string
 }
 
 var fields = []string{
-	"os", "arch", "firmware", "virtualization", "kvm", "uuid", "boot",
+	"arch", "firmware", "uuid", "boot",
 	"ssh", "root", "disks", "emptyrom", "partitions", "links", "methods4", "resolvers", "routes4", "routes6", "memory",
-	"kernel", "fileload", "loaded", "disabled", "tool", "guard", "idle", "lockdown", "secureboot", "grub",
+	"fileload", "loaded", "disabled", "guard", "idle", "lockdown", "secureboot",
 }
 
 type sections map[string]string
@@ -65,7 +61,7 @@ type sections map[string]string
 func decode(data []byte) (sections, error) {
 	want := len(fields)*2 + 3
 	parts := bytes.SplitN(data, []byte{0}, want+1)
-	if len(data) > maxOutput || len(parts) != want || string(parts[0]) != "chomage-debian-v1" ||
+	if len(data) > maxOutput || len(parts) != want || string(parts[0]) != "chomage-linux-v1" ||
 		string(parts[want-2]) != "end" || len(parts[want-1]) != 0 {
 		return nil, ErrIncomplete
 	}
@@ -127,21 +123,9 @@ func (f *Facts) sshPeer(t machine.SSH, raw string) error {
 }
 
 func (f *Facts) platform(v sections) error {
-	os := map[string]string{}
-	for line := range strings.SplitSeq(v["os"], "\n") {
-		k, value, ok := strings.Cut(line, "=")
-		if !ok || (k != "ID" && k != "VERSION_ID") || os[k] != "" || value == "" {
-			return ErrIncomplete
-		}
-		if len(value) >= 2 && (value[0] == '"' || value[0] == '\'') && value[0] == value[len(value)-1] {
-			value = value[1 : len(value)-1]
-		}
-		os[k] = value
-	}
-	f.OSID, f.Version = os["ID"], os["VERSION_ID"]
-	f.Firmware, f.Hypervisor, f.BootID = v["firmware"], v["virtualization"], v["boot"]
-	if f.OSID == "" || f.Version == "" || f.Firmware == "" || f.Hypervisor == "" || v["arch"] == "" || !validUUID(f.BootID) {
-		return fmt.Errorf("%w, operating system or boot", ErrIncomplete)
+	f.Firmware, f.BootID = v["firmware"], v["boot"]
+	if f.Firmware == "" || v["arch"] == "" || !validUUID(f.BootID) {
+		return fmt.Errorf("%w, firmware, architecture or boot ID", ErrIncomplete)
 	}
 	switch v["arch"] {
 	case "x86_64":
@@ -151,16 +135,8 @@ func (f *Facts) platform(v sections) error {
 	default:
 		return fmt.Errorf("%w, CPU architecture", ErrUnsupported)
 	}
-	if f.Hypervisor == "qemu" && slices.Contains(strings.Fields(v["kvm"]), "kvm") {
-		f.Hypervisor = "kvm"
-	}
-	switch {
-	case f.OSID != "debian" || f.Version != "13":
-		return fmt.Errorf("%w, require Debian 13", ErrUnsupported)
-	case f.Hypervisor != "kvm":
-		return fmt.Errorf("%w, require a KVM guest", ErrUnsupported)
-	case !supportedFirmware(f.Arch, f.Firmware):
-		return fmt.Errorf("%w, require 64-bit UEFI on amd64 or arm64, or BIOS on amd64", ErrUnsupported)
+	if f.Firmware != "uefi" && f.Firmware != "non-efi" {
+		return fmt.Errorf("%w, unsupported firmware", ErrUnsupported)
 	}
 	return f.hardwareUUID(v["uuid"])
 }
@@ -222,16 +198,6 @@ func (f *Facts) memory(raw string) bool {
 }
 
 func (f *Facts) kernel(v sections) bool {
-	f.grub = v["grub"]
-	if f.grub != "none" && f.grub != "pending" {
-		if digest, err := hex.DecodeString(f.grub); err != nil || len(digest) != 32 || hex.EncodeToString(digest) != f.grub {
-			return false
-		}
-	}
-	if v["kernel"] != "CONFIG_KEXEC=y" && v["kernel"] != "# CONFIG_KEXEC is not set" {
-		return false
-	}
-	f.KexecConfigured = v["kernel"] == "CONFIG_KEXEC=y"
 	switch v["fileload"] {
 	case "CONFIG_KEXEC_FILE=y":
 		f.KexecFileConfigured = true
@@ -243,8 +209,8 @@ func (f *Facts) kernel(v sections) bool {
 	if f.HandoffGuard != "clear" && !validGuard(f.HandoffGuard) {
 		return false
 	}
-	for key, dst := range map[string]*bool{"loaded": &f.KexecLoaded, "disabled": &f.KexecDisabled, "tool": &f.KexecTool, "idle": &f.BootIdle} {
-		if !f.KexecConfigured && v[key] == "" && (key == "loaded" || key == "disabled") {
+	for key, dst := range map[string]*bool{"loaded": &f.KexecLoaded, "disabled": &f.KexecDisabled, "idle": &f.BootIdle} {
+		if !f.KexecFileConfigured && v[key] == "" && (key == "loaded" || key == "disabled") {
 			continue
 		}
 		if v[key] != "1" && v[key] != "0" {
@@ -271,7 +237,7 @@ func (f *Facts) kernel(v sections) bool {
 	switch v["secureboot"] {
 	case "":
 		f.SecureBoot = "unknown"
-		if f.Firmware == "bios" {
+		if f.Firmware == "non-efi" {
 			f.SecureBoot = "not-applicable"
 		}
 	case "disabled", "enabled", "absent", "unknown":

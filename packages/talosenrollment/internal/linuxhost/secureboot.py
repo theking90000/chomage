@@ -1,4 +1,4 @@
-# Shared by Debian inventory and both checks in the handoff helper.
+# Shared by Linux inventory and both checks in the handoff helper.
 import os
 import subprocess
 

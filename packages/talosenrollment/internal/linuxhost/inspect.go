@@ -1,6 +1,5 @@
-// Package debian implements the pinned SSH and guest-side checks from
-// main for one supported provisional OS. It owns no desired Debian state.
-package debian
+// Package linuxhost inspects Linux over SSH and boots Talos maintenance with kexec.
+package linuxhost
 
 import (
 	"bytes"
@@ -27,7 +26,7 @@ type Identity struct {
 
 var (
 	ErrIdentity     = errors.New("provisional target identity mismatch")
-	ErrIncomplete   = errors.New("incomplete Debian observation")
+	ErrIncomplete   = errors.New("incomplete Linux observation")
 	ErrUnsupported  = errors.New("unsupported provisional system")
 	ErrPrerequisite = errors.New("unsafe provisional boot")
 	ErrStaging      = errors.New("boot image transfer failed")
@@ -46,10 +45,6 @@ func validMAC(raw string) bool {
 func validAddress(raw string) bool {
 	a, err := netip.ParseAddr(raw)
 	return err == nil && a.Is4() && a.IsGlobalUnicast() && a.String() == raw
-}
-
-func supportedFirmware(arch, firmware string) bool {
-	return arch == "amd64" && (firmware == "bios" || firmware == "uefi") || arch == "arm64" && firmware == "uefi"
 }
 
 type Guest struct {
@@ -121,7 +116,7 @@ func Open(ctx context.Context, t machine.SSH, key []byte) (*Guest, error) {
 	if t.User == "" {
 		t.User = "root"
 	}
-	if t.User != "root" && t.User != "debian" {
+	if len(t.User) > 64 || strings.ContainsAny(t.User, "\x00\r\n") {
 		return nil, ErrUnsupported
 	}
 	signer, err := ssh.ParsePrivateKey(key)
@@ -173,7 +168,7 @@ func Open(ctx context.Context, t machine.SSH, key []byte) (*Guest, error) {
 // Both programs are fixed. No user-controlled text is interpolated.
 func (g *Guest) command(program string) string {
 	prefix := "exec "
-	if g.target.User == "debian" {
+	if g.target.User != "root" {
 		prefix += "/usr/bin/sudo -n -- "
 	}
 	return prefix + `/usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C SSH_CONNECTION="$SSH_CONNECTION" ` + program
@@ -208,11 +203,7 @@ var inventory []byte
 //go:embed secureboot.py
 var secureBootProbe string
 
-//go:embed grub.py
-var grubProbe string
-
-var bootProbes = secureBootProbe + "\n" + grubProbe
-var script = bytes.Replace(inventory, []byte("# BOOT_PROBES"), []byte(bootProbes), 1)
+var script = bytes.Replace(inventory, []byte("# BOOT_PROBES"), []byte(secureBootProbe), 1)
 
 const inspectProgram = "/bin/sh -eu -s"
 

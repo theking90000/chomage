@@ -17,7 +17,7 @@ The first lists repository commands and integrations. The second lists the works
 
 ## Describe a cluster
 
-The local example needs no machine. If you include one, use a [supported Debian 13 KVM guest](machines.md). The first machine runs the control plane, which manages the cluster, and can also run applications. **Applying an installation erases the guest’s system disk.**
+The local example needs no machine. If you include one, use a [Linux machine with kexec support](machines.md). The first machine runs the control plane, which manages the cluster, and can also run applications. **Applying an installation erases the machine’s system disk.**
 
 Start in a new directory outside any existing Git checkout.
 
@@ -48,7 +48,7 @@ You should see `cluster.yaml`, `identities.yaml` and `network.yaml`. The last fi
 
 For a real installation, first check the [machine requirements](machines.md). From the repository root, run `chomage machine add`, **answer yes to Control plane**, supply the server's SSH details and reachable WireGuard endpoint, and confirm the commit. If you included the first control plane during initialization, skip this command.
 
-**Installing Talos replaces the operating system and erases the system disk.** Back up the machine first. Review the commit, verify the SSH fingerprint independently and check the disk shown before approving installation.
+**Installing Talos replaces the operating system and erases the system disk.** Back up the machine first. Approving the boot stops services and loads the WireGuard private key into memory on the host. Review the commit, verify the SSH fingerprint independently and check the disk shown before approving installation.
 
 ```sh
 git show --stat

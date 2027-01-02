@@ -25,7 +25,7 @@ spec:
 | `provisioning.ssh` | object | Required when `provisioning` is present |
 | `provisioning.ssh.address` | string | Host address reachable by the workstation. Required for SSH · min length `1` · max length `253` |
 | `provisioning.ssh.port` | integer | SSH port. Optional · default `22` · min `1` · max `65535` |
-| `provisioning.ssh.user` | string | SSH account. Debian inspection accepts `root` or `debian` with noninteractive sudo. Optional · default `root` · min length `1` · max length `64` |
+| `provisioning.ssh.user` | string | SSH account. Use `root` or an account with passwordless `sudo -n`. Optional · default `root` · min length `1` · max length `64` |
 | `provisioning.ssh.key` | string | [Credential](../credentials.chomage.dev/credential.md) name for the SSH private key. The account must authorize its public key. Required for SSH · min length `1` · max length `253` |
 | `provisioning.ssh.hostKey` | string | Pinned OpenSSH Ed25519 host public key without options or comments. Optional · min length `1` · max length `8192` |
 

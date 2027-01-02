@@ -1,7 +1,6 @@
-# Embedded, fixed Debian 13 helper. The SSH client sends a bounded manifest
+# Embedded, fixed Linux helper. The SSH client sends a bounded manifest
 # and binary images on stdin, followed by a separate handoff decision.
 import ctypes
-import io
 import hashlib
 import json
 import os
@@ -71,18 +70,14 @@ def network(server, name, mac, prefix, gateway):
             and not {"dead", "linkdown"}.intersection(route.get("flags", [])), "identity")
 
 
-def preflight(boot, arch, needed, grub, secure):
+def preflight(boot, arch, needed, secure):
     require(read("/proc/sys/kernel/random/boot_id").strip() == boot.encode(), "identity")
     require(os.uname().machine == {"amd64": "x86_64", "arm64": "aarch64"}[arch], "identity")
-    if grub:
-        require(grub_probe() == grub, "identity")
-    else:
-        require(read("/proc/sys/kernel/kexec_load_disabled").strip() == b"0")
-    if not grub or os.path.exists("/sys/kernel/kexec_loaded"):
-        require(read("/sys/kernel/kexec_loaded").strip() == b"0")
+    require(read("/proc/sys/kernel/kexec_load_disabled").strip() == b"0")
+    require(read("/sys/kernel/kexec_loaded").strip() == b"0")
     require(b"[none]" in read("/sys/kernel/security/lockdown").split())
     if secure == "not-applicable":
-        require(arch == "amd64" and not os.path.exists("/sys/firmware/efi"))
+        require(not os.path.exists("/sys/firmware/efi"))
     else:
         require(secure in ("disabled", "absent"))
         require(read("/sys/firmware/efi/fw_platform_size").strip() == b"64", "identity")
@@ -93,8 +88,7 @@ def preflight(boot, arch, needed, grub, secure):
     require(command(SYSTEMCTL, "is-system-running") == b"running\n")
     require(not os.path.lexists("/run/systemd/shutdown/scheduled"))
     require(command(SYSTEMCTL, "show", "-p", "NJobs") == b"NJobs=0\n")
-    action = "reboot" if grub else "kexec"
-    for unit in (action + ".target", "systemd-" + action + ".service"):
+    for unit in ("kexec.target", "systemd-kexec.service"):
         state = command(SYSTEMCTL, "show", "-p", "LoadState", "-p", "ActiveState",
                         "-p", "NeedDaemonReload", unit).splitlines()
         require(set(state) == {b"LoadState=loaded", b"ActiveState=inactive", b"NeedDaemonReload=no"})
@@ -140,9 +134,6 @@ def run():
     require(ctypes.CDLL(None).prctl(4, 0, 0, 0, 0) == 0)  # PR_SET_DUMPABLE, this process only.
     manifest = hashlib.sha256()
     fields = field(manifest).split()
-    grub = fields.pop() if len(fields) == 12 else None
-    if grub is not None:
-        require(re.fullmatch("[0-9a-f]{64}", grub))
     boot, peer, server, port, arch, version, name, mac, prefix, gateway, secure = fields
     ssh = os.environ["SSH_CONNECTION"].split()
     require(len(ssh) == 4 and [ssh[0], ssh[2], ssh[3]] == [peer, server, port], "identity")
@@ -151,16 +142,12 @@ def run():
     digest = manifest.hexdigest()
     total = kernel[0] + initrd[0] + tail[0]
     require(tail[0] <= 2*MIB and total < 128*MIB)
-    if not grub:
-        config = read("/boot/config-" + os.uname().release, MIB)
-        require(b"CONFIG_KEXEC_FILE=y" in config.splitlines())
-    require(command(SYSTEMCTL, "--version").split()[:2] == [b"systemd", b"257"])
     require(command("/usr/bin/findmnt", "-rn", "-o", "FSTYPE", "--target", "/run") == b"tmpfs\n")
     root = os.lstat("/run")
     require(stat.S_ISDIR(root.st_mode) and root.st_uid == 0 and not root.st_mode & 0o022)
     fs = os.statvfs("/run")
     require(fs.f_bavail * fs.f_frsize >= total + 32*MIB)
-    preflight(boot, arch, 512*MIB + 3*total, grub, secure)
+    preflight(boot, arch, 512*MIB + 3*total, secure)
     network(server, name, mac, prefix, gateway)
     os.mkdir(GUARD, 0o700)
     lock = os.lstat(GUARD)
@@ -173,17 +160,9 @@ def run():
         i, (ihash, thash) = stage(root.st_dev, initrd, tail)
         print("verified", khash, ihash, thash, digest, flush=True)
         require(stream.readline(74) == b"handoff " + digest.encode("ascii") + b"\n" and stream.read(1) == b"")
-        preflight(boot, arch, 512*MIB + 2*total, grub, secure)
+        preflight(boot, arch, 512*MIB + 2*total, secure)
         network(server, name, mac, prefix, gateway)
-        if grub:
-            require(os.path.samestat(lock, os.lstat(GUARD)))
-            dispatched = True
-            grub_boot(grub, args, k, i)
-            print("queued", flush=True)
-            return
-        # Debian's stock systemd can use a preloaded kernel without any
-        # installed kexec-tools. Use only KEXEC_FILE_LOAD, flags zero.
-        # The failure path never falls back to the legacy load interface.
+        # Only use kexec_file_load. systemd executes the preloaded kernel.
         call = ctypes.CDLL(None).syscall
         long = ctypes.c_long
         call.restype = long
