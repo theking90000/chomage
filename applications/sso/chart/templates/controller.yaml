@@ -85,7 +85,7 @@ spec:
         - name: sso
           image: {{ required "set image" .Values.image | quote }}
           resources:
-            requests: {cpu: 10m, memory: 32Mi}
+            requests: {cpu: 5m, memory: 16Mi}
           env:
             - {name: POD_NAMESPACE, value: {{ .Release.Namespace | quote }}}
             - name: SSO_EDGE

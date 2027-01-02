@@ -46,7 +46,7 @@ spec:
         - name: scheduler
           image: {{ $image | quote }}
           resources:
-            requests: {cpu: 25m, memory: 64Mi}
+            requests: {cpu: 25m, memory: 32Mi}
           args: [scheduler, --config=/config/scheduler.yaml, --secure-port=0]
           volumeMounts:
             - {name: config, mountPath: /config}
@@ -76,7 +76,7 @@ spec:
         - name: driver
           image: {{ $image | quote }}
           resources:
-            requests: {cpu: 10m, memory: 32Mi}
+            requests: {cpu: 10m, memory: 48Mi}
           args: [controller]
 {{- if .Values.namespaceRouting }}
           env:
@@ -95,14 +95,14 @@ spec:
         - name: provisioner
           image: {{ .Values.provisioner | quote }}
           resources:
-            requests: {cpu: 10m, memory: 32Mi}
+            requests: {cpu: 10m, memory: 40Mi}
           args: [--csi-address=/csi/csi.sock, --extra-create-metadata, --timeout=60s]
           volumeMounts:
             - {name: socket, mountPath: /csi}
         - name: attacher
           image: {{ .Values.attacher | quote }}
           resources:
-            requests: {cpu: 10m, memory: 32Mi}
+            requests: {cpu: 10m, memory: 48Mi}
           args: [--csi-address=/csi/csi.sock, --timeout=60s]
           volumeMounts:
             - {name: socket, mountPath: /csi}
@@ -133,7 +133,7 @@ spec:
         - name: driver
           image: {{ $image | quote }}
           resources:
-            requests: {cpu: 25m, memory: 64Mi}
+            requests: {cpu: 25m, memory: 32Mi}
           args: [node]
           securityContext:
             privileged: true

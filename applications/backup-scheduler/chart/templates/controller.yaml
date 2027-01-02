@@ -55,7 +55,7 @@ spec:
         - name: controller
           image: {{ $image | quote }}
           resources:
-            requests: {cpu: 10m, memory: 32Mi}
+            requests: {cpu: 5m, memory: 24Mi}
           securityContext:
             runAsNonRoot: true
             runAsUser: 65532

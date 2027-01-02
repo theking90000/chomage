@@ -55,7 +55,7 @@ func checkScraping(t *testing.T, objects map[string]object, resolution string) o
 	pod := deployment["template"].(object)["spec"].(object)
 	container := pod["containers"].([]any)[0].(object)
 	requests := container["resources"].(object)["requests"]
-	if !reflect.DeepEqual(requests, object{"cpu": "100m", "memory": "200Mi"}) {
+	if !reflect.DeepEqual(requests, object{"cpu": "20m", "memory": "64Mi"}) {
 		t.Fatalf("unexpected resource requests: %v", requests)
 	}
 	toleration := object{"key": "node-role.kubernetes.io/control-plane", "operator": "Exists", "effect": "NoSchedule"}

@@ -67,7 +67,7 @@ spec:
         - name: edge
           image: {{ required "set image to the published Edge image" .Values.image | quote }}
           resources:
-            requests: {cpu: 10m, memory: 32Mi}
+            requests: {cpu: 5m, memory: 16Mi}
           env:
             - name: NODE_NAME
               valueFrom:

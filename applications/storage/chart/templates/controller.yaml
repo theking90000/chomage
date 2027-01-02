@@ -95,7 +95,7 @@ spec:
         - name: controller
           image: {{ $image | quote }}
           resources:
-            requests: {cpu: 10m, memory: 32Mi}
+            requests: {cpu: 5m, memory: 16Mi}
           env:
             - name: IMAGE
               value: {{ $image | quote }}

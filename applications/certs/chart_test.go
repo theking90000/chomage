@@ -40,9 +40,16 @@ func TestPackageBootstrap(t *testing.T) {
 		case "Deployment":
 			containers, _, _ := u.NestedSlice(obj.Object, "spec", "template", "spec", "containers")
 			for _, c := range containers {
-				requests, _, _ := u.NestedStringMap(c.(map[string]any), "resources", "requests")
-				if requests["cpu"] == "" || requests["memory"] == "" {
-					t.Errorf("%s is missing scheduling requests", obj.GetName())
+				container := c.(map[string]any)
+				name := container["name"].(string)
+				requests, _, _ := u.NestedStringMap(container, "resources", "requests")
+				cpu, memory := "5m", "24Mi"
+				if strings.HasPrefix(name, "cert-manager-") {
+					cpu = "10m"
+					memory = map[string]string{"cert-manager-controller": "40Mi", "cert-manager-cainjector": "32Mi", "cert-manager-webhook": "24Mi"}[name]
+				}
+				if requests["cpu"] != cpu || requests["memory"] != memory {
+					t.Errorf("%s has unexpected requests: %v", name, requests)
 				}
 			}
 		case "HelmRelease", "OCIRepository", "Issuer", "ClusterIssuer", "Certificate":

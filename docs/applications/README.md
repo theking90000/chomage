@@ -39,6 +39,35 @@ Run `chomage add edge` in your cluster repository to select a chart and review t
 
 For the CLI path, publish the reviewed commit to the [tracked branch](../init-example.md#sync-from-git). The Package reports `status.ready: true` for the current generation when the release is ready. Some helpers, including Edge and DNS, offer resource configuration when you run them again after declaring the Package. This second use configures the installed application.
 
+## Check capacity before an install or upgrade
+
+Kubernetes uses CPU and memory requests to place each Pod. A request of
+`100m` represents one tenth of a CPU core. A container can use more than
+its request. Leave room for startup, backups and other peaks.
+
+Count all containers that run together. For example, the default
+[Grafana](grafana/README.md#install) Pod requests 120m CPU and 384 MiB
+including its two sidecars. For a DaemonSet such as the Portable Storage
+node service, allow 30m CPU and 48 MiB on **each eligible node**.
+
+Check whether the rollout starts a new Pod before stopping the old one.
+For example, the [Chomage operator](../resources/packages.chomage.dev/package.md#operator-settings)
+needs room for both during an upgrade. Use historical measurements from
+similar workloads to estimate peak usage.
+
+If a Pod stays Pending, check its events and the node's allocated requests.
+Replace the names below with those from your cluster.
+
+```sh
+kubectl describe pod -n chomage-grafana grafana-example
+kubectl describe node worker-1
+```
+
+Look for `Insufficient cpu` or `Insufficient memory`. With
+[Metrics Server](metrics-server.md), `kubectl top pods -A --containers`
+shows recent usage. A node can look idle while its existing requests
+leave too little capacity for another Pod.
+
 ## Declare a Package in YAML
 
 A [Repository](../resources/packages.chomage.dev/package.md) describes where to find charts. Reuse it across installations. Each Package selects one chart and pins its exact content. In all examples, replace the digest placeholder with the chart's OCI manifest digest. You can obtain it with `oras resolve ghcr.io/theking90000/chomage/charts/edge:main` for Edge, substituting the chart name for other applications.
