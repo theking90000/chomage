@@ -19,8 +19,9 @@ spec:
     - namespace: chomage-metrics
       podSelector:
         matchLabels: {app: prometheus}
+    # Flannel can masquerade remote Pod traffic behind the node address.
     - nodeSelector:
-        matchLabels: {{ default (dict "node-role.kubernetes.io/control-plane" "") .Values.scraperNodeSelector | toJson }}
+        matchLabels: {kubernetes.io/os: linux}
 ---
 apiVersion: apps/v1
 kind: DaemonSet
@@ -36,7 +37,6 @@ spec:
       annotations:
         prometheus.io/scrape: "true"
         prometheus.io/port: "9100"
-        prometheus.io/node-label: "true"
     spec:
       automountServiceAccountToken: false
       nodeSelector: {kubernetes.io/os: linux}
