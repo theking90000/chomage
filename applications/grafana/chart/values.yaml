@@ -7,3 +7,6 @@ credentialsRef:
 ingress:
   edge: internet
   domain: ""
+# Trust ConfigMap publishers here as Grafana administrators.
+# Use ["ALL"] for a trusted cluster or [] to disable discovery.
+discoveryNamespaces: [chomage-grafana]

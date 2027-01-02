@@ -2,7 +2,11 @@
 
 Build dashboards in Grafana and keep them on a persistent volume. This
 Package runs one Grafana instance per cluster with SQLite. Add data sources
-and dashboards in the UI. [Metrics](../metrics.md) is optional.
+and dashboards in the UI or [publish ConfigMaps](discovery.md). [Metrics](../metrics.md) is optional.
+
+By default Grafana discovers ConfigMaps in `chomage-grafana`. Only trusted
+administrators should publish there. Review [discovery permissions](discovery.md#choose-trusted-publishers)
+before adding namespaces.
 
 ## Choose how people sign in
 
@@ -59,6 +63,9 @@ spec:
 
 ### Package settings
 
+- `discoveryNamespaces` defaults to `[chomage-grafana]`. Choose trusted
+  namespaces, `[ALL]` for cluster-wide discovery or `[]` to disable the
+  [dashboard and data source sidecars](discovery.md).
 - `storageClassName` is required for the 5 GiB SQLite volume.
 - `credentialsRef.name` is required. It supplies the stable key for
   encrypting data source credentials.
@@ -113,7 +120,9 @@ end existing Grafana sessions. Revoke active sessions separately if needed.
 
 **Transfer server administration before removing the last administrator.**
 Grant `server_admin` to a second trusted person and have them sign in and
-verify server access first. Grafana refuses to demote its last server
+verify server access first. The [reload identity](discovery.md#check-synchronization) can
+count as a server administrator. Keep a human administrator too. Grafana
+refuses to demote its last server
 administrator. If that person returns with only a lower grant, their login
 can fail until another server administrator exists.
 

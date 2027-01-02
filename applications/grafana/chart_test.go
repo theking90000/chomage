@@ -9,18 +9,25 @@ import (
 	"sigs.k8s.io/yaml"
 )
 
-func TestGrafana(t *testing.T) {
+func renderChart(t *testing.T, values, failure string, extra ...string) string {
+	t.Helper()
 	helm, err := exec.LookPath("helm")
 	if err != nil {
 		t.Skip("Helm is unavailable")
 	}
-	render := func(values string, failure string) string {
+
+	args := []string{"template", "grafana", "chart", "--set", values}
+	out, err := exec.Command(helm, append(args, extra...)...).CombinedOutput()
+	if (err != nil) != (failure != "") || !strings.Contains(string(out), failure) {
+		t.Fatalf("unexpected result for %q: %v\n%s", values, err, out)
+	}
+	return string(out)
+}
+
+func TestGrafana(t *testing.T) {
+	render := func(values, failure string) string {
 		t.Helper()
-		out, err := exec.Command(helm, "template", "grafana", "chart", "--set", values).CombinedOutput()
-		if (err != nil) != (failure != "") || !strings.Contains(string(out), failure) {
-			t.Fatalf("unexpected result for %q: %v\n%s", values, err, out)
-		}
-		return string(out)
+		return renderChart(t, values, failure)
 	}
 	const refs = "credentialsRef.name=key,adminPasswordRef.name=initial"
 	const values = "storageClassName=local," + refs
@@ -35,7 +42,7 @@ func TestGrafana(t *testing.T) {
 		render(values+",ingress.domain="+domain, "domain")
 	}
 	local := render(values, "")
-	if strings.Contains(local, "HTTPRoute") || strings.Contains(local, "grafana-oidc") || strings.Contains(local, "ConfigMap") {
+	if strings.Contains(local, "HTTPRoute") || strings.Contains(local, "grafana-oidc") || strings.Contains(local, "sso.chomage.dev/client") {
 		t.Fatal("local install depends on ingress or SSO")
 	}
 	public := render(values+",ingress.domain=g.example.org,ingress.edge=home", "")
