@@ -125,11 +125,11 @@ spec:
               containerPort: 9808
 ```
 
-Prometheus adds the Pod's namespace, name and Kubernetes node name as
-`namespace`, `pod` and `scrape_node` on every Pod scrape. [Node Exporter](node-exporter.md)
-uses `scrape_node` to filter the Nodes dashboard. Upgrading from a version
-without this label starts new time series. Earlier samples keep their
-original labels until they expire.
+Prometheus labels each annotated pod target with its namespace
+(`namespace`), pod name (`pod`) and Kubernetes node name (`scrape_node`).
+The [Nodes dashboard](node-exporter.md#view-node-history) uses `scrape_node`
+to filter by machine. A change to these labels starts a new time series.
+Stored samples keep their original labels until they expire.
 
 Prometheus scrapes running pods every 30 seconds. The annotation must match
 a declared TCP port on a regular container. The port name is optional.

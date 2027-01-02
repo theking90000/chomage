@@ -46,6 +46,10 @@ func TestNodeExporter(t *testing.T) {
 		if !json.Valid([]byte(data)) || !strings.Contains(data, "scrape_node") || !strings.Contains(data, "chomage-prometheus") {
 			t.Fatal("invalid Nodes dashboard")
 		}
+		// Reserved blocks are free even when ordinary users cannot allocate them.
+		if !strings.Contains(data, "1 - node_filesystem_free_bytes") || strings.Contains(data, "1 - node_filesystem_avail_bytes") {
+			t.Fatal("filesystem usage must exclude free reserved blocks")
+		}
 		return
 	}
 	t.Fatal("missing Nodes dashboard")
