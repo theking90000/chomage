@@ -7,3 +7,6 @@ credentialsRef:
 ingress:
   edge: internet
   domain: ""
+# Trust ConfigMap publishers here as Grafana administrators.
+# ALL watches every namespace. List trusted namespaces to restrict access or [] to disable.
+discoveryNamespaces: [ALL]

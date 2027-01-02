@@ -53,7 +53,7 @@ The Package selects the chart. The published chart pins its container image.
 | [Backup Scheduler](../../applications/backup-scheduler/README.md) | `charts/backup-scheduler` | `images/backup-scheduler` |
 | [Metrics Server](../../applications/metrics-server.md) | `charts/metrics-server` | Upstream `registry.k8s.io/metrics-server/metrics-server` |
 | [Metrics](../../applications/metrics.md) | `charts/metrics` | Upstream `quay.io/prometheus/prometheus` |
-| [Grafana](../../applications/grafana/README.md) | `charts/grafana` | Upstream `grafana/grafana` |
+| [Grafana](../../applications/grafana/README.md) | `charts/grafana` | Upstream `grafana/grafana` and `kiwigrid/k8s-sidecar` |
 
 ## Private registries
 

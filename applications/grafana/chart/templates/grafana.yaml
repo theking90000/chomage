@@ -27,6 +27,11 @@ spec:
         runAsUser: 472
         fsGroup: 472
         seccompProfile: {type: RuntimeDefault}
+      {{- if .Values.discoveryNamespaces }}
+      serviceAccountName: grafana-discovery
+      initContainers:
+        {{- include "grafana.sidecars" . | nindent 8 }}
+      {{- end }}
       containers:
         - name: grafana
           image: grafana/grafana:13.4.1@sha256:5733544633c2af3000acf7cb689848aaa9a87f8562d15e3f27b3f0f1341263a7
@@ -37,6 +42,12 @@ spec:
             httpGet: {path: /api/health, port: 3000}
           volumeMounts:
             - {name: data, mountPath: /var/lib/grafana}
+            {{- if .Values.discoveryNamespaces }}
+            - {name: provider, mountPath: /etc/grafana/provisioning/dashboards, readOnly: true}
+            - {name: dashboards, mountPath: /tmp/dashboards, readOnly: true}
+            - {name: datasources, mountPath: /etc/grafana/provisioning/datasources, readOnly: true}
+            - {name: api-access, mountPath: /var/run/kubernetes, readOnly: true}
+            {{- end }}
           {{- if .Values.ingress.domain }}
           envFrom:
             - prefix: OIDC_
@@ -66,6 +77,23 @@ spec:
               exec /run.sh
           {{- end }}
           env:
+            {{- if .Values.discoveryNamespaces }}
+            # The reload API requires server admin. Trust only the dedicated
+            # service account and audience, independently of interactive SSO.
+            - {name: GF_AUTH_JWT_ENABLED, value: "true"}
+            - {name: GF_AUTH_JWT_HEADER_NAME, value: X-Grafana-Reload}
+            - {name: GF_AUTH_JWT_USERNAME_CLAIM, value: sub}
+            - {name: GF_AUTH_JWT_AUTO_SIGN_UP, value: "true"}
+            - {name: GF_AUTH_JWT_JWK_SET_URL, value: "https://kubernetes.default.svc/openid/v1/jwks"}
+            - {name: GF_AUTH_JWT_JWK_SET_BEARER_TOKEN_FILE, value: /var/run/kubernetes/token}
+            - {name: GF_AUTH_JWT_TLS_CLIENT_CA, value: /var/run/kubernetes/ca.crt}
+            - name: GF_AUTH_JWT_EXPECT_CLAIMS
+              value: '{"aud":["grafana-reload"],"sub":"system:serviceaccount:chomage-grafana:grafana-discovery"}'
+            - name: GF_AUTH_JWT_ROLE_ATTRIBUTE_PATH
+              value: "sub == 'system:serviceaccount:chomage-grafana:grafana-discovery' && 'GrafanaAdmin'"
+            - {name: GF_AUTH_JWT_ROLE_ATTRIBUTE_STRICT, value: "true"}
+            - {name: GF_AUTH_JWT_ALLOW_ASSIGN_GRAFANA_ADMIN, value: "true"}
+            {{- end }}
             {{- if .Values.adminPasswordRef }}
             - name: GF_SECURITY_ADMIN_PASSWORD
               valueFrom:
@@ -97,3 +125,24 @@ spec:
       volumes:
         - name: data
           persistentVolumeClaim: {claimName: grafana-data}
+        {{- if .Values.discoveryNamespaces }}
+        - name: provider
+          configMap: {name: grafana-provisioning}
+        - {name: dashboards, emptyDir: {}}
+        - {name: datasources, emptyDir: {}}
+        - name: api-access
+          projected:
+            sources:
+              - serviceAccountToken: {path: token}
+              - configMap:
+                  name: kube-root-ca.crt
+                  items: [{key: ca.crt, path: ca.crt}]
+              - downwardAPI:
+                  items:
+                    - path: namespace
+                      fieldRef: {fieldPath: metadata.namespace}
+        - name: reload
+          projected:
+            sources:
+              - serviceAccountToken: {path: token, audience: grafana-reload, expirationSeconds: 600}
+        {{- end }}

@@ -1,0 +1,58 @@
+{{- with .Values.discoveryNamespaces }}
+{{- if and (has "ALL" .) (gt (len .) 1) }}
+{{- fail "ALL must be the only entry in discoveryNamespaces" }}
+{{- end }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: grafana-discovery
+  namespace: chomage-grafana
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: chomage-grafana-discovery
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [list, watch]
+{{- range . }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+{{- if eq . "ALL" }}
+kind: ClusterRoleBinding
+metadata:
+  name: chomage-grafana-discovery
+{{- else }}
+kind: RoleBinding
+metadata:
+  name: chomage-grafana-discovery
+  namespace: {{ . | quote }}
+{{- end }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: chomage-grafana-discovery
+subjects:
+  - {kind: ServiceAccount, name: grafana-discovery, namespace: chomage-grafana}
+{{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-provisioning
+  namespace: chomage-grafana
+data:
+  dashboards.yaml: |
+    apiVersion: 1
+    providers:
+      - name: chomage
+        type: file
+        updateIntervalSeconds: 30
+        disableDeletion: false
+        allowUiUpdates: false
+        options:
+          path: /tmp/dashboards
+          foldersFromFilesStructure: true
+{{- end }}

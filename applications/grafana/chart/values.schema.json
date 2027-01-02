@@ -1,6 +1,15 @@
 {
   "type": "object",
   "properties": {
+    "discoveryNamespaces": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "maxLength": 63,
+        "pattern": "^(ALL|[a-z0-9]([-a-z0-9]*[a-z0-9])?)$"
+      }
+    },
     "adminPasswordRef": {
       "type": "object",
       "required": ["name"],
