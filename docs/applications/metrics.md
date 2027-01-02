@@ -8,10 +8,12 @@ measurements for autoscaling.
 
 ## Access and prerequisites
 
-**Anyone who can reach `prometheus.chomage-metrics.svc:9090` can query
-cluster-wide history over HTTP without signing in.** Restrict network
-access to trusted clients and limit who can query the optional Grafana
-data source.
+**Metrics does not yet support authentication for Prometheus queries.**
+Any workload that can reach `prometheus.chomage-metrics.svc:9090` over
+HTTP can read cluster-wide history, even on a single-user cluster.
+[Grafana sign-in](grafana/README.md) protects Grafana only. Keep the
+Prometheus service private and use network controls outside Metrics
+to block access from untrusted workloads.
 
 Prometheus can list and watch nodes and read kubelet
 metrics for **all namespaces**. The `namespaces` setting limits only
