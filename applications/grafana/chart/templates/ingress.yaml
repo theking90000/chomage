@@ -29,6 +29,7 @@ metadata:
 data:
   client.yaml: |
     version: v1
+    identifier: grafana
     displayName: Grafana
     redirectUris: [{{ printf "https://%s/login/generic_oauth" $domain | quote }}]
     permissions: [{name: read}, {name: write}, {name: admin}, {name: server_admin}]

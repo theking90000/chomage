@@ -77,6 +77,12 @@ spec:
 ## Grant access with Pocket ID
 
 **The `server_admin` permission grants control of the entire Grafana server.**
+The Package advertises `grafana` when a hostname is set. For an existing
+installation, [upgrade SSO first](../sso/README.md#upgrade-existing-grants).
+Only use [logical grants](../sso/sso-group.md#choose-the-client) when you
+trust all client publishers. Otherwise use
+`clientRef: {namespace: chomage-grafana, name: grafana}` instead of `client`.
+
 Use a dedicated [SSOGroup](../sso/sso-group.md) and review any existing
 members before publishing. Pocket ID can adopt a group with the same name.
 
@@ -87,7 +93,7 @@ metadata: {name: grafana-operators, namespace: chomage-system}
 spec:
   displayName: Grafana operators
   grants:
-    - clientRef: {namespace: chomage-grafana, name: grafana}
+    - client: grafana
       permissions: [server_admin]
 ```
 

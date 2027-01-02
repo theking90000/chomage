@@ -154,6 +154,15 @@ retrying. For `LoginCodeError`, check whether another resource owns the
 login Secret. For `RateLimited`, let the operator retry the pending request.
 Keep the existing passkey available throughout recovery. A new code does not change the encryption Credential.
 
+## Upgrade existing grants
+
+Upgrade the SSO Package and wait for its controller and CRDs before
+publishing `identifier` or `grants[].client`, including through an upgraded
+Grafana Package. Older SSO controllers reject unknown ConfigMap fields
+and can withdraw the registration. Existing `clientRef` grants keep
+working. To migrate, first publish the client identifier, check that
+only the intended client declares it, then replace `clientRef` with `client`.
+
 ## Give a group access to one application
 
 Suppose Reports runs in the existing `apps` namespace and supports OIDC.
@@ -165,6 +174,7 @@ apiVersion: sso.chomage.dev/v1
 kind: OIDCClient
 metadata: {name: reports, namespace: apps}
 spec:
+  identifier: reports
   displayName: Reports
   redirectUris: ["https://reports.example.com/callback"]
   permissions: [{name: read}, {name: write}]
@@ -176,15 +186,18 @@ metadata: {name: editors, namespace: chomage-system}
 spec:
   displayName: Editors
   grants:
-    - clientRef: {namespace: apps, name: reports}
+    - client: reports
       permissions: [read, write]
 ```
 
 The [OIDCClient](oidc-client.md) registers Reports and requests a Secret.
-The [SSOGroup](sso-group.md) grants both permissions to Editors.
+The [SSOGroup](sso-group.md#choose-the-client) grants both permissions
+to Editors through the logical identifier `reports`. Editors can exist
+before Reports. Use logical identifiers only with trusted publishers.
 Omitting `members` keeps membership editable in Pocket ID.
 
-1. Check that both resources report `Ready` for their current generations.
+1. Check that both resources report `Ready` and that the group reports
+   `GrantsResolved=True` for their current generations.
    Configure Reports to read `issuer_url`, `client_id` and `client_secret`
    from Secret `apps/reports-oidc`. Request the `openid` scope and map
    the `permissions` array from the ID token or UserInfo to read and write
@@ -256,8 +269,10 @@ The installation Package uses the separate boolean `status.ready`.
 Compare `status.observedGeneration` (integer) with `metadata.generation`.
 A mismatch means the status describes an older declaration. The string
 `status.reason` also appears in the Ready entry of `status.conditions[]`.
-Its `type`, `status` and `reason` are strings. Only `Ready` sets
-`status` to `"True"`. The other reasons set it to `"False"`.
+Its `type`, `status` and `reason` are strings. The Ready condition is true
+only for the reason `Ready`. Groups have a separate
+[`GrantsResolved` condition](sso-group.md#status-and-revocation) with an
+optional string `message` naming unresolved clients and permissions.
 
 | Reason | What to check |
 | --- | --- |
@@ -268,4 +283,3 @@ Its `type`, `status` and `reason` are strings. Only `Ready` sets
 | `AdminConflict` | The SSOUser name, username or email conflicts with the Package administrator. Choose a separate account. |
 | `InvalidClient` | Check callback URLs, permission names and the Secret name on the client. |
 | `WaitingForGroups` | New logins to this client are blocked. Check the [groups granting access](sso-group.md#status-and-revocation) and correct any missing members. |
-| `UnresolvedGrant` | Check the group’s client namespace, name and permission list. Valid grants can still work. |

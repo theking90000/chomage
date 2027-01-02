@@ -27,12 +27,16 @@ func list(s fields, k string) []any { v, _ := s[k].([]any); return v }
 // identifiers bounded even for long or identically named Kubernetes clients.
 func identity(k string) string { return fmt.Sprintf("chomage_%x", sha256.Sum256([]byte(k))) }
 
-var permissionName = regexp.MustCompile("^[a-z][a-z0-9_-]{0,62}$")
+var grantName = regexp.MustCompile("^[a-z][a-z0-9_-]{0,62}$")
 
 func validClient(s fields) bool {
 	// The ConfigMap and the direct resource share the same closed v1 schema.
 	for key := range s {
 		switch key {
+		case "identifier":
+			if !grantName.MatchString(str(s, key)) {
+				return false
+			}
 		case "displayName", "secretName", "permissions", "redirectUris":
 		default:
 			return false
@@ -54,7 +58,7 @@ func validClient(s fields) bool {
 			}
 		}
 		name := str(perm, "name")
-		if !permissionName.MatchString(name) || seen[name] {
+		if !grantName.MatchString(name) || seen[name] {
 			return false
 		}
 		seen[name] = true
@@ -69,23 +73,63 @@ func validClient(s fields) bool {
 	return true
 }
 
-// Only resolved grants participate in either admission or claim emission.
-func groupGrants(g *object, catalog map[string]*object) (map[string][]string, bool) {
-	s := spec(g)
-	resolved := true
+// Logical names select existing Kubernetes clients. An empty target marks
+// an ambiguous identifier, regardless of inventory order.
+func logicalClients(catalog map[string]*object) map[string]string {
+	targets := map[string]string{}
+	for k, c := range catalog {
+		id := str(spec(c), "identifier")
+		if id == "" {
+			continue
+		}
+		if _, found := targets[id]; found {
+			targets[id] = ""
+		} else {
+			targets[id] = k
+		}
+	}
+	return targets
+}
+
+// Resolve each permission independently. Missing declarations are normal
+// when a group is installed before the applications it refers to.
+func groupGrants(g *object, catalog map[string]*object, targets map[string]string) (map[string][]string, fields) {
+	condition := fields{"type": "GrantsResolved", "status": "True", "reason": "Resolved"}
+	var problems []string
+	report := func(reason, detail string) {
+		if condition["status"] == "True" {
+			condition["status"] = "False"
+			condition["reason"] = reason
+		} else if condition["reason"] != reason {
+			condition["reason"] = "MultipleIssues"
+		}
+		// Bound status growth when many grants are waiting on one client.
+		if len(problems) < 10 {
+			problems = append(problems, reason+" "+detail)
+		} else if len(problems) == 10 {
+			problems = append(problems, "…")
+		}
+	}
 	grants := map[string][]string{}
-	for _, entry := range list(s, "grants") {
+	for _, entry := range list(spec(g), "grants") {
 		grant := entry.(fields)
-		ref := grant["clientRef"].(fields)
-		k := str(ref, "namespace") + "/" + str(ref, "name")
+		name := str(grant, "client")
+		k, found := targets[name]
+		if ref, ok := grant["clientRef"].(fields); ok {
+			k = str(ref, "namespace") + "/" + str(ref, "name")
+			name = k
+		} else if found && k == "" {
+			report("AmbiguousClient", name)
+			continue
+		}
 		client := catalog[k]
 		if client == nil {
-			resolved = false
+			report("ClientNotFound", name)
 			continue
 		}
 		for _, perm := range list(grant, "permissions") {
 			if !slices.ContainsFunc(list(spec(client), "permissions"), func(v any) bool { return v.(fields)["name"] == perm }) {
-				resolved = false
+				report("UnknownPermission", name+"/"+perm.(string))
 				continue
 			}
 			grants[k] = append(grants[k], perm.(string))
@@ -95,7 +139,10 @@ func groupGrants(g *object, catalog map[string]*object) (map[string][]string, bo
 		slices.Sort(perms)
 		grants[k] = slices.Compact(perms)
 	}
-	return grants, resolved
+	if len(problems) > 0 {
+		condition["message"] = strings.Join(problems, ", ")
+	}
+	return grants, condition
 }
 
 // Pocket ID merges custom claims from every membership, even groups that

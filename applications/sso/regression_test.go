@@ -47,6 +47,8 @@ func TestDiscoveredClientRejection(t *testing.T) {
 		{"malformed second document", document + "\n---\ninvalid: [", nil},
 		{"empty second document", document + "\n---\n", nil},
 		{"duplicate key", document + "\nsecretName: replaced", nil},
+		{"invalid identifier", document + "\nidentifier: Invalid/Name", nil},
+		{"empty identifier", document + "\nidentifier: \"\"", nil},
 		{"unknown field", document + "\nunknown: true", nil},
 		{"nested unknown", strings.Replace(document, "name: read", "name: read, unknown: true", 1), nil},
 		{"wrong type", strings.Replace(document, "name: read", "name: read, description: [bad]", 1), nil},

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/theking90000/chomage/base"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/rest"
@@ -62,12 +63,19 @@ func TestPocketIDIntegration(t *testing.T) {
 	if len(user.GetFinalizers()) == 0 {
 		t.Fatal("upstream administrator finalizer missing")
 	}
-	cm := &object{Object: fields{"apiVersion": "v1", "kind": "ConfigMap", "metadata": fields{"name": "reports", "labels": fields{"sso.chomage.dev/client": "true"}}, "data": fields{"client.yaml": document}}}
-	if _, err := api.Resource(configs).Namespace("apps").Create(ctx, cm, meta.CreateOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	grant := fields{"clientRef": fields{"namespace": "apps", "name": "reports"}, "permissions": []any{"read"}}
+	grant := fields{"client": "reporting", "permissions": []any{"read"}}
 	team := &object{Object: fields{"apiVersion": sso.String(), "kind": "SSOGroup", "metadata": fields{"name": "readers"}, "spec": fields{"displayName": "Readers", "grants": []any{grant}}}}
+	for _, invalid := range []fields{
+		{"permissions": []any{"read"}},
+		{"client": "reporting", "clientRef": fields{"namespace": "apps", "name": "reports"}, "permissions": []any{"read"}},
+		{"client": "Invalid ID", "permissions": []any{"read"}},
+	} {
+		bad := team.DeepCopy()
+		spec(bad)["grants"] = []any{invalid}
+		if _, err := api.Resource(groups).Namespace(r.namespace).Create(ctx, bad, meta.CreateOptions{DryRun: []string{meta.DryRunAll}}); !apierrors.IsInvalid(err) {
+			t.Fatalf("unexpected grant admission: %v", err)
+		}
+	}
 	if _, err := api.Resource(groups).Namespace(r.namespace).Create(ctx, team, meta.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
@@ -78,14 +86,21 @@ func TestPocketIDIntegration(t *testing.T) {
 		}
 		return res.State == base.Converged
 	}
+	waitFor("group before application", converge)
+	checkGroupStatus(t, admin, "readers", "ClientNotFound")
+	cm := &object{Object: fields{"apiVersion": "v1", "kind": "ConfigMap", "metadata": fields{"name": "reports", "labels": fields{"sso.chomage.dev/client": "true"}}, "data": fields{"client.yaml": document + "\nidentifier: reporting"}}}
+	if _, err := api.Resource(configs).Namespace("apps").Create(ctx, cm, meta.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
 	waitFor("initial reconciliation", converge)
+	checkGroupStatus(t, admin, "readers", "Resolved")
 	token, err := os.ReadFile(dir + "/api-key")
 	if err != nil {
 		t.Fatal(err)
 	}
 	// Read the actual server, never infer provider access from the requested spec.
-	hasGroups := func(n int) bool {
-		req, err := http.NewRequestWithContext(ctx, "GET", "http://127.0.0.1:17411/api/admin/clients/"+identity("apps/reports"), nil)
+	hasGroups := func(k string, n int) bool {
+		req, err := http.NewRequestWithContext(ctx, "GET", "http://127.0.0.1:17411/api/admin/clients/"+identity(k), nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -104,9 +119,33 @@ func TestPocketIDIntegration(t *testing.T) {
 		}
 		return client.IsGroupRestricted && len(client.AllowedUserGroups) == n
 	}
-	if !hasGroups(1) {
+	if !hasGroups("apps/reports", 1) {
 		t.Fatal("expected one authorized group")
 	}
+	// A second claimant suspends this logical grant. Neither client wins
+	// by list order. Renaming it restores the original grant automatically.
+	other := &object{Object: fields{"apiVersion": sso.String(), "kind": "OIDCClient", "metadata": fields{"name": "other"}, "spec": fields{
+		"identifier": "reporting", "displayName": "Other", "secretName": "other-oidc", "redirectUris": []any{"https://other.example.com/callback"}, "permissions": []any{fields{"name": "read"}},
+	}}}
+	if _, err := api.Resource(clients).Namespace(r.namespace).Create(ctx, other, meta.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor("ambiguous identifier", converge)
+	checkGroupStatus(t, admin, "readers", "AmbiguousClient")
+	if !hasGroups("apps/reports", 0) || !hasGroups(r.namespace+"/other", 0) {
+		t.Fatal("ambiguous grant applied")
+	}
+	other = fetch(t, admin, clients, r.namespace, "other")
+	spec(other)["identifier"] = "other"
+	if _, err := api.Resource(clients).Namespace(r.namespace).Update(ctx, other, meta.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor("identifier recovery", converge)
+	checkGroupStatus(t, admin, "readers", "Resolved")
+	if !hasGroups("apps/reports", 1) {
+		t.Fatal("grant did not recover")
+	}
+
 	// Pocket ID rejects a mapping of the reserved sub claim. Leave the policy
 	// broken until the separate restriction has reached the provider.
 	policy := fetch(t, admin, policies, "apps", "reports")
@@ -120,12 +159,12 @@ func TestPocketIDIntegration(t *testing.T) {
 	if len(p.failures) > 0 {
 		t.Fatal(p.failures)
 	}
-	waitFor("provider restriction", func() bool { return hasGroups(0) })
+	waitFor("provider restriction", func() bool { return hasGroups("apps/reports", 0) })
 	if readiness(fetch(t, admin, policies, "apps", "reports")) != "UpstreamNotReady" {
 		t.Fatal("application policy recovered before withdrawal was verified")
 	}
 	waitFor("policy recovery", converge)
-	if !hasGroups(1) {
+	if !hasGroups("apps/reports", 1) {
 		t.Fatal("access did not recover")
 	}
 	if err := cleanup(ctx, connect("sso-cleanup"), r.namespace, "sso"); err != nil {

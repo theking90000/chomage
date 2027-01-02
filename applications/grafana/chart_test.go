@@ -49,7 +49,7 @@ func TestGrafana(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
-		"kind: HTTPRoute", `name: "home"`, `hostnames: ["g.example.org"]`, `sso.chomage.dev/client: "true"`,
+		"kind: HTTPRoute", `name: "home"`, `hostnames: ["g.example.org"]`, `sso.chomage.dev/client: "true"`, "identifier: grafana",
 		"https://g.example.org/login/generic_oauth", "secretName: grafana-oidc", "name: grafana-oidc, optional: true",
 		`GF_AUTH_GENERIC_OAUTH_ROLE_ATTRIBUTE_STRICT, value: "true"`, `GF_AUTH_GENERIC_OAUTH_VALIDATE_ID_TOKEN, value: "true"`,
 	} {
