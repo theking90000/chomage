@@ -103,6 +103,9 @@ func TestDiscoveryContainers(t *testing.T) {
 		if i == 0 && (v["FOLDER_ANNOTATION"] != "grafana.chomage.dev/folder" || v["REQ_URL"] != "" || len(c.VolumeMounts) != 2) {
 			t.Fatal("dashboard watcher must only write files")
 		}
+		if i == 1 && (len(c.Args) != 1 || !strings.Contains(c.Args[0], "/api/health") || !strings.Contains(c.Args[0], "helpers.request") || !strings.Contains(c.Args[0], "exec python -u -m sidecar")) {
+			t.Fatal("missing deferred reload after Grafana startup")
+		}
 		if i == 1 && (v["REQ_SKIP_INIT"] != "true" || v["REQ_METHOD"] != "POST" || v["REQ_TOKEN_HEADER"] != main["GF_AUTH_JWT_HEADER_NAME"] || v["REQ_TOKEN_FILE"] != "/var/run/grafana/token" || v["REQ_URL"] != "http://127.0.0.1:3000/api/admin/provisioning/datasources/reload") {
 			t.Fatal("invalid datasource reload")
 		}
