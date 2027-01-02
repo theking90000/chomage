@@ -2,8 +2,8 @@
 storageClassName: ""
 credentialsRef:
   name: "" # Stable encryption key
-adminPasswordRef:
-  name: "" # Initial local admin password
+# Without a local password, a domain and SSO are required.
+# adminPasswordRef: {name: grafana-admin}
 ingress:
   edge: internet
   domain: ""

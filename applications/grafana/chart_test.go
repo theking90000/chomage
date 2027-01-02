@@ -26,7 +26,9 @@ func TestGrafana(t *testing.T) {
 	const values = "storageClassName=local," + refs
 	render(refs, "set storageClassName")
 	render("storageClassName=local", "set credentialsRef.name")
-	render("storageClassName=local,credentialsRef.name=key", "set adminPasswordRef.name")
+	const requiredSSO = "storageClassName=local,credentialsRef.name=key"
+	render(requiredSSO, "set ingress.domain")
+	render(requiredSSO+",ingress.domain=g.example.org,adminPasswordRef.name=", "adminPasswordRef")
 	render(values+",adminPasswordRef.name=key", "different Credentials")
 	render(values+",ingress.enabled=false", "enabled")
 	for _, domain := range []string{"*.example.org", "https://g.example.org", "invalid..com", "g.example.org/path", strings.Repeat("a", 64) + ".org"} {
@@ -56,20 +58,38 @@ func TestGrafana(t *testing.T) {
 		}
 	}
 
-	for _, doc := range strings.Split(public, "\n---\n") {
+	sso := render(requiredSSO+",ingress.domain=g.example.org", "")
+	for _, want := range []string{
+		"name: grafana-oidc, optional: false", `GF_SECURITY_DISABLE_INITIAL_ADMIN_CREATION, value: "true"`,
+		`GF_AUTH_DISABLE_LOGIN_FORM, value: "true"`, `GF_AUTH_BASIC_ENABLED, value: "false"`,
+	} {
+		if !strings.Contains(sso, want) || strings.Contains(public, want) {
+			t.Errorf("SSO only: %s", want)
+		}
+	}
+	if strings.Contains(sso, "admin-password") || strings.Contains(sso, "GF_SECURITY_ADMIN_PASSWORD") {
+		t.Fatal("SSO only requested a local password")
+	}
+	for _, want := range []string{"{name: server_admin}", `GF_AUTH_GENERIC_OAUTH_ALLOW_ASSIGN_GRAFANA_ADMIN, value: "true"`, "contains(permissions, 'server_admin') && 'GrafanaAdmin'", "contains(permissions, 'admin') && 'Admin'"} {
+		if !strings.Contains(sso, want) || !strings.Contains(public, want) {
+			t.Errorf("missing grant mapping: %s", want)
+		}
+	}
+	testStartup(t, public, false)
+	testStartup(t, sso, true)
+}
+
+func testStartup(t *testing.T, manifest string, required bool) {
+	t.Helper()
+	var deployment string
+	for _, doc := range strings.Split(manifest, "\n---\n") {
 		if strings.Contains(doc, "kind: Secret") && (strings.Contains(doc, "\ndata:") || strings.Contains(doc, "\nstringData:")) {
 			t.Fatal("chart rendered Secret data")
 		}
 		if strings.Contains(doc, "kind: Deployment") {
-			testStartup(t, doc)
-			return
+			deployment = doc
 		}
 	}
-	t.Fatal("no Deployment")
-}
-
-func testStartup(t *testing.T, deployment string) {
-	t.Helper()
 	var d appsv1.Deployment
 	if err := yaml.Unmarshal([]byte(deployment), &d); err != nil {
 		t.Fatal(err)
@@ -88,7 +108,16 @@ func testStartup(t *testing.T, deployment string) {
 		cmd := exec.Command("sh", "-ec", script)
 		cmd.Env = tc.env
 		out, err := cmd.CombinedOutput()
-		if err != nil || !strings.HasSuffix(strings.TrimSpace(string(out)), tc.want) || strings.Contains(string(out), "private") {
+		if strings.Contains(string(out), "private") {
+			t.Fatal("logged an OIDC credential")
+		}
+		if required && tc.want == "SSO=" {
+			if err == nil || strings.Contains(string(out), "SSO=") {
+				t.Fatal("started without required SSO credentials")
+			}
+			continue
+		}
+		if err != nil || !strings.HasSuffix(strings.TrimSpace(string(out)), tc.want) {
 			t.Fatalf("unexpected startup: %v %s", err, out)
 		}
 	}

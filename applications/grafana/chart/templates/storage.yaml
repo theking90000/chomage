@@ -20,10 +20,6 @@ spec:
       storage: 5Gi
 ---
 {{- $key := required "set credentialsRef.name" (trim .Values.credentialsRef.name) }}
-{{- $password := required "set adminPasswordRef.name" (trim .Values.adminPasswordRef.name) }}
-{{- if and $key (eq $key $password) }}
-{{- fail "use different Credentials for encryption and admin login" }}
-{{- end }}
 apiVersion: v1
 kind: Secret
 metadata:
@@ -31,5 +27,10 @@ metadata:
   namespace: chomage-grafana
   annotations:
     credentials.chomage.dev/secret-key: {{ $key | quote }}
-    credentials.chomage.dev/admin-password: {{ $password | quote }}
+    {{- with .Values.adminPasswordRef }}
+    {{- if eq $key .name }}
+    {{- fail "use different Credentials for encryption and admin login" }}
+    {{- end }}
+    credentials.chomage.dev/admin-password: {{ .name | quote }}
+    {{- end }}
 type: Opaque

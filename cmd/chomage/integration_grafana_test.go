@@ -50,7 +50,7 @@ spec: {encrypted: "example"}
 	check(t, err)
 	_, err = git(nil, "commit", "-m", "Repository")
 	check(t, err)
-	s := invoke(t, "add grafana", "2", "", "main", "local", "g.example.org", "home", "restored", "initial", "y")
+	s := invoke(t, "add grafana", "2", "", "main", "local", "g.example.org", "home", "restored", "y", "initial", "y")
 	w := &wizard{Session: s}
 	check(t, integrations["grafana"].Doctor(w))
 	pkg, err := s.Get(id("packages", "Package", "grafana"))
@@ -60,6 +60,11 @@ spec: {encrypted: "example"}
 	if len(ingress) != 2 || ingress["domain"] != "g.example.org" || ingress["edge"] != "home" {
 		t.Fatal(v)
 	}
+	if v["adminPasswordRef"].(spec)["name"] != "initial" {
+		t.Fatal(v)
+	}
+	delete(v, "adminPasswordRef")
+	check(t, checkGrafana(w, v, false))
 	for _, bad := range []spec{{"domain": "*.example.org"}, {"domain": "https://g.example.org"}, {"enabled": "false"}} {
 		v["ingress"] = bad
 		if checkGrafana(w, v, false) == nil {
@@ -67,10 +72,31 @@ spec: {encrypted: "example"}
 		}
 	}
 	delete(v, "ingress")
-	for _, name := range []string{"restored", "missing"} {
+	if checkGrafana(w, v, false) == nil {
+		t.Fatal("accepted a configuration with no login method")
+	}
+	for _, name := range []string{"", "restored", "missing"} {
 		v["adminPasswordRef"] = spec{"name": name}
 		if checkGrafana(w, v, false) == nil {
 			t.Errorf("accepted %s", name)
 		}
+	}
+}
+
+func TestGrafanaSSOOnly(t *testing.T) {
+	repo(t)
+	const pass = "test-password"
+	invoke(t, "init", "2", "", "", pass, pass, "", "n", "n", "y")
+	invoke(t, "add operator", "3", pass, "", testRegistry(t), "main", "n", "y")
+	s := invoke(t, "add grafana", "4", "", "main", "local", "g.example.org", "", "", "n", "y", pass, "y")
+	check(t, integrations["grafana"].Doctor(&wizard{Session: s}))
+	pkg, err := s.Get(id("packages", "Package", "grafana"))
+	check(t, err)
+	v := pkg.Spec()["values"].(spec)
+	if _, exists := v["adminPasswordRef"]; exists || v["ingress"].(spec)["domain"] != "g.example.org" {
+		t.Fatal(v)
+	}
+	if _, err := s.Get(id("credentials", "Credential", "grafana-admin")); err == nil {
+		t.Fatal("generated a local password for SSO only")
 	}
 }

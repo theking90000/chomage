@@ -1,5 +1,8 @@
-{{- if .Values.ingress.domain }}
 {{- $domain := .Values.ingress.domain }}
+{{- if not .Values.adminPasswordRef }}
+{{- $domain = required "set ingress.domain for SSO or supply adminPasswordRef for local access" $domain }}
+{{- end }}
+{{- if $domain }}
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
@@ -28,6 +31,6 @@ data:
     version: v1
     displayName: Grafana
     redirectUris: [{{ printf "https://%s/login/generic_oauth" $domain | quote }}]
-    permissions: [{name: read}, {name: write}, {name: admin}]
+    permissions: [{name: read}, {name: write}, {name: admin}, {name: server_admin}]
     secretName: grafana-oidc
 {{- end }}

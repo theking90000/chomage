@@ -11,12 +11,17 @@ import (
 
 func grafanaValues(w *wizard) (spec, error) {
 	values := spec{"storageClassName": w.ask("Grafana StorageClass name", "")}
-	if domain := strings.TrimSpace(w.read("HTTPS domain (empty for internal access)", false)); domain != "" {
+	domain := strings.TrimSpace(w.read("HTTPS domain (empty for internal access)", false))
+	if domain != "" {
 		values["ingress"] = spec{"domain": domain, "edge": w.ask("Edge name", "internet")}
 	}
 	fmt.Fprintln(w.out, "When restoring Grafana, reuse the original encryption Credential.")
 	values["credentialsRef"] = spec{"name": w.ask("Encryption key Credential name", "grafana-encryption")}
-	values["adminPasswordRef"] = spec{"name": w.ask("Initial admin password Credential name", "grafana-admin")}
+	if domain == "" || w.yes("Allow local password sign-in alongside SSO?", false) {
+		values["adminPasswordRef"] = spec{"name": w.ask("Initial admin password Credential name", "grafana-admin")}
+	} else {
+		fmt.Fprintln(w.out, "Grafana will wait for SSO. Grant server_admin to a trusted group for server administration.")
+	}
 	if w.err != nil {
 		return nil, w.err
 	}
@@ -28,11 +33,13 @@ func checkGrafana(w *wizard, values spec, generate bool) error {
 	if len(validation.IsDNS1123Subdomain(class)) != 0 {
 		return errors.New("Package/grafana: invalid storageClassName")
 	}
+	var domain string
 	if raw, present := values["ingress"]; present {
 		ingress, ok := raw.(spec)
 		if !ok {
 			return errors.New("Package/grafana: expected ingress.domain and optional ingress.edge")
 		}
+		domain, _ = ingress["domain"].(string)
 		for field, v := range ingress {
 			s, ok := v.(string)
 			if ok && ((field == "edge" && len(validation.IsDNS1123Subdomain(s)) == 0) ||
@@ -43,13 +50,22 @@ func checkGrafana(w *wizard, values spec, generate bool) error {
 		}
 	}
 	key, _ := values["credentialsRef"].(spec)
-	password, _ := values["adminPasswordRef"].(spec)
 	keyName, _ := key["name"].(string)
-	passwordName, _ := password["name"].(string)
-	if keyName == passwordName || len(validation.IsDNS1123Subdomain(keyName)) != 0 || len(validation.IsDNS1123Subdomain(passwordName)) != 0 {
-		return errors.New("Package/grafana: set credentialsRef.name and adminPasswordRef.name to distinct Credential names")
+	if len(validation.IsDNS1123Subdomain(keyName)) != 0 {
+		return errors.New("Package/grafana: invalid credentialsRef.name")
 	}
-	for _, name := range []string{keyName, passwordName} {
+	names := []string{keyName}
+	if raw, present := values["adminPasswordRef"]; present {
+		password, _ := raw.(spec)
+		name, _ := password["name"].(string)
+		if name == keyName || len(validation.IsDNS1123Subdomain(name)) != 0 {
+			return errors.New("Package/grafana: set adminPasswordRef.name to a distinct Credential name")
+		}
+		names = append(names, name)
+	} else if domain == "" {
+		return errors.New("Package/grafana: set ingress.domain for SSO or supply adminPasswordRef for local access")
+	}
+	for _, name := range names {
 		if generate {
 			if err := w.ensureSharedCredential(name); err != nil {
 				return err

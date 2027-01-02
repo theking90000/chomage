@@ -4,6 +4,19 @@ Build dashboards in Grafana and keep them on a persistent volume. This
 Package runs one Grafana instance per cluster with SQLite. Add data sources
 and dashboards in the UI. [Metrics](../metrics.md) is optional.
 
+## Choose how people sign in
+
+| `ingress.domain` | `adminPasswordRef` | Result |
+| --- | --- | --- |
+| Dedicated hostname | Omitted | SSO only. Grafana waits for the OIDC Secret. |
+| Dedicated hostname | Provided | Local password sign-in and optional SSO. |
+| Empty or omitted | Provided | Internal access with local password sign-in. |
+
+Choose a hostname or a local password, or both. Without a local password,
+install [SSO](../sso/README.md) first and plan who will have
+[server administration rights](#grant-access-with-pocket-id). An SSO outage
+blocks new sign-ins in this mode.
+
 ## Install
 
 Run the helper in your cluster repository.
@@ -13,18 +26,21 @@ chomage add grafana
 ```
 
 Choose the chart repository and tag, a filesystem [StorageClass](../storage/README.md)
-that supports ReadWriteOnce and an optional HTTPS hostname. Leave the hostname
-empty for internal access. With a hostname, choose an [Edge](../edge/README.md).
+that supports ReadWriteOnce and an optional HTTPS hostname. With a hostname,
+select an [Edge](../edge/README.md). The helper defaults to SSO only and
+asks whether to allow local passwords too. Leave the hostname empty for
+internal access with a local password.
 
-Select two different [Credentials](../../credentials.md). The helper offers
-to generate missing values and encrypt them for you and the cluster operator.
+Select the encryption [Credential](../../credentials.md) and, for local
+sign-in, a separate password Credential. The helper offers to generate
+missing values and encrypt them for you and the cluster operator.
 **When restoring a database, stop if the original encryption key is missing.**
 Review the commit and publish it to the tracked branch. Run `chomage doctor`
 to check the references in your checkout.
 
 For YAML, follow the [Repository and digest instructions](../README.md#declare-a-package-in-yaml).
-Replace the digest, storage class and Credential names. Both Credentials
-must already exist and be readable by the operator.
+This example requires SSO. Replace the digest, storage class, hostname and
+Credential name. The operator must be able to decrypt the Credential.
 
 ```yaml package
 apiVersion: packages.chomage.dev/v1
@@ -37,67 +53,69 @@ spec:
   values:
     storageClassName: local-ssd
     credentialsRef: {name: grafana-encryption}
-    adminPasswordRef: {name: grafana-admin}
+    ingress:
+      domain: grafana.example.com
 ```
 
-The three settings above are required. Chomage fills the
-[annotated Secret](../../resources/packages.chomage.dev/package.md#annotated-secrets)
-`chomage-grafana/grafana-security`. Grafana waits for both keys before starting.
+### Package settings
 
-- `credentialsRef.name` supplies the stable key for encrypting data source credentials.
-- `adminPasswordRef.name` supplies the initial local administrator password.
-  Changing this Credential does not reset a password stored in SQLite.
-
-## First local sign-in
-
-With the default internal access, use [administrative access](../../access.md) to retrieve the initial password
-in a private terminal and forward the Service.
-
-```sh
-kubectl -n chomage-grafana get secret grafana-security -o jsonpath='{.data.admin-password}' | base64 -d
-echo
-kubectl -n chomage-grafana port-forward service/grafana 3000:3000
-```
-
-Open http://localhost:3000 and sign in as `admin`. Change the password
-and store it securely. The Secret retains the initial password.
-Local sign-in remains available with SSO enabled.
-
-## Back up and restore
-
-Back up the 5 GiB claim `grafana-data`, the encrypted Credentials and the
-means to decrypt them. Uninstalling retains the namespace and claim. The
-Package recreates the Secret from the Credentials on reinstall. Restore
-the volume and the original Credentials first. Replacing the encryption
-key breaks access to saved data source credentials. Changing the storage
-class requires a data migration.
-
-## Publish over HTTPS
-
-Add this under `spec.values`, replacing the hostname. A nonempty
-`ingress.domain` must be a dedicated lowercase DNS hostname without a
-scheme, port, path or wildcard. The default `ingress.edge` is `internet`.
-Setting the domain publishes an
-[HTTPRoute](../ingress/http-route.md) through the selected [Edge](../edge/README.md).
-Wait for DNS and the certificate before using the HTTPS URL.
-
-```yaml
-ingress:
-  edge: internet
-  domain: grafana.example.com
-```
+- `storageClassName` is required for the 5 GiB SQLite volume.
+- `credentialsRef.name` is required. It supplies the stable key for
+  encrypting data source credentials.
+- `ingress.domain` defaults to an empty string. A dedicated lowercase DNS
+  hostname without a scheme, port, path or wildcard publishes an
+  [HTTPRoute](../ingress/http-route.md) and an
+  [SSO ConfigMap](../sso/oidc-client.md#register-before-installing-sso).
+  Wait for DNS and the certificate before using the HTTPS URL.
+- `ingress.edge` defaults to `internet`.
+- `adminPasswordRef.name` enables local sign-in and supplies the initial
+  administrator password for a new database. Omit the entire reference
+  for SSO only. Chomage delivers the requested keys through the
+  [annotated Secret](../../resources/packages.chomage.dev/package.md#annotated-secrets)
+  `chomage-grafana/grafana-security`.
 
 ## Grant access with Pocket ID
 
-Omit `ingress.domain` or set it to `""` to withdraw the route and the SSO
-registration. This can remove the generated OIDC Secret.
+**The `server_admin` permission grants control of the entire Grafana server.**
+Use a dedicated [SSOGroup](../sso/sso-group.md) and review any existing
+members before publishing. Pocket ID can adopt a group with the same name.
 
-Setting a hostname also publishes an [SSO ConfigMap](../sso/oidc-client.md#register-before-installing-sso).
-It stays idle until [SSO](../sso/README.md) is installed. Grafana reads
-the optional `grafana-oidc` Secret at startup. With missing or incomplete
-OIDC credentials, only local sign-in is available. If credentials arrive later
-or change, restart Grafana after the client is ready. This briefly interrupts
-service. Restart it after withdrawing credentials too.
+```yaml
+apiVersion: sso.chomage.dev/v1
+kind: SSOGroup
+metadata: {name: grafana-operators, namespace: chomage-system}
+spec:
+  displayName: Grafana operators
+  grants:
+    - clientRef: {namespace: chomage-grafana, name: grafana}
+      permissions: [server_admin]
+```
+
+Add a trusted operator to the group in Pocket ID. Sign in with SSO in a
+private window and check that server administration is available. Grafana
+selects the highest recognized permission at sign-in.
+
+| Permission | Access |
+| --- | --- |
+| `server_admin` | Grafana server administrator and organization Admin |
+| `admin` | Organization Admin only |
+| `write` | Editor |
+| `read` | Viewer |
+
+Without a recognized grant, SSO sign-in fails. Removing a grant does not
+end existing Grafana sessions. Revoke active sessions separately if needed.
+
+**Transfer server administration before removing the last administrator.**
+Grant `server_admin` to a second trusted person and have them sign in and
+verify server access first. Grafana refuses to demote its last server
+administrator. If that person returns with only a lower grant, their login
+can fail until another server administrator exists.
+
+Grafana reads `grafana-oidc` at startup. In SSO-only mode the Pod waits
+for the Secret and fails to start if any required field is empty. With local
+passwords enabled, Grafana starts without SSO if the Secret is missing or
+incomplete. If credentials arrive after startup or change, restart Grafana
+once the client is ready. This briefly interrupts service.
 
 ```sh
 kubectl -n chomage-grafana wait --for=condition=Ready oidcclient/grafana --timeout=2m
@@ -105,23 +123,43 @@ kubectl -n chomage-grafana rollout restart deployment/grafana
 kubectl -n chomage-grafana rollout status deployment/grafana
 ```
 
-Grant access through an [SSOGroup](../sso/sso-group.md). Choose a new group
-name or review existing members before applying this example.
+## Local sign-in and changing modes
+
+To allow local passwords, add this under `spec.values` and supply the
+referenced Credential. Keep the hostname for hybrid access or omit it
+to withdraw the route and SSO registration.
 
 ```yaml
-apiVersion: sso.chomage.dev/v1
-kind: SSOGroup
-metadata: {name: grafana-editors, namespace: chomage-system}
-spec:
-  displayName: Grafana editors
-  grants:
-    - clientRef: {namespace: chomage-grafana, name: grafana}
-      permissions: [write]
+adminPasswordRef: {name: grafana-admin}
 ```
 
-Add a member in Pocket ID and sign in with SSO in a private window.
-Check that the member can edit a dashboard. Grafana selects the highest
-granted organization role at login. `admin` grants Admin within the
-organization, `write` grants Editor and `read` grants Viewer. Server
-administration stays separate. Without a recognized grant, SSO sign-in
-fails. Removing a grant does not end existing Grafana sessions.
+For a new database, use [administrative access](../../access.md) to
+retrieve the initial password in a private terminal.
+
+```sh
+kubectl -n chomage-grafana get secret grafana-security -o jsonpath='{.data.admin-password}' | base64 -d
+echo
+```
+
+Sign in as `admin` over HTTPS. For internal access, run
+`kubectl -n chomage-grafana port-forward service/grafana 3000:3000`
+and open http://localhost:3000. Change the password and store it securely.
+
+Before removing `adminPasswordRef`, verify a fresh SSO login with
+`server_admin`. The next rollout disables password sign-in and HTTP Basic
+authentication. Existing accounts and sessions can remain in SQLite.
+Removing the annotation also leaves previously delivered password bytes
+in the Secret. Restrict access to it.
+
+Adding or changing the password Credential does not reset a stored password
+or guarantee a local administrator on an existing database. Verify local
+access before withdrawing SSO.
+
+## Back up and restore
+
+Back up the `grafana-data` claim, encrypted Credentials and the means to
+decrypt them. Uninstalling retains the namespace and claim. The Package
+recreates the Secret from the Credentials on reinstall. Restore the volume
+and the original Credentials first. Replacing the encryption key breaks
+access to saved data source credentials. Changing the storage class
+requires a data migration.

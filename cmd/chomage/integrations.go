@@ -19,7 +19,7 @@ var integrations = map[string]integration{
 	"certs":            {Add: addCerts, Doctor: doctorCerts},
 	"dns":              {Add: addDNS, Doctor: doctorDNS},
 	"edge":             {Add: addEdge, Doctor: doctorEdge},
-	"grafana":          chartIntegration("grafana", "Back up grafana-data and its original encryption Credential together. Restart Grafana after SSO credentials arrive."),
+	"grafana":          chartIntegration("grafana", "Back up grafana-data and its original encryption Credential together."),
 	"ingress":          {Add: addIngress, Doctor: doctorIngress},
 	"metrics":          chartIntegration("metrics", "Prometheus stores its history in a persistent volume in chomage-metrics."),
 	"metrics-server":   chartIntegration("metrics-server", "After syncing, run kubectl top nodes and kubectl top pods -A."),

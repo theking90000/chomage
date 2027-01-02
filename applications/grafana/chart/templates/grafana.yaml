@@ -40,7 +40,7 @@ spec:
           {{- if .Values.ingress.domain }}
           envFrom:
             - prefix: OIDC_
-              secretRef: {name: grafana-oidc, optional: true}
+              secretRef: {name: grafana-oidc, optional: {{ not (empty .Values.adminPasswordRef) }}}
           command: [/bin/sh, -ec]
           args:
             - |
@@ -54,15 +54,27 @@ spec:
                 export GF_AUTH_GENERIC_OAUTH_API_URL="$OIDC_userinfo_url"
                 export GF_AUTH_GENERIC_OAUTH_JWK_SET_URL="$OIDC_jwks_url"
                 export GF_AUTH_GENERIC_OAUTH_ENABLED=true
+              {{- if not .Values.adminPasswordRef }}
+              else
+                echo "Grafana requires a complete grafana-oidc Secret." >&2
+                exit 1
+              {{- else }}
               elif [ -n "$OIDC_client_id$OIDC_client_secret$OIDC_authorization_url$OIDC_token_url$OIDC_userinfo_url$OIDC_jwks_url" ]; then
                 echo "Incomplete grafana-oidc Secret. SSO disabled until restart." >&2
+              {{- end }}
               fi
               exec /run.sh
           {{- end }}
           env:
+            {{- if .Values.adminPasswordRef }}
             - name: GF_SECURITY_ADMIN_PASSWORD
               valueFrom:
                 secretKeyRef: {name: grafana-security, key: admin-password}
+            {{- else }}
+            - {name: GF_SECURITY_DISABLE_INITIAL_ADMIN_CREATION, value: "true"}
+            - {name: GF_AUTH_DISABLE_LOGIN_FORM, value: "true"}
+            - {name: GF_AUTH_BASIC_ENABLED, value: "false"}
+            {{- end }}
             - name: GF_SECURITY_SECRET_KEY
               valueFrom:
                 secretKeyRef: {name: grafana-security, key: secret-key}
@@ -73,10 +85,12 @@ spec:
             - {name: GF_AUTH_GENERIC_OAUTH_SCOPES, value: "openid profile email"}
             - {name: GF_AUTH_GENERIC_OAUTH_VALIDATE_ID_TOKEN, value: "true"}
             - {name: GF_AUTH_GENERIC_OAUTH_ROLE_ATTRIBUTE_STRICT, value: "true"}
+            - {name: GF_AUTH_GENERIC_OAUTH_ALLOW_ASSIGN_GRAFANA_ADMIN, value: "true"}
             - name: GF_AUTH_GENERIC_OAUTH_ROLE_ATTRIBUTE_PATH
               value: >-
                 type(permissions) == 'array' &&
-                (contains(permissions, 'admin') && 'Admin' ||
+                (contains(permissions, 'server_admin') && 'GrafanaAdmin' ||
+                contains(permissions, 'admin') && 'Admin' ||
                 contains(permissions, 'write') && 'Editor' ||
                 contains(permissions, 'read') && 'Viewer') || ''
             {{- end }}
