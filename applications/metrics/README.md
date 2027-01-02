@@ -2,8 +2,9 @@
 
 See the [operator guide](../../docs/applications/metrics.md) for discovery,
 storage and verification. The chart runs the upstream Prometheus image
-directly. It owns one pod discovery job and grants only list and watch on
-pods. Updating the config replaces the single writer.
+directly. The service account can list and watch pods in the configured
+namespaces, list and watch nodes cluster-wide and get `nodes/metrics`.
+Updating the config replaces the single writer.
 
 Check the multi-platform manifest digest for the release on
 [Quay](https://quay.io/repository/prometheus/prometheus?tab=tags)

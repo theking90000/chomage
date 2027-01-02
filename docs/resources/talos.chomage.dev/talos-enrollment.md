@@ -52,6 +52,29 @@ If Chomage stops during maintenance, rerun `chomage-k8s`. It uses the current de
 
 **Verify the disk shown in the erase prompt.** Chomage requires a single writable, unlayered disk and checks the boot, disk, partitions and uplink again after approval. It cannot compare that disk with a previous Debian inspection. Each installation attempt requires explicit approval.
 
+## Move a control plane to a worker
+
+Change one enrollment at a time. Keep at least two healthy control planes after the change. With only two voters, etcd cannot tolerate another failure. Prefer three.
+
+**Back up etcd and local data and evacuate workloads first.** Talos removes the local etcd replica and reboots the machine. Chomage does not drain the node, reinstall Talos or format the system disk.
+
+Select a worker [TalosConfiguration](talos-configuration.md) for the same cluster and Kubernetes configuration. Change only the enrollment’s `spec.configuration`. Leave the shared control plane configuration and network member in place.
+
+```diff
+ spec:
+   machine: node01
+-  configuration: control
++  configuration: worker
+   network:
+     member: node01
+```
+
+Run `chomage-k8s`. It checks the worker configuration and voting membership, then transfers leadership if needed. Verify the machine and member ID before typing the displayed `DEMOTE` confirmation.
+
+Once the remaining voters confirm removal, Chomage stages the worker configuration and reboots. It waits for the worker to become Ready before removing Talos-owned control plane markers and updating the other machines’ API endpoints and firewall rules.
+
+If interrupted, rerun `chomage-k8s` with the same declaration. Avoid a manual reboot between leaving etcd and staging the worker configuration. The previous boot configuration still selects the control plane role during that interval.
+
 ## WireGuard updates
 
 Chomage compares the declared topology with the configuration stored on the machine. An additive update can proceed while live peers are still catching up. Chomage checks the machine and interface identity, addresses and route conflicts before applying a change. Removing a stored peer, changing its endpoint or withdrawing an allowed IP requires confirmed withdrawal and recovery access. Removing a member from Git alone does not authorize that change.

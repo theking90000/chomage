@@ -31,7 +31,7 @@ func TestSharedCertificateLifecycle(t *testing.T) {
 		check(t, err)
 	}
 	run := func() { t.Helper(); _, err := r.Reconcile(ctx); check(t, err) }
-	ready := func(namespace, name, host string) {
+	ready := func(namespace, name, host string) string {
 		t.Helper()
 		api := c.Resource(certificates).Namespace(namespace)
 		obj, err := api.Get(ctx, name, meta.GetOptions{})
@@ -43,6 +43,7 @@ func TestSharedCertificateLifecycle(t *testing.T) {
 		crt, key, err := cert.GenerateSelfSignedCertKey(host, nil, nil)
 		check(t, err)
 		create(secrets, "Secret", namespace, secret, object{"data": object{"tls.crt": base64.StdEncoding.EncodeToString(crt), "tls.key": base64.StdEncoding.EncodeToString(key)}})
+		return (site{secret: namespace + "/" + secret, cert: crt}).sdsName()
 	}
 	auto := func(host string, want bool) {
 		t.Helper()
@@ -62,7 +63,7 @@ func TestSharedCertificateLifecycle(t *testing.T) {
 	route(first)
 	run()
 	auto(first, true)
-	ready(ns, hostnameID(first), first)
+	automaticKey := ready(ns, hostnameID(first), first)
 	run()
 	create(certificates, "Certificate", ns, "wildcard", object{"spec": object{"dnsNames": []any{wildcard}, "secretName": "shared"}})
 	route(second)
@@ -71,7 +72,7 @@ func TestSharedCertificateLifecycle(t *testing.T) {
 	auto(second, false)
 	snapshot, err := r.cache.GetSnapshot("node")
 	check(t, err)
-	if snapshot.GetResources(xds.SecretType)[ns+"/"+hostnameID(first)] == nil {
+	if snapshot.GetResources(xds.SecretType)[automaticKey] == nil {
 		t.Fatal("dropped working automatic key while wildcard pending")
 	}
 	// A failed observation must leave the entire working snapshot intact.
@@ -106,12 +107,12 @@ func TestSharedCertificateLifecycle(t *testing.T) {
 	outage("DNSBindingPruneUnavailable", "list", "dnsbindings", unavailable)
 	outage("CertificateListUnavailable", "list", "certificates", unavailable)
 	outage("ReferenceGrantUnavailable", "list", "referencegrants", unavailable)
-	ready(ns, "wildcard", wildcard)
+	sharedKey := ready(ns, "wildcard", wildcard)
 	run()
 	snapshot, err = r.cache.GetSnapshot("node")
 	check(t, err)
 	keys := snapshot.GetResources(xds.SecretType)
-	if len(keys) != 1 || keys[ns+"/shared"] == nil {
+	if len(keys) != 1 || keys[sharedKey] == nil {
 		t.Fatal("expected a single shared key")
 	}
 	auto(first, true)
