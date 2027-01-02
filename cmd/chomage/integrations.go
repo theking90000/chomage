@@ -23,7 +23,7 @@ var integrations = map[string]integration{
 	"ingress":            {Add: addIngress, Doctor: doctorIngress},
 	"metrics":            chartIntegration("metrics", "Prometheus stores its history in a persistent volume in chomage-metrics."),
 	"node-exporter":      chartIntegration("node-exporter", "Host metrics on TCP 9100 are unauthenticated. The firewall allows all Linux node addresses."),
-	"kube-state-metrics": chartIntegration("kube-state-metrics", "The exporter reads cluster-wide object state and exposes metrics for all namespaces on Pod port 8080."),
+	"kube-state-metrics": chartIntegration("kube-state-metrics", "The pod exposes cluster-wide metrics on TCP 8080 and diagnostics on TCP 8081 without authentication."),
 	"metrics-server":     chartIntegration("metrics-server", "After syncing, run kubectl top nodes and kubectl top pods -A."),
 	"sso":                {Add: addSSO, Doctor: doctorSSO},
 	"storage":            {Add: addStorage, Doctor: doctorStorage},

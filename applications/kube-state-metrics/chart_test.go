@@ -102,3 +102,14 @@ func TestStateExporter(t *testing.T) {
 	}
 	t.Fatal("missing metric filter")
 }
+
+func TestRejectUnsupportedNamespaceFilter(t *testing.T) {
+	helm, err := exec.LookPath("helm")
+	if err != nil {
+		t.Skip("Helm is unavailable")
+	}
+	out, err := exec.Command(helm, "template", "kube-state-metrics", "chart", "--set", "namespaces={private}").CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "namespaces") {
+		t.Fatalf("expected rejection of ineffective namespace filter, got %s", out)
+	}
+}
