@@ -57,6 +57,7 @@ const groups = {
     "docs/applications/metrics-server.md",
     "docs/applications/metrics.md",
     "docs/applications/node-exporter.md",
+    "docs/applications/kube-state-metrics.md",
     application("grafana"),
   ],
   Reference: ["docs/commands.md"],
