@@ -1,0 +1,7 @@
+apiVersion: v2
+name: kube-state-metrics
+description: kube-state-metrics and its Grafana dashboard
+version: 0.1.0
+appVersion: "2.21.0"
+sources:
+  - https://github.com/kubernetes/kube-state-metrics
