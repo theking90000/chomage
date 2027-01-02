@@ -71,10 +71,11 @@ the label, file or ConfigMap deletes the provisioned dashboard after sync.
 
 ## Publish a data source
 
-This example expects [Metrics](../metrics.md) to serve Prometheus. Apply it
-only if you have that Service or replace the URL with a reachable endpoint.
-Check for an existing Prometheus data source first. Names and UIDs must
-be unique per organization.
+[Metrics](../metrics.md#view-metrics-in-grafana) already publishes
+**Chomage Prometheus** with UID `chomage-prometheus`. Use that UID in
+dashboards for the built-in server. For a separate Prometheus instance,
+replace the example URL below with a reachable endpoint. Choose a unique
+name and UID within the organization.
 
 **With `prune: true`, removing this data source from provisioning deletes it.**
 This includes removing the label, deleting the ConfigMap or excluding its
@@ -94,17 +95,17 @@ data:
     apiVersion: 1
     prune: true
     datasources:
-      - name: Prometheus
-        uid: chomage-prometheus
+      - name: Example Prometheus
+        uid: example-prometheus
         type: prometheus
         access: proxy
-        url: http://prometheus.chomage-metrics.svc:9090
+        url: http://prometheus.monitoring.svc:9090
         editable: false
 ```
 
-Open **Connections → Data sources → Prometheus**. In Explore, select it
+Open **Connections → Data sources → Example Prometheus**. In Explore, select it
 and run `up` to verify connectivity. Reference the stable UID
-`chomage-prometheus` from dashboards.
+`example-prometheus` from dashboards.
 
 Use a separate ConfigMap with `.yaml` or `.yml` keys. Grafana reads its
 [native provisioning format](https://grafana.com/docs/grafana/latest/administration/provisioning/).

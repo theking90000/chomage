@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: chomage-metrics-dashboard
+  namespace: chomage-metrics
+  labels:
+    grafana.chomage.dev/dashboard: "true"
+  annotations:
+    grafana.chomage.dev/folder: Chomage
+data:
+  metrics.json: |
+{{ .Files.Get "dashboards/metrics.json" | indent 4 }}

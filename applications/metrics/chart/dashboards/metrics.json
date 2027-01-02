@@ -1,0 +1,98 @@
+{
+  "uid": "chomage-metrics",
+  "title": "Prometheus overview",
+  "tags": [
+    "chomage",
+    "metrics"
+  ],
+  "schemaVersion": 39,
+  "timezone": "browser",
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "refresh": "30s",
+  "editable": false,
+  "panels": [
+    {
+      "id": 1,
+      "title": "Head series",
+      "type": "stat",
+      "gridPos": {"x": 0, "y": 0, "w": 6, "h": 4},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [{"refId": "A", "expr": "sum(prometheus_tsdb_head_series{job=\"kubernetes-pods\",namespace=\"chomage-metrics\",pod=~\"prometheus-.+\"})", "legendFormat": "Series", "instant": true, "range": false}],
+      "fieldConfig": {"defaults": {"unit": "short", "color": {"mode": "fixed", "fixedColor": "blue"}}, "overrides": []},
+      "options": {"graphMode": "none", "textMode": "value", "colorMode": "value", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}}
+    },
+    {
+      "id": 2,
+      "title": "Ingestion",
+      "type": "stat",
+      "gridPos": {"x": 6, "y": 0, "w": 6, "h": 4},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [{"refId": "A", "expr": "sum(rate(prometheus_tsdb_head_samples_appended_total{job=\"kubernetes-pods\",namespace=\"chomage-metrics\",pod=~\"prometheus-.+\"}[5m]))", "legendFormat": "Samples/s", "instant": true, "range": false}],
+      "fieldConfig": {"defaults": {"unit": "suffix:samples/s", "color": {"mode": "fixed", "fixedColor": "purple"}}, "overrides": []},
+      "options": {"graphMode": "none", "textMode": "value", "colorMode": "value", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}}
+    },
+    {
+      "id": 3,
+      "title": "Targets up",
+      "type": "stat",
+      "gridPos": {"x": 12, "y": 0, "w": 6, "h": 4},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [{"refId": "A", "expr": "sum(up{job=\"kubernetes-pods\"})", "legendFormat": "Up", "instant": true, "range": false}],
+      "fieldConfig": {"defaults": {"unit": "short", "color": {"mode": "fixed", "fixedColor": "green"}}, "overrides": []},
+      "options": {"graphMode": "none", "textMode": "value", "colorMode": "value", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}}
+    },
+    {
+      "id": 4,
+      "title": "Targets down",
+      "type": "stat",
+      "gridPos": {"x": 18, "y": 0, "w": 6, "h": 4},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [{"refId": "A", "expr": "sum(1 - up{job=\"kubernetes-pods\"})", "legendFormat": "Down", "instant": true, "range": false}],
+      "fieldConfig": {"defaults": {"unit": "short", "color": {"mode": "thresholds"}, "thresholds": {"mode": "absolute", "steps": [{"value": null, "color": "green"}, {"value": 1, "color": "red"}]}}, "overrides": []},
+      "options": {"graphMode": "none", "textMode": "value", "colorMode": "value", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}}
+    },
+    {
+      "id": 5,
+      "title": "Targets up by namespace",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 4, "w": 12, "h": 9},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [{"refId": "A", "expr": "sum by (namespace) (up{job=\"kubernetes-pods\"})", "legendFormat": "{{namespace}}", "instant": false, "range": true}],
+      "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []},
+      "options": {"legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull"]}, "tooltip": {"mode": "multi", "sort": "desc"}}
+    },
+    {
+      "id": 6,
+      "title": "Slowest scrapes",
+      "type": "timeseries",
+      "gridPos": {"x": 12, "y": 4, "w": 12, "h": 9},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [{"refId": "A", "expr": "topk(5, scrape_duration_seconds{job=\"kubernetes-pods\"})", "legendFormat": "{{namespace}} / {{pod}}", "instant": false, "range": true}],
+      "fieldConfig": {"defaults": {"unit": "s"}, "overrides": []},
+      "options": {"legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull"]}, "tooltip": {"mode": "multi", "sort": "desc"}}
+    },
+    {
+      "id": 7,
+      "title": "Prometheus memory",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 13, "w": 12, "h": 9},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [{"refId": "A", "expr": "process_resident_memory_bytes{job=\"kubernetes-pods\",namespace=\"chomage-metrics\",pod=~\"prometheus-.+\"}", "legendFormat": "{{pod}}", "instant": false, "range": true}],
+      "fieldConfig": {"defaults": {"unit": "bytes"}, "overrides": []},
+      "options": {"legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull"]}, "tooltip": {"mode": "multi", "sort": "desc"}}
+    },
+    {
+      "id": 8,
+      "title": "TSDB blocks on disk",
+      "type": "timeseries",
+      "gridPos": {"x": 12, "y": 13, "w": 12, "h": 9},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [{"refId": "A", "expr": "prometheus_tsdb_storage_blocks_bytes{job=\"kubernetes-pods\",namespace=\"chomage-metrics\",pod=~\"prometheus-.+\"}", "legendFormat": "{{pod}}", "instant": false, "range": true}],
+      "fieldConfig": {"defaults": {"unit": "bytes"}, "overrides": []},
+      "options": {"legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull"]}, "tooltip": {"mode": "multi", "sort": "desc"}}
+    }
+  ]
+}

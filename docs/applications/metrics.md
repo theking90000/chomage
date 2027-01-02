@@ -32,6 +32,33 @@ spec:
     storageClassName: local-ssd
 ```
 
+## View metrics in Grafana
+
+**Before upgrading**, search your ConfigMaps and Grafana data sources for
+the UID `chomage-prometheus` and name `Chomage Prometheus`. Older examples
+used this UID in `prometheus-source`. If that declaration points to the
+same server, remove it first and wait for its removal before upgrading
+Metrics. Dependent panels can briefly lose data. If it points elsewhere,
+give it a separate UID and update its dashboards first. After upgrading,
+verify that each dashboard still queries its intended server.
+
+Metrics publishes two ConfigMaps in `chomage-metrics`. Prometheus works
+independently of [Grafana](grafana/README.md). When Grafana watches this
+namespace, open **Dashboards → Chomage → Prometheus overview**. The
+dashboard shows target availability, scrape duration, ingestion rate,
+head series, resident memory and disk usage for TSDB blocks.
+
+In Explore, select **Chomage Prometheus** and run `up`. Other dashboards
+can reference its stable UID `chomage-prometheus`. If you scope
+[Grafana discovery](grafana/discovery.md), include `chomage-metrics`.
+If you scope Prometheus scraping, include that namespace for Prometheus
+self-monitoring. A missing target produces no series. A failed scrape
+reports `up = 0`.
+
+Removing Metrics or excluding its ConfigMaps from discovery removes
+the dashboard and its data source. Dashboards that use this source will
+stop returning data.
+
 ## Publish a target
 
 Put annotations on the pod template. This example advertises an application
