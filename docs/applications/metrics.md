@@ -87,7 +87,7 @@ Longer history requires sufficient retention time and disk capacity.
 
 ## Storage capacity
 
-With cluster metrics enabled, **Volume capacity** shows usage for mounted
+**Volume capacity** shows usage for mounted
 claims whose drivers supply kubelet volume statistics. A missing measurement
 does not mean a volume is empty. [kube-state-metrics](kube-state-metrics.md)
 adds the requested size. The 24-hour projection extends the trend from the
@@ -100,7 +100,7 @@ filter. Pools can share a disk, so adding their free space can count it twice.
 
 ## Control plane
 
-Cluster metrics also grants Prometheus read access to the API server's
+Prometheus has read access to the API server's
 `/metrics` endpoint. **Control plane** shows request rates, latency,
 kubelet activity and etcd latency as seen by the API servers. Prometheus
 connects to each control-plane node's internal IP over TCP 6443 and checks
@@ -118,7 +118,6 @@ authentication. A missing Secret or key prevents Prometheus from starting.
 Add the following under `spec.values`, replacing the address and Secret name.
 
 ```yaml
-clusterMetrics: true
 controlPlaneEndpoints:
   scheduler:
     targets: ["scheduler.example.org:10259"]
@@ -128,7 +127,9 @@ controlPlaneEndpoints:
 The supported entries are `scheduler`, `controllerManager` and `etcd`.
 Each accepts a list of host and port pairs and one Secret name.
 All targets must serve `/metrics`. Remove an entry before retiring its
-Secret. Remove all entries before disabling cluster metrics.
+Secret. In Grafana, check **Dedicated metrics endpoints** for a value
+of 1 per target. If a target reports 0, check that Prometheus can reach
+it and that the server certificate covers the configured host or IP.
 
 ## View metrics in Grafana
 

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -42,11 +43,16 @@ func (s store) metrics(w http.ResponseWriter, r *http.Request) {
 // A missing report must not suppress independent volume observations.
 func (s store) poolMetrics(w http.ResponseWriter, ctx context.Context) {
 	samples, err := s.capacitySamples(ctx, time.Now().Unix())
-	if err != nil || len(samples) == 0 {
+	if err != nil {
+		log.Printf("pool metrics: get ConfigMap %s/capacity: %s", namespace, apierrors.ReasonForError(err))
+		return
+	}
+	if len(samples) == 0 {
 		return
 	}
 	list, err := s.client.Resource(pools).List(ctx, meta.ListOptions{})
 	if err != nil {
+		log.Printf("pool metrics: list StoragePools: %s", apierrors.ReasonForError(err))
 		return
 	}
 	for i := range list.Items {

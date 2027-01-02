@@ -170,7 +170,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "min by(namespace,persistentvolumeclaim) (predict_linear(kubelet_volume_stats_available_bytes{job=\"kubelet\",namespace=~\"$namespace\",persistentvolumeclaim=~\"$claim\"}[6h],86400))",
+          "expr": "min by(namespace,persistentvolumeclaim) (predict_linear(kubelet_volume_stats_available_bytes{job=\"kubelet\",namespace=~\"$namespace\",persistentvolumeclaim=~\"$claim\"}[6h],86400) and kubelet_volume_stats_available_bytes{job=\"kubelet\",namespace=~\"$namespace\",persistentvolumeclaim=~\"$claim\"})",
           "legendFormat": "{{namespace}} / {{persistentvolumeclaim}}",
           "range": true
         }
@@ -230,7 +230,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "predict_linear(portable_pool_filesystem_available_bytes{job=\"kubernetes-pods\",namespace=\"chomage-portable\"}[6h],86400)",
+          "expr": "predict_linear(portable_pool_filesystem_available_bytes{job=\"kubernetes-pods\",namespace=\"chomage-portable\"}[6h],86400) and portable_pool_filesystem_available_bytes{job=\"kubernetes-pods\",namespace=\"chomage-portable\"}",
           "legendFormat": "{{node}} / {{pool}}",
           "range": true
         }

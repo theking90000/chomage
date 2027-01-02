@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 func TestFreshPoolMetrics(t *testing.T) {
@@ -32,5 +34,11 @@ func TestFreshPoolMetrics(t *testing.T) {
 		if strings.Contains(scrape(), "portable_pool_") {
 			t.Fatal("obsolete sample exported")
 		}
+	}
+	if err := s.client.Resource(capacities).Namespace(namespace).Delete(t.Context(), "capacity", meta.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(scrape(), "portable_pool_") {
+		t.Fatal("missing report exported as pool capacity")
 	}
 }

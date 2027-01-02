@@ -72,7 +72,7 @@ spec:
         {{- range $name, $endpoint := .Values.controlPlaneEndpoints }}
         - name: tls-{{ $name | lower }}
           secret:
-            secretName: {{ required "set secretName" $endpoint.secretName | quote }}
+            secretName: {{ $endpoint.secretName | quote }}
             items:
               - {key: ca.crt, path: ca.crt}
               - {key: tls.crt, path: tls.crt}

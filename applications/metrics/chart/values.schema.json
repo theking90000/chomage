@@ -23,7 +23,7 @@
               "type": "array", "minItems": 1, "uniqueItems": true,
               "items": {"type": "string", "pattern": "^([a-zA-Z0-9._-]+|\\[[0-9a-fA-F:]+\\]):[1-9][0-9]{0,4}$"}
             },
-            "secretName": {"$ref": "#/definitions/optionalName", "minLength": 1}
+            "secretName": {"allOf": [{"$ref": "#/definitions/optionalName"}], "minLength": 1}
           }
         }
       }

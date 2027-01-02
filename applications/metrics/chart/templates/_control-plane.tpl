@@ -50,6 +50,6 @@
   metric_relabel_configs:
     - source_labels: [__name__]
       action: keep
-      regex: {{ index (dict "scheduler" "scheduler_(pending_pods|schedule_attempts_total|scheduling_attempt_duration_seconds_bucket)" "controllerManager" "workqueue_(depth|retries_total)" "etcd" "etcd_(server_has_leader|mvcc_db_total_size_in_bytes|server_leader_changes_seen_total|disk_wal_fsync_duration_seconds_bucket)") $name | quote }}
+      regex: {{ index (dict "scheduler" "scheduler_(pending_pods|schedule_attempts_total)" "controllerManager" "workqueue_(depth|retries_total)" "etcd" "etcd_(server_has_leader|mvcc_db_total_size_in_bytes|disk_wal_fsync_duration_seconds_bucket)") $name | quote }}
 {{- end }}
 {{- end }}

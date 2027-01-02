@@ -216,8 +216,10 @@ should report 1 before you interpret missing volume series.
 The [Volume capacity dashboard](../metrics.md#storage-capacity) shows
 available and total bytes on each pool's backing filesystem. The driver
 does not report per-claim usage. A missing mount or a sample older than
-30 seconds leaves a gap. These measurements do not account for pending
-reservations. Two pools on the same filesystem share space.
+30 seconds leaves a gap. If volume metrics still appear but all pools are
+missing, check the controller logs for errors reading the `capacity`
+ConfigMap or listing StoragePools. These measurements do not account for
+pending reservations. Two pools on the same filesystem share space.
 
 ## Operations
 

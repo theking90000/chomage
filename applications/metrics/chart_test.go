@@ -242,24 +242,39 @@ func TestCapacityRules(t *testing.T) {
 
 func TestControlPlaneEndpoints(t *testing.T) {
 	const endpoints = `controlPlaneEndpoints={"scheduler":{"targets":["scheduler.example.org:10259"],"secretName":"scheduler-metrics"},"etcd":{"targets":["[fd00::1]:2381"],"secretName":"etcd-metrics"},"controllerManager":{"targets":["controller.example.org:10257"],"secretName":"controller-metrics"}}`
-	m := render(t, "--set", "clusterMetrics=true", "--set-json", endpoints)
-	for _, want := range []string{`nonResourceURLs: ["/metrics"]`, "server_name: kubernetes.default.svc", "job_name: apiserver", "job_name: scheduler", "job_name: controllerManager", "job_name: etcd", "[fd00::1]:2381", "cert_file: /etc/metrics-tls/etcd/tls.crt", `secretName: "scheduler-metrics"`, "mountPath: /etc/metrics-tls/controllerManager"} {
+	m := render(t, "--set-json", endpoints)
+	for _, want := range []string{`nonResourceURLs: ["/metrics"]`, "server_name: kubernetes.default.svc", "job_name: apiserver", "[fd00::1]:2381"} {
 		if !strings.Contains(m, want) {
 			t.Errorf("missing %s", want)
 		}
 	}
-	if strings.Count(m, "credentials_file:") != 4 || strings.Contains(m, "insecure_skip_verify") || strings.Contains(m, "resources: [secrets]") {
+	for name, secret := range map[string]string{"scheduler": "scheduler-metrics", "controllerManager": "controller-metrics", "etcd": "etcd-metrics"} {
+		_, rest, found := strings.Cut(m, "job_name: "+name+"\n")
+		job, _, _ := strings.Cut(rest, "- job_name:")
+		if !found || strings.Contains(job, "authorization:") {
+			t.Fatalf("missing or token-bearing %s job", name)
+		}
+		dir := "/etc/metrics-tls/" + name
+		for _, want := range []string{"scheme: https", "follow_redirects: false", "ca_file: " + dir + "/ca.crt", "cert_file: " + dir + "/tls.crt", "key_file: " + dir + "/tls.key"} {
+			if !strings.Contains(job, want) {
+				t.Errorf("%s missing %s", name, want)
+			}
+		}
+		if !strings.Contains(m, "mountPath: "+dir+", readOnly: true") || !strings.Contains(m, `secretName: "`+secret+`"`) {
+			t.Errorf("missing %s credentials", name)
+		}
+	}
+	if strings.Contains(m, "insecure_skip_verify") || strings.Contains(m, "resources: [secrets]") {
 		t.Fatal("unexpected credential use")
 	}
-	for _, tc := range []struct{ enabled, targets string }{
-		{"false", endpoints},
-		{"true", strings.Replace(endpoints, "10259", "65536", 1)},
-		{"true", strings.Replace(endpoints, "scheduler.example.org", "http://scheduler.example.org", 1)},
-		{"true", strings.Replace(endpoints, "scheduler-metrics", "", 1)},
-		{"true", strings.Replace(endpoints, "controllerManager", "unknown", 1)},
+	for _, targets := range []string{
+		strings.Replace(endpoints, "10259", "65536", 1),
+		strings.Replace(endpoints, "scheduler.example.org", "http://scheduler.example.org", 1),
+		strings.Replace(endpoints, "scheduler-metrics", "", 1),
+		strings.Replace(endpoints, "controllerManager", "unknown", 1),
 	} {
-		if err := exec.Command("helm", "template", "metrics", "chart", "--set", "storageClassName=test,clusterMetrics="+tc.enabled, "--set-json", tc.targets).Run(); err == nil {
-			t.Errorf("accepted invalid endpoints %v", tc)
+		if err := exec.Command("helm", "template", "metrics", "chart", "--set", "storageClassName=test", "--set-json", targets).Run(); err == nil {
+			t.Errorf("accepted invalid endpoints %v", targets)
 		}
 	}
 }
