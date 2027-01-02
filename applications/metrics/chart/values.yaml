@@ -10,3 +10,6 @@ storageSize: 5Gi
 claimName: ""
 # Mount a pre-provisioned claim instead of creating one.
 existingClaim: ""
+# Opt in to cluster-wide telemetry, including workloads outside namespaces.
+clusterMetrics: false
+scraperNodeSelector: {}

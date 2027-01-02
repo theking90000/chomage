@@ -1,0 +1,237 @@
+{
+  "uid": "chomage-workloads",
+  "title": "Workloads",
+  "description": "Select a node, namespace, pod or container. Network traffic belongs to the whole pod.",
+  "tags": [
+    "chomage",
+    "metrics"
+  ],
+  "schemaVersion": 39,
+  "timezone": "browser",
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "refresh": "30s",
+  "editable": false,
+  "templating": {
+    "list": [
+      {
+        "name": "node",
+        "label": "Node",
+        "query": "label_values(up{job=\"cadvisor\"}, node)",
+        "type": "query",
+        "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+        "refresh": 1,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": {"text": "All", "value": "$__all"},
+        "sort": 1
+      },
+      {
+        "name": "namespace",
+        "label": "Namespace",
+        "query": "label_values(container_memory_working_set_bytes{job=\"cadvisor\",node=~\"$node\"}, namespace)",
+        "type": "query",
+        "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+        "refresh": 1,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": {"text": "All", "value": "$__all"},
+        "sort": 1
+      },
+      {
+        "name": "pod",
+        "label": "Pod",
+        "query": "label_values(container_memory_working_set_bytes{job=\"cadvisor\",node=~\"$node\",namespace=~\"$namespace\"}, pod)",
+        "type": "query",
+        "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+        "refresh": 1,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": {"text": "All", "value": "$__all"},
+        "sort": 1
+      },
+      {
+        "name": "container",
+        "label": "Container",
+        "query": "label_values(container_memory_working_set_bytes{job=\"cadvisor\",node=~\"$node\",namespace=~\"$namespace\",pod=~\"$pod\"}, container)",
+        "type": "query",
+        "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+        "refresh": 1,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": {"text": "All", "value": "$__all"},
+        "sort": 1
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "CPU usage",
+      "description": "",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 0, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (namespace,pod,container) (rate(container_cpu_usage_seconds_total{job=\"cadvisor\",node=~\"$node\",namespace=~\"$namespace\",pod=~\"$pod\",container=~\"$container\",container!=\"\",container!=\"POD\",pod!=\"\"}[5m]))",
+          "legendFormat": "{{namespace}} / {{pod}} \u00b7 {{container}}",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "cores",
+          "color": {"mode": "palette-classic"}
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      }
+    },
+    {
+      "id": 2,
+      "title": "Memory working set",
+      "description": "",
+      "type": "timeseries",
+      "gridPos": {"x": 12, "y": 0, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (namespace,pod,container) (container_memory_working_set_bytes{job=\"cadvisor\",node=~\"$node\",namespace=~\"$namespace\",pod=~\"$pod\",container=~\"$container\",container!=\"\",container!=\"POD\",pod!=\"\"})",
+          "legendFormat": "{{namespace}} / {{pod}} \u00b7 {{container}}",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "color": {"mode": "palette-classic"}
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      }
+    },
+    {
+      "id": 3,
+      "title": "CPU throttled periods",
+      "description": "Only containers with CPU quota counters report throttling.",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 8, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (namespace,pod,container) (rate(container_cpu_cfs_throttled_periods_total{job=\"cadvisor\",node=~\"$node\",namespace=~\"$namespace\",pod=~\"$pod\",container=~\"$container\",container!=\"\",container!=\"POD\",pod!=\"\"}[5m])) / sum by (namespace,pod,container) (rate(container_cpu_cfs_periods_total{job=\"cadvisor\",node=~\"$node\",namespace=~\"$namespace\",pod=~\"$pod\",container=~\"$container\",container!=\"\",container!=\"POD\",pod!=\"\"}[5m]))",
+          "legendFormat": "{{namespace}} / {{pod}} \u00b7 {{container}}",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "color": {"mode": "palette-classic"}
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      }
+    },
+    {
+      "id": 4,
+      "title": "OOM events over 5 minutes",
+      "description": "Requires cAdvisor OOM event counters.",
+      "type": "timeseries",
+      "gridPos": {"x": 12, "y": 8, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (namespace,pod,container) (increase(container_oom_events_total{job=\"cadvisor\",node=~\"$node\",namespace=~\"$namespace\",pod=~\"$pod\",container=~\"$container\",container!=\"\",container!=\"POD\",pod!=\"\"}[5m]))",
+          "legendFormat": "{{namespace}} / {{pod}} \u00b7 {{container}}",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {"mode": "palette-classic"}
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      }
+    },
+    {
+      "id": 5,
+      "title": "Receive by pod",
+      "description": "",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 16, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by(namespace,pod) (rate(container_network_receive_bytes_total{job=\"cadvisor\",node=~\"$node\",namespace=~\"$namespace\",pod=~\"$pod\",pod!=\"\"}[5m]))",
+          "legendFormat": "{{namespace}} / {{pod}}",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Bps",
+          "color": {"mode": "palette-classic"}
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      }
+    },
+    {
+      "id": 6,
+      "title": "Transmit by pod",
+      "description": "",
+      "type": "timeseries",
+      "gridPos": {"x": 12, "y": 16, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by(namespace,pod) (rate(container_network_transmit_bytes_total{job=\"cadvisor\",node=~\"$node\",namespace=~\"$namespace\",pod=~\"$pod\",pod!=\"\"}[5m]))",
+          "legendFormat": "{{namespace}} / {{pod}}",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Bps",
+          "color": {"mode": "palette-classic"}
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      }
+    }
+  ]
+}

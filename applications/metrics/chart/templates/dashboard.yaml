@@ -10,3 +10,7 @@ metadata:
 data:
   metrics.json: |
 {{ .Files.Get "dashboards/metrics.json" | indent 4 }}
+{{- if .Values.clusterMetrics }}
+  workloads.json: |
+{{ .Files.Get "dashboards/workloads.json" | indent 4 }}
+{{- end }}

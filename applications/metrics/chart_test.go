@@ -140,3 +140,48 @@ func TestGrafanaProvisioning(t *testing.T) {
 		}
 	}
 }
+
+func TestClusterMetrics(t *testing.T) {
+	plain := render(t)
+	for _, unexpected := range []string{"nodes/metrics", "role: node", "kind: FirewallPolicy", "workloads.json:", "nodeSelector:"} {
+		if strings.Contains(plain, unexpected) {
+			t.Errorf("unexpected default %s", unexpected)
+		}
+	}
+	scoped := render(t, "--set", "clusterMetrics=true,namespaces={alpha},scraperNodeSelector.scraper=yes")
+	for _, want := range []string{"resources: [nodes/metrics]", "ports: [10250]", "metrics_path: /metrics/cadvisor", "metrics_path: /metrics/resource", "workloads.json:", "namespace: \"alpha\""} {
+		if !strings.Contains(scoped, want) {
+			t.Errorf("missing %s", want)
+		}
+	}
+	if strings.Contains(scoped, "nodes/proxy") || strings.Contains(scoped, "insecure_skip_verify") || strings.Count(scoped, `{"scraper":"yes"}`) != 2 {
+		t.Fatal("unexpected access or placement")
+	}
+	var cm struct{ Data map[string]string }
+	for _, doc := range strings.Split(scoped, "\n---\n") {
+		if !strings.Contains(doc, "prometheus.yml: |") {
+			continue
+		}
+		if err := yaml.Unmarshal([]byte(doc), &cm); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var cfg struct {
+		Jobs []map[string]any `json:"scrape_configs"`
+	}
+	if err := yaml.Unmarshal([]byte(cm.Data["prometheus.yml"]), &cfg); err != nil || len(cfg.Jobs) < 4 {
+		t.Fatal("invalid scrape config", err)
+	}
+	for _, job := range cfg.Jobs {
+		if job["follow_redirects"] != false {
+			t.Fatal("redirects enabled")
+		}
+		if job["job_name"] == "kubernetes-pods" {
+			if job["authorization"] != nil {
+				t.Fatal("pod scrape carries credentials")
+			}
+		} else if job["scheme"] != "https" || job["tls_config"] == nil || job["authorization"] == nil || job["metric_relabel_configs"] == nil {
+			t.Fatalf("invalid secure job %v", job)
+		}
+	}
+}

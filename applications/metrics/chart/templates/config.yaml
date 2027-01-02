@@ -39,3 +39,31 @@ data:
             target_label: namespace
           - source_labels: [__meta_kubernetes_pod_name]
             target_label: pod
+      {{- if .Values.clusterMetrics }}
+      {{- range $job, $path := dict "kubelet" "/metrics" "cadvisor" "/metrics/cadvisor" "kubelet-resource" "/metrics/resource" }}
+      - job_name: {{ $job }}
+        scrape_interval: 30s
+        scheme: https
+        metrics_path: {{ $path }}
+        follow_redirects: false
+        authorization:
+          credentials_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+        tls_config:
+          ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+        kubernetes_sd_configs:
+          - role: node
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_node_name]
+            target_label: node
+        metric_relabel_configs:
+          - source_labels: [__name__]
+            action: keep
+            {{- if eq $job "cadvisor" }}
+            regex: 'container_(cpu_(usage_seconds|cfs_(throttled_)?periods)_total|memory_working_set_bytes|oom_events_total|network_(receive|transmit)_bytes_total)'
+            {{- else if eq $job "kubelet-resource" }}
+            regex: 'node_(cpu_usage_seconds_total|memory_working_set_bytes)'
+            {{- else }}
+            regex: 'kubelet_(running_pods|running_containers|volume_stats_(capacity_bytes|available_bytes|used_bytes|inodes|inodes_free)|pod_start_duration_seconds_bucket)'
+            {{- end }}
+      {{- end }}
+      {{- end }}
