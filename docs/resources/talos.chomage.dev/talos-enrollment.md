@@ -38,19 +38,19 @@ Each Machine and NetworkMember can belong to only one enrollment. Competing clai
 
 The selected member must be distinct from [Cluster.spec.accessFrom](../chomage.dev/cluster.md) and on the same network.
 
-## Installation
+## Installation and recovery
 
-Supply SSH access through the Machine for initial provisioning. **Installing Talos permanently erases the system disk and requires explicit approval.** Chomage manages the installed system through the Talos API over WireGuard.
+Supply SSH access through the Machine for [initial provisioning](../../machines.md#installation-boundary). **Back up the system disk and arrange console access first.** Installation permanently erases that disk.
 
-## GRUB installation and restart
+**Trust the Linux host, management network and any relay.** The in-memory boot image contains the machine’s WireGuard private key. The maintenance API accepts traffic from the management address. Declare any relay with its own enrollment and management member. Chomage verifies the relay’s live network before booting a dependent machine.
 
-Direct and relayed machines use their permanent WireGuard identities and routes throughout GRUB maintenance and installation. Declare all machines together. If the management route uses a relay, Chomage checks its live network before provisioning the dependent guest. The relay needs a TalosEnrollment with the same management member. It can still be waiting for etcd or Kubernetes.
+1. Approve `INSPECT` to check the Linux machine over SSH. If kexec file loading is unavailable, provisioning stops.
+2. Verify the SSH fingerprint and machine identity before approving `BOOT`. This interrupts the running system and starts Talos maintenance in memory. Chomage uses the same WireGuard identity during maintenance and after installation.
+3. Check the disk path and byte count before approving `ERASE`. Chomage checks the boot, disk, partitions and uplink again before submitting the installation to Talos.
 
-**Trust the management network and any relay.** Maintenance accepts Talos API traffic from the management address. Protect the Debian disk and snapshots because the GRUB image contains the guest’s WireGuard private key.
+If you decline `ERASE` and no installation has started, reboot from the console to return to the original system disk. The maintenance image lives in RAM.
 
-If Chomage stops during maintenance, rerun `chomage-k8s`. It uses the current declarations and live Talos observations. No saved inspection or previous approval is needed.
-
-**Verify the disk shown in the erase prompt.** Chomage requires a single writable, unlayered disk and checks the boot, disk, partitions and uplink again after approval. It cannot compare that disk with a previous Debian inspection. Each installation attempt requires explicit approval.
+If interrupted, rerun `chomage-k8s` with the same declarations. An installed system uses the Talos API directly. In maintenance, check the disk again because a new run has no saved SSH inspection. Each installation attempt requires explicit approval. If Linux still reports a pending handoff or a loaded kernel, inspect the console before retrying.
 
 ## Move a control plane to a worker
 
@@ -72,6 +72,8 @@ Select a worker [TalosConfiguration](talos-configuration.md) for the same cluste
 Run `chomage-k8s`. It checks the worker configuration and voting membership, then transfers leadership if needed. Verify the machine and member ID before typing the displayed `DEMOTE` confirmation.
 
 Once the remaining voters confirm removal, Chomage stages the worker configuration and reboots. It waits for the worker to become Ready before removing Talos-owned control plane markers and updating the other machines’ API endpoints and firewall rules.
+
+If you decline `ERASE` and no installation has started, reboot from the console to return to the original system disk. The maintenance image lives in RAM.
 
 If interrupted, rerun `chomage-k8s` with the same declaration. Avoid a manual reboot between leaving etcd and staging the worker configuration. The previous boot configuration still selects the control plane role during that interval.
 

@@ -13,12 +13,12 @@ import (
 	"time"
 
 	"github.com/theking90000/chomage/packages/talos"
-	"github.com/theking90000/chomage/packages/talosenrollment/internal/debian"
+	"github.com/theking90000/chomage/packages/talosenrollment/internal/linuxhost"
 )
 
 // The management path is identical before and after installation. Only
 // the declared management member may reach the maintenance API.
-func (t *target) maintenanceConfig(ctx context.Context, f debian.Facts) ([]byte, error) {
+func (t *target) maintenanceConfig(ctx context.Context, f linuxhost.Facts) ([]byte, error) {
 	key, err := privateKey(ctx, t.node)
 	if err != nil {
 		return nil, err
@@ -32,9 +32,9 @@ func (t *target) maintenanceConfig(ctx context.Context, f debian.Facts) ([]byte,
 }
 
 // Derive the installation target anew on both sides of the erase prompt.
-// No Debian session or prior approval is required to observe maintenance.
-func (t *target) maintenanceFacts(o *talos.Observation) (debian.Facts, error) {
-	var f debian.Facts
+// No Linux session or prior approval is required to observe maintenance.
+func (t *target) maintenanceFacts(o *talos.Observation) (linuxhost.Facts, error) {
+	var f linuxhost.Facts
 	if err := platform(o); err != nil {
 		return f, err
 	}
@@ -101,10 +101,21 @@ func (t *target) maintenanceFacts(o *talos.Observation) (debian.Facts, error) {
 	return f, t.checkUplink(f)
 }
 
+// DHCP leases and disk names can change across kernels. Check the physical
+// identity and capacity before asking the operator to confirm the live path.
+func (a *attempt) matchesMaintenance(f linuxhost.Facts) bool {
+	prev := a.facts
+	return prev.BootID != f.BootID && strings.EqualFold(prev.Identity.UUID, f.Identity.UUID) &&
+		prev.Arch == f.Arch && prev.Identity.MAC == f.Identity.MAC && prev.Identity.Bytes == f.Identity.Bytes
+}
+
 func (r *reconciler) installMaintenance(ctx context.Context, t *target, client *talos.Client, o *talos.Observation) error {
 	f, err := t.maintenanceFacts(o)
 	if err != nil {
 		return err
+	}
+	if boot := r.boots[t.name]; boot != nil && !boot.matchesMaintenance(f) {
+		return blocked("maintenance machine or disk differs from the approved Linux host")
 	}
 	payload, err := t.installConfig(ctx, f)
 	if err != nil {
@@ -115,7 +126,7 @@ func (r *reconciler) installMaintenance(ctx context.Context, t *target, client *
 	if err = t.recheck(ctx); err != nil {
 		return err
 	}
-	what := fmt.Sprintf("Machine/%s at %s, Talos %s %s, configuration %s\nMaintenance boot %s, hardware UUID %s, uplink %s\nDisk %s (%d bytes)", t.Machine, t.node.Address, debian.Version, f.Arch, t.Configuration, f.BootID, f.Identity.UUID, f.Identity.MAC, f.Identity.Disk, f.Identity.Bytes)
+	what := fmt.Sprintf("Machine/%s at %s, Talos %s %s, configuration %s\nMaintenance boot %s, hardware UUID %s, uplink %s\nDisk %s (%d bytes)", t.Machine, t.node.Address, linuxhost.Version, f.Arch, t.Configuration, f.BootID, f.Identity.UUID, f.Identity.MAC, f.Identity.Disk, f.Identity.Bytes)
 	if err = approveErase(ctx, t.Machine, what, f); err != nil {
 		return err
 	}

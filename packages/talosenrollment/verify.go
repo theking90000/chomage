@@ -15,15 +15,15 @@ import (
 	"github.com/theking90000/chomage/packages/network"
 	"github.com/theking90000/chomage/packages/network/topology"
 	"github.com/theking90000/chomage/packages/talos"
-	"github.com/theking90000/chomage/packages/talosenrollment/internal/debian"
+	"github.com/theking90000/chomage/packages/talosenrollment/internal/linuxhost"
 )
 
 func platform(o *talos.Observation) error {
 	if !talos.ValidUUID(o.BootID) || !talos.ValidUUID(o.UUID) {
 		return unknown("invalid Talos hardware or boot identity")
 	}
-	if o.Release != debian.Version || !o.Metal || images[o.Arch] == "" {
-		return blocked("expected Talos %s on a supported metal platform, automatic upgrade is unavailable", debian.Version)
+	if o.Release != linuxhost.Version || !o.Metal || images[o.Arch] == "" {
+		return blocked("expected Talos %s on a supported metal platform, automatic upgrade is unavailable", linuxhost.Version)
 	}
 	return nil
 }
@@ -121,7 +121,7 @@ func physicalUplink(o *talos.Observation) (string, talos.Link, bool) {
 	return found, uplink, found != ""
 }
 
-func uplinkMatches(o *talos.Observation, f debian.Facts) bool {
+func uplinkMatches(o *talos.Observation, f linuxhost.Facts) bool {
 	name, l, ok := physicalUplink(o)
 	if !ok || l.MAC != f.Identity.MAC {
 		return false

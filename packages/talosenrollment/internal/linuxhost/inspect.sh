@@ -1,25 +1,16 @@
 #!/bin/sh
-# Read-only Debian discovery. The SSH client supplies a fixed PATH and locale.
+# Read-only Linux discovery. The SSH client supplies a fixed PATH and locale.
 # NUL separators frame named sections. No parameters or user paths are used.
 set -eu
-printf 'chomage-debian-v1\000os\000'
-awk -F= '/^(ID|VERSION_ID)=/ { print }' /etc/os-release
-printf '\000arch\000'
+printf 'chomage-linux-v1\000arch\000'
 uname -m
 printf '\000firmware\000'
 if [ ! -d /sys/firmware/efi ]; then
-    printf bios
+    printf non-efi
 elif [ "$(cat /sys/firmware/efi/fw_platform_size)" = 64 ]; then
     printf uefi
 else
     printf unsupported
-fi
-printf '\000virtualization\000'
-systemd-detect-virt || :
-printf '\000kvm\000'
-lscpu | awk -F: '/^Hypervisor vendor:/ && $2 ~ /^[[:space:]]*KVM[[:space:]]*$/ { print "kvm" }'
-if [ -r /sys/firmware/devicetree/base/hypervisor/compatible ]; then
-    tr '\000' '\n' < /sys/firmware/devicetree/base/hypervisor/compatible | awk '/^linux,kvm$/ { print "kvm" }'
 fi
 printf '\000uuid\000'
 for file in /sys/class/dmi/id/product_uuid \
@@ -106,24 +97,17 @@ printf '\000routes6\000'
 if [ -e /proc/net/if_inet6 ]; then ip -j -6 route show table main; else printf '[]'; fi
 printf '\000memory\000'
 awk '/^(MemTotal|MemAvailable|SwapTotal|SwapFree):/ { print }' /proc/meminfo
-printf '\000kernel\000'
-config="/boot/config-$(uname -r)"
-if [ -r "$config" ]; then
-    awk '/^(CONFIG_KEXEC=|# CONFIG_KEXEC is not set$)/ { print }' "$config"
-elif [ -r /proc/config.gz ]; then
-    gzip -dc /proc/config.gz | awk '/^(CONFIG_KEXEC=|# CONFIG_KEXEC is not set$)/ { print }'
-fi
 printf '\000fileload\000'
-# The handoff helper requires this exact running kernel config file.
-if [ -r "$config" ]; then
+config="/boot/config-$(uname -r)"
+if [ -r /proc/config.gz ]; then
+    gzip -dc /proc/config.gz | awk '/^(CONFIG_KEXEC_FILE=|# CONFIG_KEXEC_FILE is not set$)/ { print }'
+elif [ -r "$config" ]; then
     awk '/^(CONFIG_KEXEC_FILE=|# CONFIG_KEXEC_FILE is not set$)/ { print }' "$config"
 fi
 printf '\000loaded\000'
 if [ -r /sys/kernel/kexec_loaded ]; then cat /sys/kernel/kexec_loaded; fi
 printf '\000disabled\000'
 if [ -r /proc/sys/kernel/kexec_load_disabled ]; then cat /proc/sys/kernel/kexec_load_disabled; fi
-printf '\000tool\000'
-if command -v kexec >/dev/null 2>&1; then printf 1; else printf 0; fi
 printf '\000guard\000'
 # A guard can represent an in-flight or uncertain handoff. Never clear it.
 guard=/run/chomage-ram-boot
@@ -147,7 +131,5 @@ printf '\000secureboot\000'
 # BOOT_PROBES
 if os.path.isdir("/sys/firmware/efi"):
     print(secure_boot())
-print("\0grub\0", end="")
-print(grub_probe())
 PYBOOT
 printf '\000end\000'

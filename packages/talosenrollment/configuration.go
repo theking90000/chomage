@@ -12,7 +12,7 @@ import (
 
 	"github.com/theking90000/chomage/packages/network"
 	"github.com/theking90000/chomage/packages/talos"
-	"github.com/theking90000/chomage/packages/talosenrollment/internal/debian"
+	"github.com/theking90000/chomage/packages/talosenrollment/internal/linuxhost"
 )
 
 // Linux platform manifests from Image Factory's v1.15.0 metal installer.
@@ -93,7 +93,7 @@ func alias(mac string) object {
 
 // Preserve the verified guest uplink even if the SSH endpoint is forwarded or
 // the kernel renames the interface on the first Talos boot.
-func uplink(link debian.Link) documents {
+func uplink(link linuxhost.Link) documents {
 	physical := doc("LinkConfig", object{"name": "uplink0", "up": true})
 	docs := documents{alias(link.MAC), physical}
 	if !link.StaticIPv4 {
@@ -163,7 +163,7 @@ func wireguardDocs(node network.View, key, maintenanceSource string) (documents,
 	return docs, nil
 }
 
-func (t *target) installConfig(ctx context.Context, f debian.Facts) ([]byte, error) {
+func (t *target) installConfig(ctx context.Context, f linuxhost.Facts) ([]byte, error) {
 	docs, err := parse(t.config)
 	if err != nil {
 		return nil, err
