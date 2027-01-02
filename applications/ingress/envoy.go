@@ -4,12 +4,15 @@ import (
 	"cmp"
 	"context"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -62,6 +65,7 @@ type site struct {
 	host      string
 	rules     []rule
 	tls       bool
+	leaf      *x509.Certificate
 	cert, key []byte
 }
 
@@ -188,18 +192,43 @@ func chain(hosts []object) object {
 	return object{"filters": []object{{"name": "envoy.filters.network.http_connection_manager", "typed_config": hcm}}}
 }
 
-func secureChain(s site) object {
-	// A client can reuse an HTTP/2 connection for another host covered by
-	// the certificate. Ask it to retry with the correct SNI.
+// LDS and SDS update independently. Pin each route table to the certificate
+// whose names it was built from, even when a Secret is rotated in place.
+func (s site) sdsName() string {
+	return fmt.Sprintf("%s/%x", s.secret, sha256.Sum256(s.cert))
+}
+
+func secureChain(s site, sites []site) object {
+	var names []string
+	var hosts []object
+	reject := object{"status": 421}
+	for _, target := range sites {
+		if target.secret == s.secret {
+			names = append(names, target.host)
+		} else if s.leaf.VerifyHostname(target.host) != nil {
+			continue
+		}
+		v := virtualHost(target, false)
+		if suffix, wildcard := strings.CutPrefix(target.host, "*."); wildcard {
+			// Envoy suffix wildcards span multiple labels. X.509 wildcards cover only one.
+			authority := object{"name": ":authority", "invert_match": true, "safe_regex_match": object{
+				"regex": `(?i)[^.:]+\.` + regexp.QuoteMeta(suffix) + `(:[0-9]+)?`,
+			}}
+			guard := object{"match": object{"prefix": "/", "headers": []object{authority}}, "direct_response": reject}
+			v["routes"] = append([]object{guard}, v["routes"].([]object)...)
+		}
+		hosts = append(hosts, v)
+	}
+	// Ask clients to retry uncovered authorities with the correct SNI.
 	misdirected := object{"name": "*", "domains": []string{"*"}, "routes": []object{
-		{"match": object{"prefix": "/"}, "direct_response": object{"status": 421}},
+		{"match": object{"prefix": "/"}, "direct_response": reject},
 	}}
-	c := chain([]object{virtualHost(s, false), misdirected})
-	c["filter_chain_match"] = object{"server_names": []string{s.host}}
+	c := chain(append(hosts, misdirected))
+	c["filter_chain_match"] = object{"server_names": names}
 	c["transport_socket"] = object{"name": "envoy.transport_sockets.tls", "typed_config": object{
 		"@type": typePrefix + "transport_sockets.tls.v3.DownstreamTlsContext",
 		"common_tls_context": object{"alpn_protocols": []string{"h2", "http/1.1"},
-			"tls_certificate_sds_secret_configs": []object{{"name": s.secret, "sds_config": object{"ads": object{}, "resource_api_version": "V3"}}}},
+			"tls_certificate_sds_secret_configs": []object{{"name": s.sdsName(), "sds_config": object{"ads": object{}, "resource_api_version": "V3"}}}},
 	}}
 	return c
 }
@@ -232,6 +261,8 @@ func (m machine) snapshot(node string) (*cache.Snapshot, error) {
 	for _, ip := range slices.Sorted(maps.Keys(m)) {
 		hosts := map[int32][]object{}
 		secure := map[int32][]object{}
+		var https []site
+		secrets := map[string]site{}
 		for _, s := range m[ip] {
 			if s.transport != "" {
 				if s.rules[0].backends[0].name == invalidBackend {
@@ -251,8 +282,8 @@ func (m machine) snapshot(node string) (*cache.Snapshot, error) {
 					if len(s.key) == 0 {
 						continue
 					}
-					secure[443] = append(secure[443], secureChain(s))
-					keys[s.secret] = s
+					https = append(https, s)
+					secrets[s.secret] = s
 				}
 			}
 			for _, r := range s.rules {
@@ -262,6 +293,11 @@ func (m machine) snapshot(node string) (*cache.Snapshot, error) {
 					}
 				}
 			}
+		}
+		for _, name := range slices.Sorted(maps.Keys(secrets)) {
+			s := secrets[name]
+			keys[s.sdsName()] = s
+			secure[443] = append(secure[443], secureChain(s, https))
 		}
 		for _, port := range slices.Sorted(maps.Keys(hosts)) {
 			name := ip + "/http"

@@ -89,7 +89,7 @@ func TestEnvoy(t *testing.T) {
 	adsapi.RegisterAggregatedDiscoveryServiceServer(server, &ads{client: c, cache: snapshots, acks: &r.acks})
 	go server.Serve(listener)
 	b := backend{name: "test", targets: []object{{"endpoint": object{"address": socket("127.0.0.1", int32(port))}}}}
-	m := machine{"127.0.0.1": {{host: host, secret: "shared/wildcard", tls: true, cert: crt, key: key, rules: []rule{{path: "/", backends: []backend{b}, weights: []int32{1}}}}}}
+	m := machine{"127.0.0.1": {{host: host, secret: "shared/wildcard", tls: true, leaf: pair.Leaf, cert: crt, key: key, rules: []rule{{path: "/", backends: []backend{b}, weights: []int32{1}}}}}}
 	first := &m["127.0.0.1"][0]
 	canary := b
 	canary.name = "canary"
@@ -136,12 +136,24 @@ func TestEnvoy(t *testing.T) {
 	}, first.rules...)
 	second := m["127.0.0.1"][0]
 	second.host = "another.example.com"
+	second.rules = []rule{{path: "/second", backends: []backend{b}, weights: []int32{1}}}
+	catchAll := second
+	catchAll.host = "*.example.com"
+	exact := second
+	exact.host, exact.secret = "exact.example.com", "shared/exact"
+	exact.cert, exact.key, err = cert.GenerateSelfSignedCertKey(exact.host, nil, nil)
+	check(t, err)
+	exactPair, err := tls.X509KeyPair(exact.cert, exact.key)
+	check(t, err)
+	exact.leaf = exactPair.Leaf
+	poolExact := x509.NewCertPool()
+	poolExact.AppendCertsFromPEM(exact.cert)
 	wildcard := site{host: "*.redirect.test", rules: []rule{
 		{path: "/custom", filters: []gw.HTTPRouteFilter{{Type: gw.HTTPRouteFilterRequestRedirect, RequestRedirect: &gw.HTTPRequestRedirectFilter{Port: ptr.To(gw.PortNumber(8080))}}}},
 		{path: "/secure", filters: []gw.HTTPRouteFilter{{Type: gw.HTTPRouteFilterRequestRedirect, RequestRedirect: &gw.HTTPRequestRedirectFilter{Scheme: ptr.To("https")}}}},
 		{path: "/", filters: []gw.HTTPRouteFilter{{Type: gw.HTTPRouteFilterRequestRedirect, RequestRedirect: &gw.HTTPRequestRedirectFilter{Path: &gw.HTTPPathModifier{Type: gw.FullPathHTTPPathModifier, ReplaceFullPath: ptr.To("/new")}}}}},
 	}}
-	m["127.0.0.1"] = append(m["127.0.0.1"], second, wildcard)
+	m["127.0.0.1"] = append(m["127.0.0.1"], second, exact, catchAll, wildcard)
 	echo, err := net.ListenPacket("udp", "127.0.0.1:0")
 	check(t, err)
 	defer echo.Close()
@@ -366,21 +378,30 @@ func TestEnvoy(t *testing.T) {
 				if counts[200] == 0 || counts[500] == 0 || counts[200]+counts[500] != 64 {
 					t.Fatal(counts)
 				}
-				other := &http.Client{Timeout: time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{ServerName: second.host, RootCAs: pool}}}
+				other := &http.Client{Timeout: time.Second, Transport: &http.Transport{ForceAttemptHTTP2: true, TLSClientConfig: &tls.Config{ServerName: exact.host, RootCAs: poolExact}}}
 				defer other.CloseIdleConnections()
-				req.Host = second.host
-				// Reuse the first site's TLS connection before retrying with the second SNI.
-				misdirected, err := httpClient.Do(req)
-				check(t, err)
-				misdirected.Body.Close()
-				if misdirected.ProtoMajor != 2 || misdirected.StatusCode != http.StatusMisdirectedRequest {
-					t.Fatalf("cross-host request returned %s %s", misdirected.Proto, misdirected.Status)
-				}
-				shared, err := other.Do(req)
-				check(t, err)
-				shared.Body.Close()
-				if shared.StatusCode != http.StatusOK || !shared.TLS.PeerCertificates[0].Equal(resp.TLS.PeerCertificates[0]) {
-					t.Fatal("second hostname did not use shared wildcard")
+				// Only the certificate selected by SNI determines which authorities can share a connection.
+				for _, tc := range []struct {
+					client          *http.Client
+					authority, path string
+					want            int
+				}{
+					{httpClient, second.host, "/second", 200},
+					{httpClient, second.host, "/", 404},
+					{httpClient, exact.host, "/second", 200},
+					{httpClient, "other.example.com:443", "/second", 200},
+					{httpClient, "deep.other.example.com", "/second", 421},
+					{httpClient, "outside.example.org", "/", 421},
+					{other, exact.host, "/second", 200},
+					{other, host, "/", 421},
+				} {
+					req.Host, req.URL.Path = tc.authority, tc.path
+					res, err := tc.client.Do(req)
+					check(t, err)
+					res.Body.Close()
+					if res.ProtoMajor != 2 || res.StatusCode != tc.want {
+						t.Fatalf("%s%s returned %s %s, want %d", tc.authority, tc.path, res.Proto, res.Status, tc.want)
+					}
 				}
 				for path, want := range map[string]string{
 					"/old":    "http://app.redirect.test/new?q=1",
