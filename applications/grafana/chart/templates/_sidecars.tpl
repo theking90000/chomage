@@ -3,6 +3,9 @@
 - name: {{ $type }}s
   image: kiwigrid/k8s-sidecar:2.20.1@sha256:3260acaa04490c2dcab11f08040cf4267ee7212a4320d8e86f608ee51078ca42
   restartPolicy: Always
+  resources:
+    requests: {cpu: 10m, memory: 128Mi}
+    limits: {memory: 128Mi}
   securityContext:
     allowPrivilegeEscalation: false
     capabilities: {drop: ["ALL"]}

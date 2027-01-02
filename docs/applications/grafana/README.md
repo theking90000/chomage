@@ -24,6 +24,16 @@ blocks new sign-ins in this mode.
 
 ## Install
 
+Plan for 120m CPU and 768 MiB of memory on one node. Grafana requests
+100m CPU and 512 MiB. Each discovery sidecar requests 10m CPU and 128 MiB.
+Each container has a memory limit equal to its request. Setting
+`discoveryNamespaces: []` removes both sidecars and disables discovery.
+
+Kubernetes schedules against requests, so a Pod can stay Pending even
+when the node looks idle. With [Portable Storage](../portable-storage/README.md#scheduling-and-movement),
+an attached volume can also restrict placement to its current node.
+Check the Pod events for `Insufficient memory` before changing storage.
+
 Run the helper in your cluster repository.
 
 ```sh
