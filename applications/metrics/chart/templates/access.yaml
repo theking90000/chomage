@@ -41,7 +41,6 @@ subjects:
     name: prometheus
     namespace: chomage-metrics
 {{- end }}
-{{- if .Values.clusterMetrics }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
@@ -74,5 +73,4 @@ spec:
         matchLabels: {app: prometheus}
     # Remote kubelets may see the source node after Flannel masquerading.
     - nodeSelector:
-        matchLabels: {{ include "metrics.scraperNodes" . }}
-{{- end }}
+        matchLabels: {kubernetes.io/os: linux}

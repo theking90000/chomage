@@ -18,7 +18,7 @@ func TestChartIntegrations(t *testing.T) {
 			registry := testRegistry(t)
 			answers := []string{"chomage", registry, "main"}
 			if chart == "metrics" {
-				answers = append(answers, "local-ssd", "y")
+				answers = append(answers, "local-ssd")
 			}
 			invoke(t, "add "+chart, "1", append(answers, "n")...)
 			s := invoke(t, "add "+chart, "2", append(answers, "y")...)
@@ -26,7 +26,7 @@ func TestChartIntegrations(t *testing.T) {
 			check(t, err)
 			want := spec{"chart": chart, "repositoryRef": spec{"name": "chomage"}, "digest": testDigest}
 			if chart == "metrics" {
-				want["values"] = spec{"storageClassName": "local-ssd", "clusterMetrics": true}
+				want["values"] = spec{"storageClassName": "local-ssd"}
 			}
 			if !reflect.DeepEqual(pkg.Spec(), want) {
 				t.Fatal(pkg.Spec())
