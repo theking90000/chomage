@@ -20,6 +20,11 @@ spec:
       subresources: {status: {}}
       additionalPrinterColumns:
         - {name: Reason, type: string, jsonPath: .status.reason}
+{{- if eq $kind "SSOGroup" }}
+        - name: Grants
+          type: string
+          jsonPath: '.status.conditions[?(@.type=="GrantsResolved")].reason'
+{{- end }}
       schema:
         openAPIV3Schema:
           type: object
@@ -45,11 +50,13 @@ spec:
                       type: {type: string}
                       status: {type: string}
                       reason: {type: string}
+                      message: {type: string}
             spec:
               type: object
 {{- if eq $kind "OIDCClient" }}
               required: [displayName, redirectUris, permissions, secretName]
               properties:
+                identifier: {type: string, pattern: '^[a-z][a-z0-9_-]{0,62}$'}
                 displayName: {type: string, minLength: 1, maxLength: 50}
                 secretName: {type: string, minLength: 1, maxLength: 253, pattern: '^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$'}
                 redirectUris:
@@ -83,8 +90,12 @@ spec:
                   type: array
                   items:
                     type: object
-                    required: [clientRef, permissions]
+                    required: [permissions]
+                    oneOf:
+                      - required: [client]
+                      - required: [clientRef]
                     properties:
+                      client: {type: string, pattern: '^[a-z][a-z0-9_-]{0,62}$'}
                       clientRef:
                         type: object
                         required: [name, namespace]

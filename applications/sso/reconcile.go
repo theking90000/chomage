@@ -66,9 +66,10 @@ func (r reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 		p.status(users, o, p.ensure(o, accounts, "PocketIDUser", userSpec(o)))
 	}
 	grants := map[string]map[string][]string{}
-	resolved := map[string]bool{}
+	targets := logicalClients(catalog)
+	resolved := map[string]fields{}
 	for _, g := range inventory[groups] {
-		grants[g.GetName()], resolved[g.GetName()] = groupGrants(g, catalog)
+		grants[g.GetName()], resolved[g.GetName()] = groupGrants(g, catalog, targets)
 	}
 	claims := claimKeys(inventory[groups], grants)
 	allowed := map[string][]string{}
@@ -82,10 +83,7 @@ func (r reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 			}
 			allowed[k] = append(allowed[k], name)
 		}
-		if !resolved[name] && reason == "Ready" {
-			reason = "UnresolvedGrant"
-		}
-		p.status(groups, g, reason)
+		p.status(groups, g, reason, resolved[name])
 	}
 	for _, o := range inventory[clients] {
 		k := key(o)
@@ -259,7 +257,7 @@ func readiness(child *object) string {
 	return "Provisioning"
 }
 
-func (p *pass) status(res resource, o *object, reason string) {
+func (p *pass) status(res resource, o *object, reason string, extra ...any) {
 	ready := "False"
 	if reason == "Ready" {
 		ready = "True"
@@ -267,7 +265,7 @@ func (p *pass) status(res resource, o *object, reason string) {
 		p.blocked = append(p.blocked, o.GetKind()+" "+key(o)+" "+reason)
 	}
 	status := fields{"observedGeneration": o.GetGeneration(), "reason": reason,
-		"conditions": []any{fields{"type": "Ready", "status": ready, "reason": reason}}}
+		"conditions": append([]any{fields{"type": "Ready", "status": ready, "reason": reason}}, extra...)}
 	if res == clients && reason == "Ready" {
 		status["clientId"] = identity(key(o))
 		status["issuer"] = p.issuer

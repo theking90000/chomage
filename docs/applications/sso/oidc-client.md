@@ -13,6 +13,7 @@ apiVersion: sso.chomage.dev/v1
 kind: OIDCClient
 metadata: {name: reports, namespace: apps}
 spec:
+  identifier: reports
   displayName: Reports
   redirectUris: ["https://reports.example.com/callback"]
   permissions:
@@ -27,12 +28,18 @@ Replace the example URL with the callback configured in Reports.
 
 | Field | Type | Constraints |
 | --- | --- | --- |
+| `spec.identifier` | string | Optional cluster-wide name for [logical grants](sso-group.md#choose-the-client). Matches `^[a-z][a-z0-9_-]{0,62}$`. |
 | `spec.displayName` | string | Required, 1–50 characters, with visible text. |
 | `spec.redirectUris` | string array | Required, at least one absolute HTTPS URL with a host. No credentials, wildcard, fragment, spaces or backslashes. |
 | `spec.permissions` | object array | Required, at least one entry. Lists supported permissions. Only group grants assign them. |
 | `spec.permissions[].name` | string | Required and unique per client. Matches `^[a-z][a-z0-9_-]{0,62}$`. |
 | `spec.permissions[].description` | string | Optional explanation with no authorization effect. |
 | `spec.secretName` | string | Required DNS subdomain, at most 253 characters. Reserve a separate Secret name in this namespace. |
+
+The identifier is separate from the OAuth client ID. Changing it redirects
+which logical grants apply. It does not change the Secret name or move
+the registration. Omitting it allows only explicit `clientRef` grants.
+An application name alone never supplies an identifier.
 
 Changing the callback changes where users can return after login.
 Restrict writes to people you trust with the application's credentials.
@@ -57,6 +64,7 @@ metadata:
 data:
   client.yaml: |
     version: v1
+    identifier: reports
     displayName: Reports
     redirectUris: ["https://reports.example.com/callback"]
     permissions: [{name: read}, {name: write}]
