@@ -25,9 +25,7 @@ create pods there can publish metrics and consume monitoring resources.
 
 On shared clusters, set `spec.values.namespaces` to a list of trusted namespaces
 before publishing, for example `[apps, chomage-metrics]` if your
-applications run in `apps`. To [compare usage with requests](#compare-usage-with-requests),
-also include `chomage-kube-state-metrics` if you trust that namespace.
-Narrowing the list preserves [stored samples](#scope-and-history)
+applications run in `apps`. Narrowing the list preserves [stored samples](#scope-and-history)
 and leaves kubelet collection active across all namespaces.
 
 The [FirewallPolicy](../resources/networking.chomage.dev/firewall-policy.md)
@@ -50,8 +48,8 @@ Kubernetes schedules Prometheus where its volume can mount. The chart
 requires no special node label. Enter the class name when prompted.
 The CLI declares the Metrics Package and saves the name in
 `spec.values.storageClassName`.
-By default, the chart creates a 5 GiB ReadWriteOnce PVC in
-`chomage-metrics` and mounts it at `/prometheus`.
+The chart creates a ReadWriteOnce PVC in `chomage-metrics` and mounts it
+at `/prometheus`.
 
 ```sh
 chomage add metrics
@@ -106,44 +104,6 @@ self-monitoring.
 Removing Metrics or excluding its ConfigMaps from discovery removes
 the dashboards and their data source. Dashboards that use this source will
 stop returning data.
-
-## Compare usage with requests
-
-For **Cluster overview** and **Container sizing**, let Grafana discover
-`chomage-metrics` and open **Dashboards → Chomage**.
-The kubelets supply usage even without [kube-state-metrics](kube-state-metrics.md).
-To see requests, limits and allocatable capacity, include the exporter in
-[Metrics discovery](kube-state-metrics.md#check-collection). Its
-[unauthenticated endpoint](kube-state-metrics.md#access-and-exposure)
-exposes pod and host IP addresses across all namespaces.
-
-Open **Cluster overview** to estimate how much CPU and memory remains
-after requests. For example, a node with four allocatable CPU cores and
-three cores requested has one core left by this estimate. Actual node
-usage includes system processes. A cordoned node can have spare capacity
-and still reject new placements.
-
-Every 30 seconds, Prometheus matches requests and limits to scheduled
-Running and Pending pods by pod UID. It counts regular containers
-and adds native sidecars once Kubernetes reports their status.
-The estimate excludes one-shot init containers, pod overhead and
-pod-level budgets. If a node has no reported requests for a resource,
-the corresponding estimate stays blank.
-
-Open **Container sizing** and select a node, namespace, pod and container.
-Compare measured usage with the request Kubernetes uses for placement
-and the limit it enforces. A container using half a core with a request
-of a quarter core shows 200% of its request. That alone does not mean
-it has reached its limit. Missing requests or limits leave gaps and
-percentages require a positive request. To verify the comparison, select
-a running container with a known CPU request and check that its request
-line matches the declaration.
-
-The peak and 95th percentile use available history from the preceding
-24 hours. Every five minutes, the dashboard samples the memory working
-set and the five-minute average CPU usage. Brief spikes can be missed.
-These graphs group usage by name and node. If a pod is recreated with
-the same names on that node, the window can include both pods.
 
 ## Publish a target
 

@@ -10,3 +10,14 @@ metadata:
 data:
   kubernetes-resources.json: |
 {{ .Files.Get "dashboards/kubernetes-resources.json" | indent 4 }}
+{{- range $name := list "cluster-overview" "container-sizing" }}
+  {{ $name }}.json: |
+{{- $dashboard := $.Files.Get (printf "dashboards/%s.json" $name) | mustFromJson }}
+{{- /* Only expand queries. Grafana owns the template syntax in legends. */}}
+{{- range $panel := $dashboard.panels }}
+  {{- range $target := $panel.targets }}
+    {{- $_ := set $target "expr" (tpl $target.expr $) }}
+  {{- end }}
+{{- end }}
+{{ $dashboard | mustToJson | indent 4 }}
+{{- end }}

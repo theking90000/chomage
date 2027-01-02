@@ -81,19 +81,19 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (node,namespace,pod,container) (rate(container_cpu_usage_seconds_total{job=\"cadvisor\",node=~\"$node\",namespace=~\"$namespace\",pod=~\"$pod\",container=~\"$container\",container!=\"\",container!=\"POD\",pod!=\"\"}[5m]))",
+          "expr": "{{ include \"ksm.cpuUsage\" . }}",
           "legendFormat": "{{node}} / {{namespace}} / {{pod}} \u00b7 {{container}} usage",
           "range": true
         },
         {
           "refId": "B",
-          "expr": "chomage:container_requests{job=\"\",node=~\"$node\",namespace=~\"$namespace\",pod=~\"$pod\",container=~\"$container\",resource=\"cpu\"}",
+          "expr": "{{ include \"ksm.resources\" (list \"requests\" \"cpu\" true) }}",
           "legendFormat": "{{node}} / {{namespace}} / {{pod}} \u00b7 {{container}} request",
           "range": true
         },
         {
           "refId": "C",
-          "expr": "chomage:container_limits{job=\"\",node=~\"$node\",namespace=~\"$namespace\",pod=~\"$pod\",container=~\"$container\",resource=\"cpu\"}",
+          "expr": "{{ include \"ksm.resources\" (list \"limits\" \"cpu\" true) }}",
           "legendFormat": "{{node}} / {{namespace}} / {{pod}} \u00b7 {{container}} limit",
           "range": true
         }
@@ -120,7 +120,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (node,namespace,pod,container) (rate(container_cpu_usage_seconds_total{job=\"cadvisor\",node=~\"$node\",namespace=~\"$namespace\",pod=~\"$pod\",container=~\"$container\",container!=\"\",container!=\"POD\",pod!=\"\"}[5m])) / ignoring(resource) (chomage:container_requests{job=\"\",node=~\"$node\",namespace=~\"$namespace\",pod=~\"$pod\",container=~\"$container\",resource=\"cpu\"} > 0)",
+          "expr": "{{ include \"ksm.cpuUsage\" . }} / ignoring(resource) ({{ include \"ksm.resources\" (list \"requests\" \"cpu\" true) }} > 0)",
           "legendFormat": "{{node}} / {{namespace}} / {{pod}} \u00b7 {{container}}",
           "range": true
         }
@@ -147,7 +147,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "quantile_over_time(0.95, (sum by (node,namespace,pod,container) (rate(container_cpu_usage_seconds_total{job=\"cadvisor\",node=~\"$node\",namespace=~\"$namespace\",pod=~\"$pod\",container=~\"$container\",container!=\"\",container!=\"POD\",pod!=\"\"}[5m])))[24h:5m])",
+          "expr": "quantile_over_time(0.95, ({{ include \"ksm.cpuUsage\" . }})[24h:5m])",
           "legendFormat": "{{node}} / {{namespace}} / {{pod}} \u00b7 {{container}}",
           "range": true
         }
@@ -174,7 +174,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "max_over_time((sum by (node,namespace,pod,container) (rate(container_cpu_usage_seconds_total{job=\"cadvisor\",node=~\"$node\",namespace=~\"$namespace\",pod=~\"$pod\",container=~\"$container\",container!=\"\",container!=\"POD\",pod!=\"\"}[5m])))[24h:5m])",
+          "expr": "max_over_time(({{ include \"ksm.cpuUsage\" . }})[24h:5m])",
           "legendFormat": "{{node}} / {{namespace}} / {{pod}} \u00b7 {{container}}",
           "range": true
         }
@@ -207,13 +207,13 @@
         },
         {
           "refId": "B",
-          "expr": "chomage:container_requests{job=\"\",node=~\"$node\",namespace=~\"$namespace\",pod=~\"$pod\",container=~\"$container\",resource=\"memory\"}",
+          "expr": "{{ include \"ksm.resources\" (list \"requests\" \"memory\" true) }}",
           "legendFormat": "{{node}} / {{namespace}} / {{pod}} \u00b7 {{container}} request",
           "range": true
         },
         {
           "refId": "C",
-          "expr": "chomage:container_limits{job=\"\",node=~\"$node\",namespace=~\"$namespace\",pod=~\"$pod\",container=~\"$container\",resource=\"memory\"}",
+          "expr": "{{ include \"ksm.resources\" (list \"limits\" \"memory\" true) }}",
           "legendFormat": "{{node}} / {{namespace}} / {{pod}} \u00b7 {{container}} limit",
           "range": true
         }
@@ -240,7 +240,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (node,namespace,pod,container) (container_memory_working_set_bytes{job=\"cadvisor\",node=~\"$node\",namespace=~\"$namespace\",pod=~\"$pod\",container=~\"$container\",container!=\"\",container!=\"POD\",pod!=\"\"}) / ignoring(resource) (chomage:container_requests{job=\"\",node=~\"$node\",namespace=~\"$namespace\",pod=~\"$pod\",container=~\"$container\",resource=\"memory\"} > 0)",
+          "expr": "sum by (node,namespace,pod,container) (container_memory_working_set_bytes{job=\"cadvisor\",node=~\"$node\",namespace=~\"$namespace\",pod=~\"$pod\",container=~\"$container\",container!=\"\",container!=\"POD\",pod!=\"\"}) / ignoring(resource) ({{ include \"ksm.resources\" (list \"requests\" \"memory\" true) }} > 0)",
           "legendFormat": "{{node}} / {{namespace}} / {{pod}} \u00b7 {{container}}",
           "range": true
         }

@@ -1,5 +1,4 @@
-rule_files:
-  - chart/rules/capacity.yml
+# sizing.<panel ID>.<query ID> refers to the rendered Container sizing dashboard.
 evaluation_interval: 30s
 tests:
   - interval: 30s
@@ -27,42 +26,51 @@ tests:
       - series: 'kube_pod_container_resource_requests{job="kubernetes-pods",namespace="chomage-kube-state-metrics",uid="unscheduled",container="main",resource="cpu"}'
         values: '2 2'
     promql_expr_test:
-      - expr: chomage:container_requests
+      - expr: sizing.1.B
         eval_time: 0s
         exp_samples:
-          - labels: 'chomage:container_requests{container="main",namespace="apps",node="one",pod="web",resource="cpu"}'
+          - labels: '{container="main",namespace="apps",node="one",pod="web",resource="cpu"}'
             value: 0.1
-          - labels: 'chomage:container_requests{container="sidecar",namespace="apps",node="one",pod="web",resource="cpu"}'
+          - labels: '{container="sidecar",namespace="apps",node="one",pod="web",resource="cpu"}'
             value: 0.01
-      - expr: chomage:container_limits
+      - expr: sizing.5.C
         eval_time: 0s
         exp_samples:
-          - labels: 'chomage:container_limits{container="main",namespace="apps",node="one",pod="web",resource="memory"}'
+          - labels: '{container="main",namespace="apps",node="one",pod="web",resource="memory"}'
             value: 1024
-          - labels: 'chomage:container_limits{container="sidecar",namespace="apps",node="one",pod="web",resource="memory"}'
+          - labels: '{container="sidecar",namespace="apps",node="one",pod="web",resource="memory"}'
             value: 512
-      - expr: chomage:container_requests
+      - expr: sizing.1.B
         eval_time: 30s
         exp_samples: []
   - name: A replacement pod must not inherit requests or limits from the old UID
     interval: 30s
     input_series:
       - series: 'kube_pod_info{job="kubernetes-pods",namespace="chomage-kube-state-metrics",exported_namespace="apps",exported_pod="web",node="one",uid="new"}'
-        values: '1'
+        values: '1+0x10'
       - series: 'kube_pod_status_phase{job="kubernetes-pods",namespace="chomage-kube-state-metrics",phase="Pending",uid="new"}'
-        values: '1'
+        values: '1+0x10'
       - series: 'kube_pod_container_resource_requests{job="kubernetes-pods",namespace="chomage-kube-state-metrics",exported_namespace="apps",exported_pod="web",node="one",uid="old",container="main",resource="cpu"}'
         values: '2'
       - series: 'kube_pod_container_resource_limits{job="kubernetes-pods",namespace="chomage-kube-state-metrics",exported_namespace="apps",exported_pod="web",node="one",uid="old",container="main",resource="cpu"}'
         values: '4'
       - series: 'kube_pod_container_resource_requests{job="kubernetes-pods",namespace="chomage-kube-state-metrics",exported_namespace="apps",exported_pod="web",node="one",uid="new",container="main",resource="cpu"}'
-        values: '0.5'
+        values: '0.5+0x10'
+      - series: 'container_cpu_usage_seconds_total{job="cadvisor",node="one",namespace="apps",pod="web",container="main",id="old"}'
+        values: '0 30 60 90 120 150 stale _ _ _ _'
+      - series: 'container_cpu_usage_seconds_total{job="cadvisor",node="one",namespace="apps",pod="web",container="main",id="new"}'
+        values: '_ _ _ _ _ _ 0 15 30 45 60'
     promql_expr_test:
-      - expr: chomage:container_requests
+      - expr: sizing.2.A
+        eval_time: 5m
+        exp_samples:
+          - labels: '{container="main",namespace="apps",node="one",pod="web"}'
+            value: 1
+      - expr: sizing.1.B
         eval_time: 0s
         exp_samples:
-          - labels: 'chomage:container_requests{container="main",namespace="apps",node="one",pod="web",resource="cpu"}'
+          - labels: '{container="main",namespace="apps",node="one",pod="web",resource="cpu"}'
             value: 0.5
-      - expr: chomage:container_limits
+      - expr: sizing.1.C
         eval_time: 0s
         exp_samples: []

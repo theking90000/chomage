@@ -1,7 +1,7 @@
 {
   "uid": "chomage-cluster-overview",
   "title": "Cluster overview",
-  "description": "Install kube-state-metrics for capacity, requests and Kubernetes object state. Capacity estimates do not account for all placement constraints.",
+  "description": "Node usage comes from kubelets. Capacity estimates do not account for all placement constraints.",
   "tags": [
     "chomage",
     "metrics"
@@ -48,7 +48,7 @@
         },
         {
           "refId": "B",
-          "expr": "sum by(node) (chomage:container_requests{job=\"\",node=~\"$node\",resource=\"cpu\"})",
+          "expr": "sum by(node) ({{ include \"ksm.resources\" (list \"requests\" \"cpu\" false) }})",
           "legendFormat": "{{node}} requested",
           "range": true
         },
@@ -81,7 +81,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "max by(node) (kube_node_status_allocatable{job=\"kubernetes-pods\",namespace=\"chomage-kube-state-metrics\",node=~\"$node\",resource=\"cpu\"}) - sum by(node) (chomage:container_requests{job=\"\",node=~\"$node\",resource=\"cpu\"})",
+          "expr": "max by(node) (kube_node_status_allocatable{job=\"kubernetes-pods\",namespace=\"chomage-kube-state-metrics\",node=~\"$node\",resource=\"cpu\"}) - sum by(node) ({{ include \"ksm.resources\" (list \"requests\" \"cpu\" false) }})",
           "legendFormat": "{{node}}",
           "range": true
         }
@@ -114,7 +114,7 @@
         },
         {
           "refId": "B",
-          "expr": "sum by(node) (chomage:container_requests{job=\"\",node=~\"$node\",resource=\"memory\"})",
+          "expr": "sum by(node) ({{ include \"ksm.resources\" (list \"requests\" \"memory\" false) }})",
           "legendFormat": "{{node}} requested",
           "range": true
         },
@@ -147,7 +147,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "max by(node) (kube_node_status_allocatable{job=\"kubernetes-pods\",namespace=\"chomage-kube-state-metrics\",node=~\"$node\",resource=\"memory\"}) - sum by(node) (chomage:container_requests{job=\"\",node=~\"$node\",resource=\"memory\"})",
+          "expr": "max by(node) (kube_node_status_allocatable{job=\"kubernetes-pods\",namespace=\"chomage-kube-state-metrics\",node=~\"$node\",resource=\"memory\"}) - sum by(node) ({{ include \"ksm.resources\" (list \"requests\" \"memory\" false) }})",
           "legendFormat": "{{node}}",
           "range": true
         }
