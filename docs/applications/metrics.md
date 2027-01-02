@@ -1,12 +1,29 @@
 # Metrics
 
 Run one standalone Prometheus per cluster to query historical measurements
-from annotated pods. Applications can announce endpoints before or after
-installation. Discovery follows pod changes through the Kubernetes API.
+from kubelets and annotated pods. Each node’s kubelet reports resource use
+for workloads even when their pods publish no metrics.
 [Metrics Server](metrics-server.md) independently supplies CPU and memory
 measurements for autoscaling.
 
 ## Install
+
+**Before installing or upgrading**, restrict access to Prometheus and its
+Grafana data source. Prometheus can list and watch nodes and read kubelet
+metrics for **all namespaces**. The `namespaces` setting limits only
+annotated pod discovery and its permissions.
+
+The [FirewallPolicy](../resources/networking.chomage.dev/firewall-policy.md)
+allows TCP 10250 on every node from pods labelled `app=prometheus` in
+`chomage-metrics` and from all nodes labelled `kubernetes.io/os=linux`.
+Flannel can replace a pod’s source address with its node’s address, so
+**other traffic sharing a Linux node’s address also gets network access**.
+The operator withdraws these rules above 256 distinct source addresses.
+
+Prometheus uses its service account token and verifies the kubelet’s
+[serving certificate](../resources/kubernetes.chomage.dev/kubernetes-configuration.md#kubelet-serving-certificates).
+Check that the operator manages firewall rules and that each kubelet
+has a trusted certificate.
 
 Choose a filesystem StorageClass such as [local storage](storage/README.md).
 Enter its name when prompted. The CLI saves it in `spec.values.storageClassName`.
@@ -34,35 +51,13 @@ spec:
 
 ## Collect workload history
 
-Choose cluster metrics in `chomage add metrics`, or set
-`spec.values.clusterMetrics: true` on the Metrics Package. This grants
-Prometheus access to node metadata and kubelet metrics for **all namespaces**,
-even when `namespaces` restricts annotated pods. Limit access to Prometheus
-and its Grafana data source accordingly.
-
-Before enabling it, check that the Prometheus volume can attach to a
-control-plane node. To choose another set of trusted nodes, give them a
-common label and set the following fields under `spec.values`.
-
-```yaml
-clusterMetrics: true
-scraperNodeSelector:
-  scraper: "true"
-```
-
-The same selector controls placement and the [FirewallPolicy](../resources/networking.chomage.dev/firewall-policy.md)
-for TCP 10250. The policy also allows the Prometheus Pod. With masquerading,
-other traffic from a selected node can share its network access. The
-kubelet still requires authentication and a trusted
-[serving certificate](../resources/kubernetes.chomage.dev/kubernetes-configuration.md#kubelet-serving-certificates).
-
 In Grafana, open **Chomage → Workloads** to filter CPU, memory and
 throttling by node, namespace, pod and container. Network traffic belongs
 to the pod. OOM counters and CPU quota metrics depend on the runtime.
 The jobs `kubelet`, `kubelet-resource` and `cadvisor` collect selected
 series every 30 seconds. More containers increase memory and storage use.
-Turning collection off removes the dashboard and stops new samples.
-Existing samples expire with retention.
+To check collection, run `up{job=~"kubelet|kubelet-resource|cadvisor"}`
+in Prometheus. Expect a value of `1` for each job on each node.
 
 ## View metrics in Grafana
 
@@ -121,8 +116,9 @@ Prometheus scrapes running pods every 30 seconds. The annotation must match
 a declared TCP port on a regular container. The port name is optional.
 Use `prometheus.io/path` to override `/metrics` and `prometheus.io/scheme`
 to select `https` instead of `http`. Certificates must be trusted and valid
-for the pod IP. Annotated pod scrapes send no Kubernetes credentials and do not follow
-redirects. Remove the scrape annotation to stop collection.
+for the pod IP. Annotated pod scrapes send no Kubernetes credentials and
+do not follow redirects. Removing the annotation stops endpoint scraping.
+The kubelet continues to report resource use.
 
 ## Scope and history
 
@@ -130,8 +126,6 @@ Configure these fields under `Package.spec.values`.
 
 | Field | Default | Effect |
 | --- | --- | --- |
-| `clusterMetrics` | `false` | Collect cluster-wide kubelet metrics and publish Workloads. |
-| `scraperNodeSelector` | `{}` | With cluster metrics enabled, an empty map selects control-plane nodes. A nonempty map replaces that selector. |
 | `namespaces` | `[]` | Watch all namespaces. Supply a list of existing trusted namespaces to scope pod discovery and its RBAC. |
 | `retentionTime` | `15d` | Maximum age of stored blocks |
 | `retentionSize` | `2GB` | Size threshold for deleting old blocks. Leave extra room for the write-ahead log and active data. |
