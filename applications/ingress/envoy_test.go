@@ -71,7 +71,10 @@ func TestEnvoy(t *testing.T) {
 	check(t, err)
 	defer listener.Close()
 	host := "app.example.com"
-	crt, key, err := cert.GenerateSelfSignedCertKey("*.example.com", []net.IP{net.ParseIP("127.0.0.1")}, nil)
+	// A 239-byte wildcard exercises the HTTPS hostname limit. Case-insensitive
+	// RE2 matching of 'k' also includes the Unicode Kelvin sign.
+	longSuffix := strings.Repeat(strings.Repeat("k", 59)+".", 3) + strings.Repeat("k", 57)
+	crt, key, err := cert.GenerateSelfSignedCertKey("*.example.com", []net.IP{net.ParseIP("127.0.0.1")}, []string{"*." + longSuffix})
 	check(t, err)
 	pair, err := tls.X509KeyPair(crt, key)
 	check(t, err)
@@ -139,6 +142,8 @@ func TestEnvoy(t *testing.T) {
 	second.rules = []rule{{path: "/second", backends: []backend{b}, weights: []int32{1}}}
 	catchAll := second
 	catchAll.host = "*.example.com"
+	longWildcard := second
+	longWildcard.host = "*." + longSuffix
 	exact := second
 	exact.host, exact.secret = "exact.example.com", "shared/exact"
 	exact.cert, exact.key, err = cert.GenerateSelfSignedCertKey(exact.host, nil, nil)
@@ -153,7 +158,7 @@ func TestEnvoy(t *testing.T) {
 		{path: "/secure", filters: []gw.HTTPRouteFilter{{Type: gw.HTTPRouteFilterRequestRedirect, RequestRedirect: &gw.HTTPRequestRedirectFilter{Scheme: ptr.To("https")}}}},
 		{path: "/", filters: []gw.HTTPRouteFilter{{Type: gw.HTTPRouteFilterRequestRedirect, RequestRedirect: &gw.HTTPRequestRedirectFilter{Path: &gw.HTTPPathModifier{Type: gw.FullPathHTTPPathModifier, ReplaceFullPath: ptr.To("/new")}}}}},
 	}}
-	m["127.0.0.1"] = append(m["127.0.0.1"], second, exact, catchAll, wildcard)
+	m["127.0.0.1"] = append(m["127.0.0.1"], second, exact, catchAll, longWildcard, wildcard)
 	echo, err := net.ListenPacket("udp", "127.0.0.1:0")
 	check(t, err)
 	defer echo.Close()
@@ -391,6 +396,9 @@ func TestEnvoy(t *testing.T) {
 					{httpClient, exact.host, "/second", 200},
 					{httpClient, "other.example.com:443", "/second", 200},
 					{httpClient, "deep.other.example.com", "/second", 421},
+					{httpClient, "app." + longSuffix + ":443", "/second", 200},
+					{httpClient, "app." + longSuffix, "/", 404},
+					{httpClient, "deep.app." + longSuffix, "/second", 421},
 					{httpClient, "outside.example.org", "/", 421},
 					{other, exact.host, "/second", 200},
 					{other, host, "/", 421},

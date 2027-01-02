@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,6 +20,7 @@ import (
 	_ "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/http/router/v3"
 	_ "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/listener/tls_inspector/v3"
 	_ "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/network/http_connection_manager/v3"
+	_ "github.com/envoyproxy/go-control-plane/envoy/extensions/string_matcher/lua/v3"
 
 	cluster "github.com/envoyproxy/go-control-plane/envoy/config/cluster/v3"
 	listener "github.com/envoyproxy/go-control-plane/envoy/config/listener/v3"
@@ -198,6 +198,14 @@ func (s site) sdsName() string {
 	return fmt.Sprintf("%s/%x", s.secret, sha256.Sum256(s.cert))
 }
 
+// Envoy already matched the virtual host suffix. Check that exactly one
+// label precedes it without compiling a potentially long suffix into RE2.
+const wildcardLabel = `function envoy_match(authority)
+  local host = authority:gsub(":[0-9]+$", "")
+  local label = host:match("^([^.:]+)[.]")
+  return label ~= nil and #label + 1 + %d == #host
+end`
+
 func secureChain(s site, sites []site) object {
 	var names []string
 	var hosts []object
@@ -210,9 +218,11 @@ func secureChain(s site, sites []site) object {
 		}
 		v := virtualHost(target, false)
 		if suffix, wildcard := strings.CutPrefix(target.host, "*."); wildcard {
-			// Envoy suffix wildcards span multiple labels. X.509 wildcards cover only one.
-			authority := object{"name": ":authority", "invert_match": true, "safe_regex_match": object{
-				"regex": `(?i)[^.:]+\.` + regexp.QuoteMeta(suffix) + `(:[0-9]+)?`,
+			authority := object{"name": ":authority", "invert_match": true, "string_match": object{
+				"custom": object{"name": "envoy.string_matcher.lua", "typed_config": object{
+					"@type":       typePrefix + "string_matcher.lua.v3.Lua",
+					"source_code": object{"inline_string": fmt.Sprintf(wildcardLabel, len(suffix))},
+				}},
 			}}
 			guard := object{"match": object{"prefix": "/", "headers": []object{authority}}, "direct_response": reject}
 			v["routes"] = append([]object{guard}, v["routes"].([]object)...)
