@@ -29,8 +29,8 @@ Applications extend a cluster independently. Installing [DNS](dns/README.md), fo
 | [GitWatch](git-watch/README.md) | Trigger a refresh after a Git push | Uses GitHub or GitLab webhooks to notify Flux. |
 | [Git Editor](git-editor.md) | Let trusted applications review and publish changes to Git | Writes to the branch selected by GitSync. |
 | [Auto Updater](auto-updater.md) | Update selected packages automatically | Uses Git Editor to commit new chart digests. |
-| [Node Exporter](node-exporter.md) | Track host CPU, memory, disks and networking | Runs on each Linux node. |
-| [kube-state-metrics](kube-state-metrics.md) | Monitor Kubernetes object state | Exposes requests, limits and conditions to Prometheus. |
+| [Node Exporter](node-exporter.md) | Track host CPU, memory, disks and networking | Exposes host metrics over HTTP without authentication on TCP 9100. |
+| [kube-state-metrics](kube-state-metrics.md) | Track pod phases, replica availability and resource requests | Exposes cluster-wide metrics over HTTP without authentication. |
 | [Metrics Server](metrics-server.md) | Report CPU and memory usage for pods and nodes | Supplies measurements to Kubernetes autoscalers. |
 | [Metrics](metrics.md) | Query historical measurements | Prometheus collects metrics from kubelets and annotated pods. |
 | [Grafana](grafana/README.md) | Build and share dashboards | Uses persistent storage and supports optional Pocket ID sign-in. |

@@ -116,6 +116,7 @@ type target struct {
 	node, from   network.View
 	config       []byte
 	ingress      clusterIngress
+	retired      string // verified former control-plane address, only for this pass
 }
 
 func denied(err error) bool {

@@ -115,8 +115,8 @@ home:
 
 Grafana preferences can override these defaults. If the application list
 is empty, check the dashboard's [tag and discovery scope](discovery.md#publish-a-dashboard),
-then reopen the home page. The [Metrics dashboard](../metrics.md#view-metrics-in-grafana)
-appears as **Prometheus overview** when available.
+then reopen the home page. [Metrics](../metrics.md#view-metrics-in-grafana)
+publishes **Prometheus overview** and **Workloads**.
 
 ## Grant access with Pocket ID
 

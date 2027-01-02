@@ -132,6 +132,11 @@ func (r *reconciler) observeTarget(ctx context.Context, t *target, boot *attempt
 		}
 		return r.installMaintenance(ctx, t, client, o)
 	}
+	if boot == nil && t.retired == "" && t.selection.Kubernetes != "" {
+		if move := t.transition(o); move != nil {
+			return move
+		}
+	}
 	if err = verifyBoot(o, boot); err != nil {
 		return err
 	}
