@@ -42,6 +42,9 @@ spec:
             httpGet: {path: /api/health, port: 3000}
           volumeMounts:
             - {name: data, mountPath: /var/lib/grafana}
+            {{- if .Values.home.enabled }}
+            - {name: home, mountPath: /etc/grafana/home, readOnly: true}
+            {{- end }}
             {{- if .Values.discoveryNamespaces }}
             - {name: provider, mountPath: /etc/grafana/provisioning/dashboards, readOnly: true}
             - {name: dashboards, mountPath: /tmp/dashboards, readOnly: true}
@@ -77,6 +80,10 @@ spec:
               exec /run.sh
           {{- end }}
           env:
+            - {name: GF_USERS_DEFAULT_THEME, value: {{ .Values.theme | quote }}}
+            {{- if .Values.home.enabled }}
+            - {name: GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH, value: /etc/grafana/home/home.json}
+            {{- end }}
             {{- if .Values.discoveryNamespaces }}
             # The reload API requires server admin. Trust only the dedicated
             # service account and audience, independently of interactive SSO.
@@ -123,6 +130,10 @@ spec:
                 contains(permissions, 'read') && 'Viewer') || ''
             {{- end }}
       volumes:
+        {{- if .Values.home.enabled }}
+        - name: home
+          configMap: {name: grafana-home}
+        {{- end }}
         - name: data
           persistentVolumeClaim: {claimName: grafana-data}
         {{- if .Values.discoveryNamespaces }}

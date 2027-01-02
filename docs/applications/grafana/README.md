@@ -82,6 +82,33 @@ spec:
   [annotated Secret](../../resources/packages.chomage.dev/package.md#annotated-secrets)
   `chomage-grafana/grafana-security`.
 
+## Customize the home page
+
+The default home page lists up to 100 dashboards tagged `chomage` that
+the signed-in user can view, plus their starred and recently viewed
+dashboards. Installed Packages without a dashboard do not appear. It works without a data source. Use **Browse all
+dashboards** to find untagged dashboards.
+
+To change the default appearance, add these settings under `spec.values`.
+
+```yaml
+theme: system
+home:
+  title: My homelab
+```
+
+- `theme` defaults to `dark`. Choose `light` for a light theme or
+  `system` to follow the browser preference.
+- `home.enabled` defaults to `true`. Set it to `false` to use Grafana's own
+  home page. Dashboard discovery continues independently.
+- `home.title` defaults to `Chomage`. Use a nonblank title of up to 120
+  characters.
+
+Grafana preferences can override these defaults. If the application list
+is empty, check the dashboard's [tag and discovery scope](discovery.md#publish-a-dashboard),
+then reopen the home page. The [Metrics dashboard](../metrics.md#view-metrics-in-grafana)
+appears as **Prometheus overview** when available.
+
 ## Grant access with Pocket ID
 
 **The `server_admin` permission grants control of the entire Grafana server.**
