@@ -17,6 +17,15 @@ Prometheus can list and watch nodes and read kubelet
 metrics for **all namespaces**. The `namespaces` setting limits only
 annotated pod discovery and its permissions.
 
+By default, Prometheus watches pods in every namespace. Its service
+account can list and watch full pod objects in scope. Anyone who can
+create pods there can publish metrics and consume monitoring resources.
+
+On shared clusters, set `spec.values.namespaces` to a list of trusted namespaces
+before publishing, for example `[apps, chomage-metrics]` if your
+applications run in `apps`. Narrowing the list preserves [stored samples](#scope-and-history)
+and leaves kubelet collection active across all namespaces.
+
 The [FirewallPolicy](../resources/networking.chomage.dev/firewall-policy.md)
 allows TCP 10250 on every node from pods labelled `app=prometheus` in
 `chomage-metrics` and from all nodes labelled `kubernetes.io/os=linux`.
@@ -33,8 +42,8 @@ certificate renewals.
 ## Before upgrading
 
 Review these settings before [updating the existing Package](README.md#upgrade-or-roll-back).
-On older clusters, follow the serving certificate upgrade steps linked
-above before relying on node metrics.
+If kubelets still use self-signed certificates, follow the serving
+certificate upgrade steps linked above before relying on node metrics.
 
 Set `storageClassName` before applying the new chart.
 History in an old ephemeral volume is lost when the pod is replaced.
@@ -51,11 +60,6 @@ give it a separate UID and update its dashboards first. After upgrading,
 verify that each dashboard still queries its intended server.
 
 ## Install
-
-By default, Prometheus watches pods in every namespace. On shared
-clusters, set `spec.values.namespaces` to a list of trusted namespaces
-before publishing, for example `[apps, chomage-metrics]` if your
-applications run in `apps`.
 
 Choose a filesystem StorageClass such as [local storage](storage/README.md).
 Kubernetes schedules Prometheus where its volume can mount. The chart
@@ -161,11 +165,6 @@ Configure these fields under `Package.spec.values`.
 | `claimName` | `<release>-data` | Override the generated PVC name |
 | `existingClaim` | `""` | Mount an existing PVC in `chomage-metrics` instead of creating one |
 | `image` | Prometheus v3.17.0 by digest | Server image |
-
-The service account can list and watch full pod objects in scope. Anyone
-who can create pods there can publish metrics and consume monitoring
-resources. Narrowing the list preserves stored samples and leaves
-kubelet collection active across all namespaces.
 
 The default release `metrics` uses `metrics-data`. Pod replacements reuse
 the same claim. The filesystem must be writable by UID/GID 65534.
