@@ -19,7 +19,7 @@
   args:
     - |
       (
-        until wget -q -T 3 -O /dev/null http://127.0.0.1:3000/api/health; do sleep 2; done
+        until wget -Y off -q -T 3 -O /dev/null http://127.0.0.1:3000/api/health 2>/dev/null; do sleep 2; done
         if ls /files/*.yaml /files/*.yml 2>/dev/null | grep -q .; then
           python -c 'import os, helpers; helpers.request(os.environ["REQ_URL"], "POST")'
         fi
