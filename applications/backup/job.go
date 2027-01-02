@@ -12,6 +12,7 @@ import (
 	batch "k8s.io/api/batch/v1"
 	core "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	quantity "k8s.io/apimachinery/pkg/api/resource"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	u "k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -194,6 +195,10 @@ func (c reconciler) workerPodsGone(ctx context.Context, name, expected string) (
 func (c reconciler) newJob(name string, o, repo *object, secret, claimName string) (*object, error) {
 	container := core.Container{
 		Name: "restic", Image: c.image, Args: []string{"worker"},
+		Resources: core.ResourceRequirements{Requests: core.ResourceList{
+			core.ResourceCPU:    quantity.MustParse("50m"),
+			core.ResourceMemory: quantity.MustParse("128Mi"),
+		}},
 		Env: []core.EnvVar{
 			{Name: "REPOSITORY", Value: field(repo, "spec", "url")},
 			{Name: "OPERATION", Value: o.GetKind()},

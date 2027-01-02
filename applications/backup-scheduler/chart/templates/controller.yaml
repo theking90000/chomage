@@ -54,6 +54,8 @@ spec:
       containers:
         - name: controller
           image: {{ $image | quote }}
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
           securityContext:
             runAsNonRoot: true
             runAsUser: 65532

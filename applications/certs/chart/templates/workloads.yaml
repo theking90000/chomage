@@ -30,6 +30,8 @@ spec:
       containers:
         - name: {{ $component }}
           image: {{ required "set image to the published certs image" $.Values.image | quote }}
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

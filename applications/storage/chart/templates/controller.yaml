@@ -94,6 +94,8 @@ spec:
       containers:
         - name: controller
           image: {{ $image | quote }}
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
           env:
             - name: IMAGE
               value: {{ $image | quote }}

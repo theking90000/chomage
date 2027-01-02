@@ -83,8 +83,13 @@ func TestLifecycle(t *testing.T) {
 	pass()
 	job := get(jobs, "backup-copy")
 	spec := job.Object["spec"].(fields)["template"].(fields)["spec"].(fields)
+	worker := spec["containers"].([]any)[0].(fields)
+	requests := worker["resources"].(fields)["requests"].(fields)
+	if requests["cpu"] != "50m" || requests["memory"] != "128Mi" {
+		t.Fatalf("unexpected worker requests: %v", requests)
+	}
 	var identity string
-	for _, v := range spec["containers"].([]any)[0].(fields)["env"].([]any) {
+	for _, v := range worker["env"].([]any) {
 		if v.(fields)["name"] == "BACKUP_VOLUME" {
 			identity = v.(fields)["value"].(string)
 		}

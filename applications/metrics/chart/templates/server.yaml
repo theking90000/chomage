@@ -41,6 +41,8 @@ spec:
       containers:
         - name: prometheus
           image: {{ .Values.image | quote }}
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
           args:
             - --config.file=/etc/prometheus/prometheus.yml
             - --storage.tsdb.path=/prometheus

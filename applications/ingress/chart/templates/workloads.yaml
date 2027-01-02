@@ -80,6 +80,8 @@ spec:
       containers:
         - name: controller
           image: {{ required "set image to the published Ingress image" .Values.image | quote }}
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
           env:
             - name: INGRESS_FIREWALL_SOURCES
               value: {{ join "," .Values.firewallSources | quote }}
@@ -126,6 +128,8 @@ spec:
       containers:
         - name: envoy
           image: {{ .Values.envoyImage | quote }}
+          resources:
+            requests: {cpu: 25m, memory: 64Mi}
           command: [envoy]
           args: [-c, /bootstrap/envoy.yaml, --disable-hot-restart, --service-node, "$(NODE_NAME)", --service-cluster, chomage, --concurrency, {{ .Values.concurrency | quote }}]
           env:

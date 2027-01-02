@@ -37,6 +37,14 @@ func TestPackageBootstrap(t *testing.T) {
 			t.Fatal(err)
 		}
 		switch obj.GetKind() {
+		case "Deployment":
+			containers, _, _ := u.NestedSlice(obj.Object, "spec", "template", "spec", "containers")
+			for _, c := range containers {
+				requests, _, _ := u.NestedStringMap(c.(map[string]any), "resources", "requests")
+				if requests["cpu"] == "" || requests["memory"] == "" {
+					t.Errorf("%s is missing scheduling requests", obj.GetName())
+				}
+			}
 		case "HelmRelease", "OCIRepository", "Issuer", "ClusterIssuer", "Certificate":
 			t.Fatalf("unexpected install-time resource %s", obj.GetKind())
 		}
