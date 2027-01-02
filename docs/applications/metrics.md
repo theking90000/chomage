@@ -34,10 +34,13 @@ spec:
 
 ## View metrics in Grafana
 
-**Before upgrading**, check Grafana for an existing data source with UID
-`chomage-prometheus`, including older examples from the discovery guide.
-Remove duplicate declarations and check dependent dashboards before
-switching to the Package-managed source.
+**Before upgrading**, search your ConfigMaps and Grafana data sources for
+the UID `chomage-prometheus` and name `Chomage Prometheus`. Older examples
+used this UID in `prometheus-source`. If that declaration points to the
+same server, remove it first and wait for its removal before upgrading
+Metrics. Dependent panels can briefly lose data. If it points elsewhere,
+give it a separate UID and update its dashboards first. After upgrading,
+verify that each dashboard still queries its intended server.
 
 Metrics publishes two ConfigMaps in `chomage-metrics`. Prometheus works
 independently of [Grafana](grafana/README.md). When Grafana watches this
