@@ -24,16 +24,12 @@ blocks new sign-ins in this mode.
 
 ## Install
 
-Before installing or upgrading, allow 120m CPU and 384 MiB of memory on
-one node. Grafana requests 100m CPU and 256 MiB. Each discovery sidecar
-requests 10m CPU and 64 MiB. These are scheduling requests. Usage can
-exceed them. Setting `discoveryNamespaces: []` removes both sidecars and
-disables discovery.
-
-Kubernetes schedules against requests, so a Pod can stay Pending even
-when the node looks idle. With [Portable Storage](../portable-storage/README.md#scheduling-and-movement),
-an attached volume can also restrict placement to its current node.
-Check the Pod events for `Insufficient memory` before changing storage.
+With [discovery](discovery.md) enabled, Grafana and its two sidecars
+request 120m CPU and 384 MiB of memory on one node. Setting
+`discoveryNamespaces: []` disables ConfigMap discovery and leaves Grafana
+alone at 100m CPU and 256 MiB. An attached
+[Portable Storage volume](../portable-storage/README.md#scheduling-and-movement)
+can restrict placement to its current node.
 
 Run the helper in your cluster repository.
 
@@ -170,16 +166,16 @@ can fail until another server administrator exists.
 Grafana reads `grafana-oidc` at startup. In SSO-only mode the Pod waits
 for the Secret and fails to start if any required field is empty. With local
 passwords enabled, Grafana starts without SSO if the Secret is missing or
-incomplete. If credentials arrive after startup or change, restart Grafana
-once the client is ready. This briefly interrupts service.
-
-```sh
-kubectl -n chomage-grafana wait --for=condition=Ready oidcclient/grafana --timeout=2m
-kubectl -n chomage-grafana rollout restart deployment/grafana
-kubectl -n chomage-grafana rollout status deployment/grafana
-```
+incomplete. If credentials arrive after startup or change, wait until
+the `grafana` [OIDCClient](../sso/oidc-client.md#delivery-and-status)
+in `chomage-grafana` reports `Ready` before
+restarting Grafana to load them. The restart briefly interrupts service.
 
 ## Local sign-in and changing modes
+
+Adding or changing the password Credential does not reset a stored password
+or guarantee a local administrator on an existing database. Verify local
+access before withdrawing SSO.
 
 To allow local passwords, add this under `spec.values` and supply the
 referenced Credential. Keep the hostname for hybrid access or omit it
@@ -189,27 +185,20 @@ to withdraw the route and SSO registration.
 adminPasswordRef: {name: grafana-admin}
 ```
 
-For a new database, use [administrative access](../../access.md) to
-retrieve the initial password in a private terminal.
+For a new database, use [administrative access](../../access.md#export-a-kubeconfig)
+to read the `admin-password` key of the `grafana-security` Secret in
+`chomage-grafana`. Keep the initial password private.
 
-```sh
-kubectl -n chomage-grafana get secret grafana-security -o jsonpath='{.data.admin-password}' | base64 -d
-echo
-```
-
-Sign in as `admin` over HTTPS. For internal access, run
-`kubectl -n chomage-grafana port-forward service/grafana 3000:3000`
-and open http://localhost:3000. Change the password and store it securely.
+Sign in as `admin` over HTTPS. For internal access, forward local port
+3000 to port 3000 of the `grafana` Service in `chomage-grafana` and open
+http://localhost:3000. Change the password and store it securely.
 
 Before removing `adminPasswordRef`, verify a fresh SSO login with
 `server_admin`. The next rollout disables password sign-in and HTTP Basic
 authentication. Existing accounts and sessions can remain in SQLite.
-Removing the annotation also leaves previously delivered password bytes
-in the Secret. Restrict access to it.
-
-Adding or changing the password Credential does not reset a stored password
-or guarantee a local administrator on an existing database. Verify local
-access before withdrawing SSO.
+Removing `adminPasswordRef` also removes the `credentials.chomage.dev/admin-password`
+annotation. The previously delivered password remains in `grafana-security`.
+Restrict access to that Secret.
 
 ## Back up and restore
 

@@ -125,19 +125,15 @@ Grafana waits for both sidecars to finish their initial lists, then
 starts with the files already present. Dashboard changes use Grafana's
 file scanner. If data source files exist at startup, the sidecar reloads
 them once Grafana is healthy so Grafana records their pruning settings.
-Later changes trigger a local API reload without restarting Grafana. Invalid provisioning files can block startup or reload.
+Later data source changes trigger a local API reload without restarting
+Grafana.
 
-```sh
-kubectl -n chomage-grafana logs deployment/grafana -c dashboards
-kubectl -n chomage-grafana logs deployment/grafana -c datasources
-kubectl -n chomage-grafana logs deployment/grafana -c grafana
-```
-
-Check the namespace and exact label value first. For data sources, look for
-a successful reload response and inspect Grafana's logs for validation
-errors. Correct or withdraw an invalid file in Git. Confirm the sidecar
-logged the file write or removal before restarting. If an update was missed,
-restart the Deployment to rebuild the files from the current ConfigMaps.
+A missing dashboard or data source may be outside the watched namespaces
+or lack the corresponding ConfigMap label with the value `"true"`.
+Invalid files can block startup or reload. Correct them in Git. Removing
+a file can delete the provisioned dashboard or a data source managed with
+`prune: true`. If a sidecar missed an update, replacing the Grafana Pod
+rebuilds the files from the current ConfigMaps and briefly interrupts access.
 
 The reload API requires Grafana server administrator rights. Only the data
 source sidecar mounts a short-lived token for audience `grafana-reload`.
@@ -146,11 +142,8 @@ the subject `system:serviceaccount:chomage-grafana:grafana-discovery`.
 Grafana can create a server administrator account for this machine identity.
 Protect the ability to run Pods as this account or request its tokens.
 This works with SSO-only sign-in and needs no local administrator password.
-For a 401 response, inspect the Grafana container logs. Grafana must
-reach `https://kubernetes.default.svc/openid/v1/jwks` and trust the
-cluster CA mounted at `/var/run/kubernetes/ca.crt`. With cluster
-impersonation rights, check the service account's access.
 
-```sh
-kubectl auth can-i get /openid/v1/jwks --as=system:serviceaccount:chomage-grafana:grafana-discovery --as-group=system:serviceaccounts --as-group=system:authenticated
-```
+A `401` response during reload can indicate that Grafana could not verify
+the token. Grafana needs access to the cluster's public signing keys at
+`https://kubernetes.default.svc/openid/v1/jwks` and must trust the cluster
+CA mounted at `/var/run/kubernetes/ca.crt`.
