@@ -1,0 +1,278 @@
+{
+  "uid": "chomage-storage",
+  "title": "Volume capacity",
+  "description": "Only mounted volumes reporting kubelet statistics have usage data. Install Portable Storage for the linked dashboard.",
+  "tags": [
+    "chomage",
+    "metrics"
+  ],
+  "schemaVersion": 39,
+  "timezone": "browser",
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "refresh": "30s",
+  "editable": false,
+  "templating": {
+    "list": [
+      {
+        "name": "namespace",
+        "label": "Namespace",
+        "query": "label_values(kubelet_volume_stats_capacity_bytes{job=\"kubelet\"}, namespace)",
+        "type": "query",
+        "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+        "refresh": 1,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": {"text": "All", "value": "$__all"},
+        "sort": 1
+      },
+      {
+        "name": "claim",
+        "label": "Claim",
+        "query": "label_values(kubelet_volume_stats_capacity_bytes{job=\"kubelet\",namespace=~\"$namespace\"}, persistentvolumeclaim)",
+        "type": "query",
+        "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+        "refresh": 1,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": {"text": "All", "value": "$__all"},
+        "sort": 1
+      }
+    ]
+  },
+  "links": [{"type": "link", "title": "Portable Storage (optional)", "url": "/d/chomage-portable-storage", "keepTime": true}],
+  "panels": [
+    {
+      "id": 1,
+      "title": "Available space",
+      "description": "",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 0, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "min by(namespace,persistentvolumeclaim) (kubelet_volume_stats_available_bytes{job=\"kubelet\",namespace=~\"$namespace\",persistentvolumeclaim=~\"$claim\"})",
+          "legendFormat": "{{namespace}} / {{persistentvolumeclaim}}",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "color": {"mode": "palette-classic"}
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      }
+    },
+    {
+      "id": 2,
+      "title": "Used and total space",
+      "description": "",
+      "type": "timeseries",
+      "gridPos": {"x": 12, "y": 0, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max by(namespace,persistentvolumeclaim) (kubelet_volume_stats_used_bytes{job=\"kubelet\",namespace=~\"$namespace\",persistentvolumeclaim=~\"$claim\"})",
+          "legendFormat": "{{namespace}} / {{persistentvolumeclaim}} used",
+          "range": true
+        },
+        {
+          "refId": "B",
+          "expr": "max by(namespace,persistentvolumeclaim) (kubelet_volume_stats_capacity_bytes{job=\"kubelet\",namespace=~\"$namespace\",persistentvolumeclaim=~\"$claim\"})",
+          "legendFormat": "{{namespace}} / {{persistentvolumeclaim}} capacity",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "color": {"mode": "palette-classic"}
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      }
+    },
+    {
+      "id": 3,
+      "title": "Space unavailable",
+      "description": "",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 8, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "1 - min by(namespace,persistentvolumeclaim) (kubelet_volume_stats_available_bytes{job=\"kubelet\",namespace=~\"$namespace\",persistentvolumeclaim=~\"$claim\"}) / (max by(namespace,persistentvolumeclaim) (kubelet_volume_stats_capacity_bytes{job=\"kubelet\",namespace=~\"$namespace\",persistentvolumeclaim=~\"$claim\"}) > 0)",
+          "legendFormat": "{{namespace}} / {{persistentvolumeclaim}}",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "color": {"mode": "palette-classic"}
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      }
+    },
+    {
+      "id": 4,
+      "title": "Free inodes",
+      "description": "",
+      "type": "timeseries",
+      "gridPos": {"x": 12, "y": 8, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "min by(namespace,persistentvolumeclaim) (kubelet_volume_stats_inodes_free{job=\"kubelet\",namespace=~\"$namespace\",persistentvolumeclaim=~\"$claim\"})",
+          "legendFormat": "{{namespace}} / {{persistentvolumeclaim}}",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {"mode": "palette-classic"}
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      }
+    },
+    {
+      "id": 5,
+      "title": "Projected free space in 24 hours",
+      "description": "Linear extrapolation of six hours of samples. Negative values indicate possible exhaustion.",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 16, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "min by(namespace,persistentvolumeclaim) (predict_linear(kubelet_volume_stats_available_bytes{job=\"kubelet\",namespace=~\"$namespace\",persistentvolumeclaim=~\"$claim\"}[6h],86400))",
+          "legendFormat": "{{namespace}} / {{persistentvolumeclaim}}",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "color": {"mode": "palette-classic"}
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      }
+    },
+    {
+      "id": 6,
+      "title": "Portable pool filesystem space \u00b7 all pools",
+      "description": "Pools may share one filesystem. Do not sum these series.",
+      "type": "timeseries",
+      "gridPos": {"x": 12, "y": 16, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "portable_pool_filesystem_available_bytes{job=\"kubernetes-pods\",namespace=\"chomage-portable\"}",
+          "legendFormat": "{{node}} / {{pool}} available",
+          "range": true
+        },
+        {
+          "refId": "B",
+          "expr": "portable_pool_filesystem_size_bytes{job=\"kubernetes-pods\",namespace=\"chomage-portable\"}",
+          "legendFormat": "{{node}} / {{pool}} total",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "color": {"mode": "palette-classic"}
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      }
+    },
+    {
+      "id": 7,
+      "title": "Portable pool free space in 24 hours \u00b7 all pools",
+      "description": "Linear projection from six hours of filesystem measurements.",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 24, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "predict_linear(portable_pool_filesystem_available_bytes{job=\"kubernetes-pods\",namespace=\"chomage-portable\"}[6h],86400)",
+          "legendFormat": "{{node}} / {{pool}}",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "color": {"mode": "palette-classic"}
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      }
+    },
+    {
+      "id": 8,
+      "title": "Requested storage \u00b7 kube-state-metrics",
+      "description": "",
+      "type": "timeseries",
+      "gridPos": {"x": 12, "y": 24, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max by(exported_namespace,persistentvolumeclaim) (kube_persistentvolumeclaim_resource_requests_storage_bytes{job=\"kubernetes-pods\",namespace=\"chomage-kube-state-metrics\",exported_namespace=~\"$namespace\",persistentvolumeclaim=~\"$claim\"})",
+          "legendFormat": "{{exported_namespace}} / {{persistentvolumeclaim}}",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "color": {"mode": "palette-classic"}
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      }
+    }
+  ]
+}

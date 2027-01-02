@@ -60,9 +60,21 @@ spec:
           volumeMounts:
             - {name: config, mountPath: /etc/prometheus, readOnly: true}
             - {name: data, mountPath: /prometheus}
+            {{- range $name, $_ := .Values.controlPlaneEndpoints }}
+            - {name: tls-{{ $name | lower }}, mountPath: /etc/metrics-tls/{{ $name }}, readOnly: true}
+            {{- end }}
       volumes:
         - name: config
           configMap: {name: prometheus}
         - name: data
           persistentVolumeClaim:
             claimName: {{ default (include "metrics.claimName" .) .Values.existingClaim | quote }}
+        {{- range $name, $endpoint := .Values.controlPlaneEndpoints }}
+        - name: tls-{{ $name | lower }}
+          secret:
+            secretName: {{ required "set secretName" $endpoint.secretName | quote }}
+            items:
+              - {key: ca.crt, path: ca.crt}
+              - {key: tls.crt, path: tls.crt}
+              - {key: tls.key, path: tls.key}
+        {{- end }}

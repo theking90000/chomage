@@ -1,7 +1,8 @@
 # Metrics
 
 Run one standalone Prometheus per cluster to query historical measurements
-from annotated pods. Applications can announce endpoints before or after
+from annotated pods and optionally from the cluster.
+Applications can announce endpoints before or after
 installation. Discovery follows pod changes through the Kubernetes API.
 [Metrics Server](metrics-server.md) independently supplies CPU and memory
 measurements for autoscaling.
@@ -9,7 +10,7 @@ measurements for autoscaling.
 ## Install
 
 Choose a filesystem StorageClass such as [local storage](storage/README.md).
-Enter its name when prompted. The CLI saves it in `spec.values.storageClassName`.
+Enter its name when prompted. Review [cluster access and placement](#collect-workload-history) before opting into cluster metrics. The CLI saves it in `spec.values.storageClassName`.
 The chart creates a ReadWriteOnce PVC in `chomage-metrics` and mounts it
 at `/prometheus`.
 
@@ -40,8 +41,8 @@ Prometheus access to node metadata and kubelet metrics for **all namespaces**,
 even when `namespaces` restricts annotated pods. Limit access to Prometheus
 and its Grafana data source accordingly.
 
-Before enabling it, check that the Prometheus volume can attach to a
-control-plane node. To choose another set of trusted nodes, give them a
+By default this option places Prometheus on a control-plane node. Before
+enabling it, check that the Prometheus volume can attach there. To choose another set of trusted nodes, give them a
 common label and set the following fields under `spec.values`.
 
 ```yaml
@@ -83,6 +84,51 @@ Pending pods. They include regular containers and native sidecars once
 reported. One-shot init containers, Pod overhead and Pod-level budgets
 are excluded. The estimates cannot predict whether a Pod will fit.
 Longer history requires sufficient retention time and disk capacity.
+
+## Storage capacity
+
+With cluster metrics enabled, **Volume capacity** shows usage for mounted
+claims whose drivers supply kubelet volume statistics. A missing measurement
+does not mean a volume is empty. [kube-state-metrics](kube-state-metrics.md)
+adds the requested size. The 24-hour projection extends the trend from the
+previous six hours. Changes in write rate or retention can invalidate it.
+
+[Portable Storage](portable-storage/README.md#monitor-portable-volumes)
+reports filesystem capacity at pool level. Include `chomage-portable` in
+pod discovery for these panels. They cover all pools regardless of the PVC
+filter. Pools can share a disk, so adding their free space can count it twice.
+
+## Control plane
+
+Cluster metrics also grants Prometheus read access to the API server's
+`/metrics` endpoint. **Control plane** shows request rates, latency,
+kubelet activity and etcd latency as seen by the API servers. Prometheus
+connects to each control-plane node's internal IP over TCP 6443 and checks
+the serving certificate against `kubernetes.default.svc`.
+
+The optional panels for scheduler queues, controller retries and etcd
+database size need separate HTTPS metrics endpoints. The Package does
+not expose Talos services or open their ports. Leave these panels empty
+if the services listen only on loopback or lack a dedicated read-only
+metrics identity. **Never supply an etcd administration key.**
+
+For each reachable metrics service, provision a Secret in `chomage-metrics`
+with `ca.crt` for server verification, `tls.crt` and `tls.key` for client
+authentication. A missing Secret or key prevents Prometheus from starting.
+Add the following under `spec.values`, replacing the address and Secret name.
+
+```yaml
+clusterMetrics: true
+controlPlaneEndpoints:
+  scheduler:
+    targets: ["scheduler.example.org:10259"]
+    secretName: scheduler-metrics
+```
+
+The supported entries are `scheduler`, `controllerManager` and `etcd`.
+Each accepts a list of host and port pairs and one Secret name.
+All targets must serve `/metrics`. Remove an entry before retiring its
+Secret. Remove all entries before disabling cluster metrics.
 
 ## View metrics in Grafana
 
@@ -148,7 +194,8 @@ Configure these fields under `Package.spec.values`.
 
 | Field | Default | Effect |
 | --- | --- | --- |
-| `clusterMetrics` | `false` | Collect cluster-wide kubelet metrics and publish cluster dashboards. |
+| `clusterMetrics` | `false` | Collect kubelet and API server metrics and publish cluster dashboards. |
+| `controlPlaneEndpoints` | `{}` | Additional [control plane](#control-plane) metrics targets with mutual TLS. |
 | `scraperNodeSelector` | `{}` | With cluster metrics enabled, an empty map selects control-plane nodes. A nonempty map replaces that selector. |
 | `namespaces` | `[]` | Watch all namespaces. Supply a list of existing trusted namespaces to scope pod discovery and its RBAC. |
 | `retentionTime` | `15d` | Maximum age of stored blocks |

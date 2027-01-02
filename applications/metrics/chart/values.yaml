@@ -13,3 +13,5 @@ existingClaim: ""
 # Opt in to cluster-wide telemetry, including workloads outside namespaces.
 clusterMetrics: false
 scraperNodeSelector: {}
+# Optional dedicated mTLS metrics endpoints. No administration credentials.
+controlPlaneEndpoints: {}

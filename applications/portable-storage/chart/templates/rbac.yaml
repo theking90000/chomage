@@ -165,3 +165,4 @@ metadata: {namespace: chomage-portable, name: capacity-reader}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: capacity-reader}
 subjects:
   - {kind: ServiceAccount, namespace: chomage-portable, name: scheduler}
+  - {kind: ServiceAccount, namespace: chomage-portable, name: controller}

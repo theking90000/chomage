@@ -203,7 +203,7 @@ func TestCapacityDashboards(t *testing.T) {
 			t.Fatal(err)
 		}
 		seen := map[string]bool{}
-		for _, name := range []string{"metrics", "workloads", "cluster-overview", "container-sizing"} {
+		for _, name := range []string{"metrics", "workloads", "cluster-overview", "container-sizing", "storage", "control-plane"} {
 			var d struct {
 				UID    string
 				Tags   []string
@@ -237,5 +237,29 @@ func TestCapacityRules(t *testing.T) {
 	}
 	if out, err := exec.Command(tool, "test", "rules", "capacity_test.yml").CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
+	}
+}
+
+func TestControlPlaneEndpoints(t *testing.T) {
+	const endpoints = `controlPlaneEndpoints={"scheduler":{"targets":["scheduler.example.org:10259"],"secretName":"scheduler-metrics"},"etcd":{"targets":["[fd00::1]:2381"],"secretName":"etcd-metrics"},"controllerManager":{"targets":["controller.example.org:10257"],"secretName":"controller-metrics"}}`
+	m := render(t, "--set", "clusterMetrics=true", "--set-json", endpoints)
+	for _, want := range []string{`nonResourceURLs: ["/metrics"]`, "server_name: kubernetes.default.svc", "job_name: apiserver", "job_name: scheduler", "job_name: controllerManager", "job_name: etcd", "[fd00::1]:2381", "cert_file: /etc/metrics-tls/etcd/tls.crt", `secretName: "scheduler-metrics"`, "mountPath: /etc/metrics-tls/controllerManager"} {
+		if !strings.Contains(m, want) {
+			t.Errorf("missing %s", want)
+		}
+	}
+	if strings.Count(m, "credentials_file:") != 4 || strings.Contains(m, "insecure_skip_verify") || strings.Contains(m, "resources: [secrets]") {
+		t.Fatal("unexpected credential use")
+	}
+	for _, tc := range []struct{ enabled, targets string }{
+		{"false", endpoints},
+		{"true", strings.Replace(endpoints, "10259", "65536", 1)},
+		{"true", strings.Replace(endpoints, "scheduler.example.org", "http://scheduler.example.org", 1)},
+		{"true", strings.Replace(endpoints, "scheduler-metrics", "", 1)},
+		{"true", strings.Replace(endpoints, "controllerManager", "unknown", 1)},
+	} {
+		if err := exec.Command("helm", "template", "metrics", "chart", "--set", "storageClassName=test,clusterMetrics="+tc.enabled, "--set-json", tc.targets).Run(); err == nil {
+			t.Errorf("accepted invalid endpoints %v", tc)
+		}
 	}
 }

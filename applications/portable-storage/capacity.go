@@ -66,12 +66,12 @@ type budget struct {
 	held    []*volume
 }
 
-func (s store) inventory(ctx context.Context, now int64) (*budget, error) {
+func (s store) capacitySamples(ctx context.Context, now int64) (map[string]sample, error) {
 	cm, err := s.client.Resource(capacities).Namespace(namespace).Get(ctx, "capacity", meta.GetOptions{})
 	if err != nil {
 		return nil, err
 	}
-	b := &budget{samples: map[string]sample{}}
+	samples := map[string]sample{}
 	data, _ := cm.Object["data"].(fields)
 	for node, raw := range data {
 		var report map[string]sample
@@ -81,10 +81,19 @@ func (s store) inventory(ctx context.Context, now int64) (*budget, error) {
 		}
 		for uid, m := range report {
 			if m.Observed <= now && now-m.Observed <= 30 && m.Free >= 0 && m.Total > 0 {
-				b.samples[node+"/"+uid] = m
+				samples[node+"/"+uid] = m
 			}
 		}
 	}
+	return samples, nil
+}
+
+func (s store) inventory(ctx context.Context, now int64) (*budget, error) {
+	samples, err := s.capacitySamples(ctx, now)
+	if err != nil {
+		return nil, err
+	}
+	b := &budget{samples: samples}
 	vs, err := s.client.Resource(volumes).List(ctx, meta.ListOptions{})
 	if err != nil {
 		return nil, err

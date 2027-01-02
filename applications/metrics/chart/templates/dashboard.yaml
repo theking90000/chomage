@@ -15,6 +15,10 @@ data:
 {{ .Files.Get "dashboards/cluster-overview.json" | indent 4 }}
   container-sizing.json: |
 {{ .Files.Get "dashboards/container-sizing.json" | indent 4 }}
+  storage.json: |
+{{ .Files.Get "dashboards/storage.json" | indent 4 }}
+  control-plane.json: |
+{{ .Files.Get "dashboards/control-plane.json" | indent 4 }}
   workloads.json: |
 {{ .Files.Get "dashboards/workloads.json" | indent 4 }}
 {{- end }}

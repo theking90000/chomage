@@ -1,3 +1,6 @@
+{{- if and .Values.controlPlaneEndpoints (not .Values.clusterMetrics) -}}
+{{- fail "controlPlaneEndpoints requires clusterMetrics" -}}
+{{- end -}}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -47,6 +50,7 @@ data:
             target_label: scrape_node
             replacement: '$1'
       {{- if .Values.clusterMetrics }}
+      {{- include "metrics.controlPlane" . | nindent 6 }}
       {{- range $job, $path := dict "kubelet" "/metrics" "cadvisor" "/metrics/cadvisor" "kubelet-resource" "/metrics/resource" }}
       - job_name: {{ $job }}
         scrape_interval: 30s
