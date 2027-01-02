@@ -19,7 +19,7 @@
       {
         "name": "namespace",
         "label": "Namespace",
-        "query": "label_values(kube_pod_status_phase{job=\"kubernetes-pods\",namespace=\"chomage-kube-state-metrics\"}, exported_namespace)",
+        "query": "label_values({job=\"kubernetes-pods\",namespace=\"chomage-kube-state-metrics\"}, exported_namespace)",
         "type": "query",
         "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
         "refresh": 1,
@@ -69,7 +69,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "kube_deployment_spec_replicas{job=\"kubernetes-pods\",namespace=\"chomage-kube-state-metrics\",exported_namespace=~\"$namespace\"} - kube_deployment_status_replicas_available{job=\"kubernetes-pods\",namespace=\"chomage-kube-state-metrics\",exported_namespace=~\"$namespace\"}",
+          "expr": "clamp_min(kube_deployment_spec_replicas{job=\"kubernetes-pods\",namespace=\"chomage-kube-state-metrics\",exported_namespace=~\"$namespace\"} - kube_deployment_status_replicas_available{job=\"kubernetes-pods\",namespace=\"chomage-kube-state-metrics\",exported_namespace=~\"$namespace\"}, 0)",
           "legendFormat": "{{exported_namespace}} / {{deployment}}",
           "range": true
         }

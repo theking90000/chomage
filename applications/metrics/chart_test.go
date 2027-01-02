@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	appsv1 "k8s.io/api/apps/v1"
 	"sigs.k8s.io/yaml"
 )
 
@@ -33,25 +34,22 @@ func TestPodDiscovery(t *testing.T) {
 		"__meta_kubernetes_pod_annotation_prometheus_io_scrape",
 		"__meta_kubernetes_pod_annotation_prometheus_io_port",
 		"target_label: __meta_kubernetes_pod_container_port_number",
-		"__meta_kubernetes_pod_annotation_prometheus_io_node_label", "target_label: scrape_node",
+		"source_labels: [__meta_kubernetes_pod_node_name]\n            target_label: scrape_node",
 	} {
 		if !strings.Contains(manifest, want) {
 			t.Errorf("missing %q", want)
 		}
 	}
-	if strings.Contains(manifest, "target_label: __address__") {
-		t.Error("must preserve the discovered Pod address")
-	}
 }
 
 func TestScopedDiscoveryAndStorage(t *testing.T) {
 	manifest := render(t, "--set", "namespaces={alpha,beta},existingClaim=history,retentionSize=4GB,retentionTime=7d")
-	for _, want := range []string{`namespace: "alpha"`, `namespace: "beta"`, `names: ["alpha","beta"]`, `claimName: "history"`, `time: "7d"`, `size: "4GB"`} {
+	for _, want := range []string{`namespace: "alpha"`, `namespace: "beta"`, `names: ["alpha","beta"]`, `claimName: "history"`, `time: "7d"`, "kind: ClusterRoleBinding\nmetadata: {name: chomage-metrics-kubelet}", "role: node", `size: "4GB"`} {
 		if !strings.Contains(manifest, want) {
 			t.Errorf("missing %q", want)
 		}
 	}
-	if strings.Contains(manifest, "kind: PersistentVolumeClaim") || strings.Count(manifest, "kind: RoleBinding") != 2 || strings.Contains(manifest, "kind: ClusterRoleBinding") || strings.Contains(manifest, "emptyDir:") {
+	if strings.Contains(manifest, "kind: PersistentVolumeClaim") || strings.Count(manifest, "kind: RoleBinding") != 2 || strings.Count(manifest, "kind: ClusterRoleBinding") != 1 || strings.Contains(manifest, "emptyDir:") {
 		t.Fatal("unexpected discovery scope or storage")
 	}
 }
@@ -88,7 +86,8 @@ func TestInvalidStorage(t *testing.T) {
 }
 
 func TestGrafanaProvisioning(t *testing.T) {
-	var dashboard struct {
+	var dashboards map[string]string
+	type dashboard struct {
 		UID    string
 		Tags   []string
 		Panels []struct {
@@ -115,9 +114,7 @@ func TestGrafanaProvisioning(t *testing.T) {
 			t.Fatalf("invalid Grafana ConfigMap: %v", err)
 		}
 		if cm.Metadata.Labels["grafana.chomage.dev/dashboard"] == "true" {
-			if err := json.Unmarshal([]byte(cm.Data["metrics.json"]), &dashboard); err != nil {
-				t.Fatal(err)
-			}
+			dashboards = cm.Data
 		}
 		if cm.Metadata.Labels["grafana.chomage.dev/datasource"] == "true" {
 			if err := yaml.Unmarshal([]byte(cm.Data["prometheus.yaml"]), &source); err != nil {
@@ -132,34 +129,60 @@ func TestGrafanaProvisioning(t *testing.T) {
 	if ds.UID != "chomage-prometheus" || ds.Type != "prometheus" || ds.URL != "http://prometheus.chomage-metrics.svc:9090" {
 		t.Fatal(ds)
 	}
-	if dashboard.UID != "chomage-metrics" || !slices.Contains(dashboard.Tags, "chomage") || len(dashboard.Panels) == 0 {
-		t.Fatal("missing Metrics dashboard")
-	}
-	for _, p := range dashboard.Panels {
-		if p.Datasource.UID != ds.UID || len(p.Targets) == 0 || p.Targets[0].Expr == "" {
-			t.Fatal(p)
+	for _, name := range []string{"metrics", "workloads", "cluster-overview", "container-sizing", "storage", "control-plane"} {
+		var d dashboard
+		if err := json.Unmarshal([]byte(dashboards[name+".json"]), &d); err != nil {
+			t.Fatal(name, err)
+		}
+		if d.UID != "chomage-"+name || !slices.Contains(d.Tags, "chomage") || len(d.Panels) == 0 {
+			t.Fatal(name, "invalid dashboard")
+		}
+		for _, p := range d.Panels {
+			if p.Datasource.UID != ds.UID || len(p.Targets) == 0 {
+				t.Fatal(name, p)
+			}
+			for _, target := range p.Targets {
+				if target.Expr == "" {
+					t.Fatal(name, "empty query")
+				}
+			}
 		}
 	}
 }
 
-func TestClusterMetrics(t *testing.T) {
-	plain := render(t)
-	for _, unexpected := range []string{"nodes/metrics", "role: node", "kind: FirewallPolicy", "workloads.json:", "nodeSelector:"} {
-		if strings.Contains(plain, unexpected) {
-			t.Errorf("unexpected default %s", unexpected)
+func TestScrapingDoesNotChooseThePrometheusNode(t *testing.T) {
+	for _, manifest := range []string{render(t), render(t, "--set", "namespaces={demo},existingClaim=history")} {
+		var d appsv1.Deployment
+		for _, doc := range strings.Split(manifest, "\n---\n") {
+			if strings.Contains(doc, "kind: Deployment\n") {
+				if err := yaml.Unmarshal([]byte(doc), &d); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		pod := d.Spec.Template.Spec
+		if d.Name != "prometheus" || len(pod.NodeSelector) != 0 || pod.NodeName != "" || pod.Affinity != nil || pod.SchedulerName != "" {
+			t.Fatalf("expected a freely schedulable Prometheus Deployment, got %q with node %q, labels %v, affinity %v, scheduler %q", d.Name, pod.NodeName, pod.NodeSelector, pod.Affinity, pod.SchedulerName)
 		}
 	}
-	scoped := render(t, "--set", "clusterMetrics=true,namespaces={alpha},scraperNodeSelector.scraper=yes")
-	for _, want := range []string{"resources: [nodes/metrics]", "ports: [10250]", "metrics_path: /metrics/cadvisor", "metrics_path: /metrics/resource", "workloads.json:", "namespace: \"alpha\""} {
-		if !strings.Contains(scoped, want) {
+}
+
+func TestAuthenticatedDiscovery(t *testing.T) {
+	manifest := render(t)
+	for _, want := range []string{
+		"resources: [nodes]", "resources: [nodes/metrics]", "kind: FirewallPolicy",
+		"ports: [10250]", "podSelector:\n        matchLabels: {app: prometheus}",
+		"nodeSelector:\n        matchLabels: {kubernetes.io/os: linux}",
+	} {
+		if !strings.Contains(manifest, want) {
 			t.Errorf("missing %s", want)
 		}
 	}
-	if strings.Contains(scoped, "nodes/proxy") || strings.Contains(scoped, "insecure_skip_verify") || strings.Count(scoped, `{"scraper":"yes"}`) != 2 {
-		t.Fatal("unexpected access or placement")
+	if strings.Contains(manifest, "nodes/proxy") || strings.Contains(manifest, "insecure_skip_verify") {
+		t.Fatal("unexpected kubelet proxy access or insecure TLS")
 	}
 	var cm struct{ Data map[string]string }
-	for _, doc := range strings.Split(scoped, "\n---\n") {
+	for _, doc := range strings.Split(manifest, "\n---\n") {
 		if !strings.Contains(doc, "prometheus.yml: |") {
 			continue
 		}
@@ -170,67 +193,58 @@ func TestClusterMetrics(t *testing.T) {
 	var cfg struct {
 		Jobs []map[string]any `json:"scrape_configs"`
 	}
-	if err := yaml.Unmarshal([]byte(cm.Data["prometheus.yml"]), &cfg); err != nil || len(cfg.Jobs) < 4 {
+	if err := yaml.Unmarshal([]byte(cm.Data["prometheus.yml"]), &cfg); err != nil || len(cfg.Jobs) != 5 {
 		t.Fatal("invalid scrape config", err)
 	}
+	paths := map[string]string{"kubelet": "/metrics", "kubelet-resource": "/metrics/resource", "cadvisor": "/metrics/cadvisor"}
 	for _, job := range cfg.Jobs {
 		if job["follow_redirects"] != false {
 			t.Fatal("redirects enabled")
 		}
 		if job["job_name"] == "kubernetes-pods" {
+			for _, rule := range job["relabel_configs"].([]any) {
+				if rule.(map[string]any)["target_label"] == "__address__" {
+					t.Fatal("must preserve the discovered Pod address")
+				}
+			}
 			if job["authorization"] != nil {
 				t.Fatal("pod scrape carries credentials")
 			}
-		} else if job["scheme"] != "https" || job["tls_config"] == nil || job["authorization"] == nil || job["metric_relabel_configs"] == nil {
+			continue
+		}
+		name, _ := job["job_name"].(string)
+		tls, _ := job["tls_config"].(map[string]any)
+		auth, _ := job["authorization"].(map[string]any)
+		const sa = "/var/run/secrets/kubernetes.io/serviceaccount/"
+		if name == "apiserver" {
+			if tls["server_name"] != "kubernetes.default.svc" {
+				t.Fatal("missing API server identity")
+			}
+		} else if path, known := paths[name]; !known || job["metrics_path"] != path {
+			t.Fatalf("unexpected scrape job %s", name)
+		}
+		if job["scheme"] != "https" ||
+			tls["ca_file"] != sa+"ca.crt" || auth["credentials_file"] != sa+"token" ||
+			job["metric_relabel_configs"] == nil {
 			t.Fatalf("invalid secure job %v", job)
 		}
+		delete(paths, name)
+	}
+	if len(paths) != 0 {
+		t.Errorf("missing jobs %v", paths)
 	}
 }
 
-func TestCapacityDashboards(t *testing.T) {
-	manifest := render(t, "--set", "clusterMetrics=true")
+func TestCapacityRules(t *testing.T) {
+	manifest := render(t)
 	for _, want := range []string{"rule_files: [/etc/prometheus/capacity.yml]", "capacity.yml: |", "chomage:active_pod", "chomage:container_requests", "chomage:container_limits"} {
 		if !strings.Contains(manifest, want) {
 			t.Errorf("missing %s", want)
 		}
 	}
-	for _, doc := range strings.Split(manifest, "\n---\n") {
-		if !strings.Contains(doc, "cluster-overview.json:") {
-			continue
-		}
-		var cm struct{ Data map[string]string }
-		if err := yaml.Unmarshal([]byte(doc), &cm); err != nil {
-			t.Fatal(err)
-		}
-		seen := map[string]bool{}
-		for _, name := range []string{"metrics", "workloads", "cluster-overview", "container-sizing", "storage", "control-plane"} {
-			var d struct {
-				UID    string
-				Tags   []string
-				Panels []struct {
-					Datasource struct{ UID string }
-					Targets    []struct{ Expr string }
-				}
-			}
-			if err := json.Unmarshal([]byte(cm.Data[name+".json"]), &d); err != nil {
-				t.Fatal(name, err)
-			}
-			if d.UID == "" || seen[d.UID] || !slices.Contains(d.Tags, "chomage") || len(d.Panels) == 0 {
-				t.Fatal(name, "missing or duplicate dashboard")
-			}
-			seen[d.UID] = true
-			for _, p := range d.Panels {
-				if p.Datasource.UID != "chomage-prometheus" || len(p.Targets) == 0 || p.Targets[0].Expr == "" {
-					t.Fatal(name, "invalid panel")
-				}
-			}
-		}
-		return
-	}
-	t.Fatal("missing capacity dashboards")
 }
 
-func TestCapacityRules(t *testing.T) {
+func TestCapacityEstimates(t *testing.T) {
 	tool, err := exec.LookPath("promtool")
 	if err != nil {
 		t.Skip("promtool is unavailable")

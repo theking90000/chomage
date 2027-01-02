@@ -1,6 +1,6 @@
 apiVersion: v2
 name: metrics
-description: Standalone Prometheus for annotated Kubernetes pods
+description: Prometheus for kubelets, API servers and annotated pods
 version: 0.1.0
 appVersion: "3.17.0"
 sources:

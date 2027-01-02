@@ -4,7 +4,7 @@ evaluation_interval: 30s
 tests:
   - interval: 30s
     input_series:
-      - series: 'kube_pod_info{job="kubernetes-pods",namespace="chomage-kube-state-metrics",node="one",uid="active"}'
+      - series: 'kube_pod_info{job="kubernetes-pods",namespace="chomage-kube-state-metrics",pod="exporter",exported_namespace="apps",exported_pod="web",node="one",uid="active"}'
         values: '1 1'
       - series: 'kube_pod_status_phase{job="kubernetes-pods",namespace="chomage-kube-state-metrics",phase="Running",uid="active"}'
         values: '1 0'
@@ -18,6 +18,14 @@ tests:
         values: '1 1'
       - series: 'kube_pod_container_resource_limits{job="kubernetes-pods",namespace="chomage-kube-state-metrics",exported_namespace="apps",exported_pod="web",uid="active",container="main",node="one",resource="memory"}'
         values: '1024 1024'
+      - series: 'kube_pod_init_container_resource_limits{job="kubernetes-pods",namespace="chomage-kube-state-metrics",uid="active",container="sidecar",resource="memory"}'
+        values: '512 512'
+      - series: 'kube_pod_status_phase{job="kubernetes-pods",namespace="chomage-kube-state-metrics",phase="Pending",uid="unscheduled"}'
+        values: '1 1'
+      - series: 'kube_pod_info{job="kubernetes-pods",namespace="chomage-kube-state-metrics",exported_namespace="apps",exported_pod="waiting",uid="unscheduled"}'
+        values: '1 1'
+      - series: 'kube_pod_container_resource_requests{job="kubernetes-pods",namespace="chomage-kube-state-metrics",uid="unscheduled",container="main",resource="cpu"}'
+        values: '2 2'
     promql_expr_test:
       - expr: chomage:container_requests
         eval_time: 0s
@@ -31,6 +39,8 @@ tests:
         exp_samples:
           - labels: 'chomage:container_limits{container="main",namespace="apps",node="one",pod="web",resource="memory"}'
             value: 1024
+          - labels: 'chomage:container_limits{container="sidecar",namespace="apps",node="one",pod="web",resource="memory"}'
+            value: 512
       - expr: chomage:container_requests
         eval_time: 30s
         exp_samples: []

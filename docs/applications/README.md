@@ -32,7 +32,7 @@ Applications extend a cluster independently. Installing [DNS](dns/README.md), fo
 | [Node Exporter](node-exporter.md) | Track host CPU, memory, disks and networking | Runs on each Linux node. |
 | [kube-state-metrics](kube-state-metrics.md) | Monitor Kubernetes object state | Exposes requests, limits and conditions to Prometheus. |
 | [Metrics Server](metrics-server.md) | Report CPU and memory usage for pods and nodes | Supplies measurements to Kubernetes autoscalers. |
-| [Metrics](metrics.md) | Query historical measurements | Prometheus discovers annotated pods automatically. |
+| [Metrics](metrics.md) | Query historical measurements | Prometheus collects metrics from kubelets and annotated pods. |
 | [Grafana](grafana/README.md) | Build and share dashboards | Uses persistent storage and supports optional Pocket ID sign-in. |
 
 ## Install an application

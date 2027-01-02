@@ -3,36 +3,36 @@ groups:
     interval: 30s
     rules:
       # Join on immutable pod identity. The scrape labels pod and namespace
-      # describe the exporter, not the workload.
+      # describe the exporter. Match job="" to exclude scraped series
+      # that use the same names as these recording rules.
       - record: chomage:active_pod
         expr: |
-          max by (node, uid) (
-            kube_pod_info{job="kubernetes-pods",namespace="chomage-kube-state-metrics",node!=""}
-            and on(uid) (kube_pod_status_phase{job="kubernetes-pods",namespace="chomage-kube-state-metrics",phase=~"Running|Pending"} == 1)
+          max by (node, uid, namespace, pod) (
+            label_replace(label_replace(
+              kube_pod_info{job="kubernetes-pods",namespace="chomage-kube-state-metrics",node!="",exported_namespace!="",exported_pod!=""}
+              and on(uid) (kube_pod_status_phase{job="kubernetes-pods",namespace="chomage-kube-state-metrics",phase=~"Running|Pending"} == 1),
+              "namespace", "$1", "exported_namespace", "(.+)"),
+              "pod", "$1", "exported_pod", "(.+)")
           )
       - record: chomage:container_requests
         expr: |
           max by (node, namespace, pod, container, resource) (
-            label_replace(label_replace((
+            (
               kube_pod_container_resource_requests{job="kubernetes-pods",namespace="chomage-kube-state-metrics",resource=~"cpu|memory"}
               or (
                 kube_pod_init_container_resource_requests{job="kubernetes-pods",namespace="chomage-kube-state-metrics",resource=~"cpu|memory"}
                 and on(uid,container) kube_pod_init_container_info{job="kubernetes-pods",namespace="chomage-kube-state-metrics",restart_policy="Always"}
               )
-            ) * on(uid) group_left(node) chomage:active_pod,
-            "namespace", "$1", "exported_namespace", "(.+)"),
-            "pod", "$1", "exported_pod", "(.+)")
+            ) * on(uid) group_left(node, namespace, pod) chomage:active_pod{job=""}
           )
       - record: chomage:container_limits
         expr: |
           max by (node, namespace, pod, container, resource) (
-            label_replace(label_replace((
+            (
               kube_pod_container_resource_limits{job="kubernetes-pods",namespace="chomage-kube-state-metrics",resource=~"cpu|memory"}
               or (
                 kube_pod_init_container_resource_limits{job="kubernetes-pods",namespace="chomage-kube-state-metrics",resource=~"cpu|memory"}
                 and on(uid,container) kube_pod_init_container_info{job="kubernetes-pods",namespace="chomage-kube-state-metrics",restart_policy="Always"}
               )
-            ) * on(uid) group_left(node) chomage:active_pod,
-            "namespace", "$1", "exported_namespace", "(.+)"),
-            "pod", "$1", "exported_pod", "(.+)")
+            ) * on(uid) group_left(node, namespace, pod) chomage:active_pod{job=""}
           )

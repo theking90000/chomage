@@ -1,7 +1,7 @@
 {
   "uid": "chomage-container-sizing",
   "title": "Container sizing",
-  "description": "Narrow to a workload before comparing utilization, declarations and rolling 24-hour statistics.",
+  "description": "Select a workload to compare usage with requests and limits from kube-state-metrics. Rolling statistics use up to 24 hours of available history.",
   "tags": [
     "chomage",
     "metrics"
@@ -12,7 +12,7 @@
     "from": "now-6h",
     "to": "now"
   },
-  "refresh": "30s",
+  "refresh": "5m",
   "editable": false,
   "templating": {
     "list": [
@@ -32,7 +32,7 @@
       {
         "name": "namespace",
         "label": "Namespace",
-        "query": "label_values(container_memory_working_set_bytes{job=\"cadvisor\",node=~\"$node\"}, namespace)",
+        "query": "label_values(container_memory_working_set_bytes{job=\"cadvisor\",container!=\"\",container!=\"POD\",pod!=\"\",node=~\"$node\"}, namespace)",
         "type": "query",
         "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
         "refresh": 1,
@@ -45,7 +45,7 @@
       {
         "name": "pod",
         "label": "Pod",
-        "query": "label_values(container_memory_working_set_bytes{job=\"cadvisor\",node=~\"$node\",namespace=~\"$namespace\"}, pod)",
+        "query": "label_values(container_memory_working_set_bytes{job=\"cadvisor\",container!=\"\",container!=\"POD\",pod!=\"\",node=~\"$node\",namespace=~\"$namespace\"}, pod)",
         "type": "query",
         "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
         "refresh": 1,
@@ -58,7 +58,7 @@
       {
         "name": "container",
         "label": "Container",
-        "query": "label_values(container_memory_working_set_bytes{job=\"cadvisor\",node=~\"$node\",namespace=~\"$namespace\",pod=~\"$pod\"}, container)",
+        "query": "label_values(container_memory_working_set_bytes{job=\"cadvisor\",container!=\"\",container!=\"POD\",pod!=\"\",node=~\"$node\",namespace=~\"$namespace\",pod=~\"$pod\"}, container)",
         "type": "query",
         "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
         "refresh": 1,
@@ -82,19 +82,19 @@
         {
           "refId": "A",
           "expr": "sum by (node,namespace,pod,container) (rate(container_cpu_usage_seconds_total{job=\"cadvisor\",node=~\"$node\",namespace=~\"$namespace\",pod=~\"$pod\",container=~\"$container\",container!=\"\",container!=\"POD\",pod!=\"\"}[5m]))",
-          "legendFormat": "{{namespace}} / {{pod}} \u00b7 {{container}} usage",
+          "legendFormat": "{{node}} / {{namespace}} / {{pod}} \u00b7 {{container}} usage",
           "range": true
         },
         {
           "refId": "B",
-          "expr": "chomage:container_requests{node=~\"$node\",namespace=~\"$namespace\",pod=~\"$pod\",container=~\"$container\",resource=\"cpu\"}",
-          "legendFormat": "{{namespace}} / {{pod}} \u00b7 {{container}} request",
+          "expr": "chomage:container_requests{job=\"\",node=~\"$node\",namespace=~\"$namespace\",pod=~\"$pod\",container=~\"$container\",resource=\"cpu\"}",
+          "legendFormat": "{{node}} / {{namespace}} / {{pod}} \u00b7 {{container}} request",
           "range": true
         },
         {
           "refId": "C",
-          "expr": "chomage:container_limits{node=~\"$node\",namespace=~\"$namespace\",pod=~\"$pod\",container=~\"$container\",resource=\"cpu\"}",
-          "legendFormat": "{{namespace}} / {{pod}} \u00b7 {{container}} limit",
+          "expr": "chomage:container_limits{job=\"\",node=~\"$node\",namespace=~\"$namespace\",pod=~\"$pod\",container=~\"$container\",resource=\"cpu\"}",
+          "legendFormat": "{{node}} / {{namespace}} / {{pod}} \u00b7 {{container}} limit",
           "range": true
         }
       ],
@@ -120,8 +120,8 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (node,namespace,pod,container) (rate(container_cpu_usage_seconds_total{job=\"cadvisor\",node=~\"$node\",namespace=~\"$namespace\",pod=~\"$pod\",container=~\"$container\",container!=\"\",container!=\"POD\",pod!=\"\"}[5m])) / ignoring(resource) (chomage:container_requests{node=~\"$node\",namespace=~\"$namespace\",pod=~\"$pod\",container=~\"$container\",resource=\"cpu\"} > 0)",
-          "legendFormat": "{{namespace}} / {{pod}} \u00b7 {{container}}",
+          "expr": "sum by (node,namespace,pod,container) (rate(container_cpu_usage_seconds_total{job=\"cadvisor\",node=~\"$node\",namespace=~\"$namespace\",pod=~\"$pod\",container=~\"$container\",container!=\"\",container!=\"POD\",pod!=\"\"}[5m])) / ignoring(resource) (chomage:container_requests{job=\"\",node=~\"$node\",namespace=~\"$namespace\",pod=~\"$pod\",container=~\"$container\",resource=\"cpu\"} > 0)",
+          "legendFormat": "{{node}} / {{namespace}} / {{pod}} \u00b7 {{container}}",
           "range": true
         }
       ],
@@ -148,7 +148,7 @@
         {
           "refId": "A",
           "expr": "quantile_over_time(0.95, (sum by (node,namespace,pod,container) (rate(container_cpu_usage_seconds_total{job=\"cadvisor\",node=~\"$node\",namespace=~\"$namespace\",pod=~\"$pod\",container=~\"$container\",container!=\"\",container!=\"POD\",pod!=\"\"}[5m])))[24h:5m])",
-          "legendFormat": "{{namespace}} / {{pod}} \u00b7 {{container}}",
+          "legendFormat": "{{node}} / {{namespace}} / {{pod}} \u00b7 {{container}}",
           "range": true
         }
       ],
@@ -175,7 +175,7 @@
         {
           "refId": "A",
           "expr": "max_over_time((sum by (node,namespace,pod,container) (rate(container_cpu_usage_seconds_total{job=\"cadvisor\",node=~\"$node\",namespace=~\"$namespace\",pod=~\"$pod\",container=~\"$container\",container!=\"\",container!=\"POD\",pod!=\"\"}[5m])))[24h:5m])",
-          "legendFormat": "{{namespace}} / {{pod}} \u00b7 {{container}}",
+          "legendFormat": "{{node}} / {{namespace}} / {{pod}} \u00b7 {{container}}",
           "range": true
         }
       ],
@@ -202,19 +202,19 @@
         {
           "refId": "A",
           "expr": "sum by (node,namespace,pod,container) (container_memory_working_set_bytes{job=\"cadvisor\",node=~\"$node\",namespace=~\"$namespace\",pod=~\"$pod\",container=~\"$container\",container!=\"\",container!=\"POD\",pod!=\"\"})",
-          "legendFormat": "{{namespace}} / {{pod}} \u00b7 {{container}} usage",
+          "legendFormat": "{{node}} / {{namespace}} / {{pod}} \u00b7 {{container}} usage",
           "range": true
         },
         {
           "refId": "B",
-          "expr": "chomage:container_requests{node=~\"$node\",namespace=~\"$namespace\",pod=~\"$pod\",container=~\"$container\",resource=\"memory\"}",
-          "legendFormat": "{{namespace}} / {{pod}} \u00b7 {{container}} request",
+          "expr": "chomage:container_requests{job=\"\",node=~\"$node\",namespace=~\"$namespace\",pod=~\"$pod\",container=~\"$container\",resource=\"memory\"}",
+          "legendFormat": "{{node}} / {{namespace}} / {{pod}} \u00b7 {{container}} request",
           "range": true
         },
         {
           "refId": "C",
-          "expr": "chomage:container_limits{node=~\"$node\",namespace=~\"$namespace\",pod=~\"$pod\",container=~\"$container\",resource=\"memory\"}",
-          "legendFormat": "{{namespace}} / {{pod}} \u00b7 {{container}} limit",
+          "expr": "chomage:container_limits{job=\"\",node=~\"$node\",namespace=~\"$namespace\",pod=~\"$pod\",container=~\"$container\",resource=\"memory\"}",
+          "legendFormat": "{{node}} / {{namespace}} / {{pod}} \u00b7 {{container}} limit",
           "range": true
         }
       ],
@@ -240,8 +240,8 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (node,namespace,pod,container) (container_memory_working_set_bytes{job=\"cadvisor\",node=~\"$node\",namespace=~\"$namespace\",pod=~\"$pod\",container=~\"$container\",container!=\"\",container!=\"POD\",pod!=\"\"}) / ignoring(resource) (chomage:container_requests{node=~\"$node\",namespace=~\"$namespace\",pod=~\"$pod\",container=~\"$container\",resource=\"memory\"} > 0)",
-          "legendFormat": "{{namespace}} / {{pod}} \u00b7 {{container}}",
+          "expr": "sum by (node,namespace,pod,container) (container_memory_working_set_bytes{job=\"cadvisor\",node=~\"$node\",namespace=~\"$namespace\",pod=~\"$pod\",container=~\"$container\",container!=\"\",container!=\"POD\",pod!=\"\"}) / ignoring(resource) (chomage:container_requests{job=\"\",node=~\"$node\",namespace=~\"$namespace\",pod=~\"$pod\",container=~\"$container\",resource=\"memory\"} > 0)",
+          "legendFormat": "{{node}} / {{namespace}} / {{pod}} \u00b7 {{container}}",
           "range": true
         }
       ],
@@ -268,7 +268,7 @@
         {
           "refId": "A",
           "expr": "quantile_over_time(0.95, (sum by (node,namespace,pod,container) (container_memory_working_set_bytes{job=\"cadvisor\",node=~\"$node\",namespace=~\"$namespace\",pod=~\"$pod\",container=~\"$container\",container!=\"\",container!=\"POD\",pod!=\"\"}))[24h:5m])",
-          "legendFormat": "{{namespace}} / {{pod}} \u00b7 {{container}}",
+          "legendFormat": "{{node}} / {{namespace}} / {{pod}} \u00b7 {{container}}",
           "range": true
         }
       ],
@@ -295,7 +295,7 @@
         {
           "refId": "A",
           "expr": "max_over_time((sum by (node,namespace,pod,container) (container_memory_working_set_bytes{job=\"cadvisor\",node=~\"$node\",namespace=~\"$namespace\",pod=~\"$pod\",container=~\"$container\",container!=\"\",container!=\"POD\",pod!=\"\"}))[24h:5m])",
-          "legendFormat": "{{namespace}} / {{pod}} \u00b7 {{container}}",
+          "legendFormat": "{{node}} / {{namespace}} / {{pod}} \u00b7 {{container}}",
           "range": true
         }
       ],

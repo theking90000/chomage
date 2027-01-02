@@ -1,5 +1,5 @@
 image: quay.io/prometheus/prometheus@sha256:6f3b8b7ead4fb2d146b89503b5d244ee51dfa58316badee0fabbbca78c141438
-# Empty selects all namespaces. Restrict discovery and RBAC together.
+# Scopes annotated pod discovery and its RBAC only. Empty selects all namespaces.
 namespaces: []
 retentionTime: 15d
 retentionSize: 2GB
@@ -10,8 +10,5 @@ storageSize: 5Gi
 claimName: ""
 # Mount a pre-provisioned claim instead of creating one.
 existingClaim: ""
-# Opt in to cluster-wide telemetry, including workloads outside namespaces.
-clusterMetrics: false
-scraperNodeSelector: {}
 # Optional dedicated mTLS metrics endpoints. No administration credentials.
 controlPlaneEndpoints: {}
