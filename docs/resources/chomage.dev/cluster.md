@@ -41,6 +41,6 @@ The management member must share a network with the enrolled machines. No [Talos
 
 ## Control plane scale-down
 
-Scaling down the control plane is unsupported. Removing a control plane node from Git does not remove its etcd membership and can block reconciliation.
+To keep a machine in the cluster, [move it to a worker role](../talos.chomage.dev/talos-enrollment.md#move-a-control-plane-to-a-worker). Deleting its enrollment leaves the etcd member in place and can block reconciliation.
 
 [API definition](../../../packages/talos/crds/clusters.yaml)
