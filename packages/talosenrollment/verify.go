@@ -41,6 +41,10 @@ func partition(disk, path string) bool {
 }
 
 func verifyBoot(o *talos.Observation, boot *attempt) error {
+	return verifyInstalled(o, boot, nil)
+}
+
+func verifyInstalled(o *talos.Observation, boot *attempt, staged []byte) error {
 	if err := platform(o); err != nil {
 		return err
 	}
@@ -87,7 +91,7 @@ func verifyBoot(o *talos.Observation, boot *attempt) error {
 	}
 	// main's initial STATE boot can expose only active version 1. Later
 	// active-only records may be a trial, and staged edits must survive.
-	if len(o.Persistent) == 0 && o.ActiveVersion != "1" || len(o.Persistent) > 0 && !bytes.Equal(o.Active, o.Persistent) {
+	if len(o.Persistent) == 0 && o.ActiveVersion != "1" || len(o.Persistent) > 0 && !bytes.Equal(o.Active, o.Persistent) && !bytes.Equal(o.Persistent, staged) {
 		return unknown("active and persistent Talos configuration are not a stable baseline")
 	}
 	return nil
@@ -382,6 +386,12 @@ func (t *target) compare(ctx context.Context, o *talos.Observation) ([]byte, err
 			}
 		}
 	}
+	withdrawn := false
+	if t.retired != "" {
+		before := len(docs)
+		docs = slices.DeleteFunc(docs, func(d object) bool { return retiredHost(d, t.retired) })
+		withdrawn = len(docs) != before
+	}
 	docs, componentsChanged, err := t.reconcileComponents(docs, base)
 	if err != nil {
 		return nil, err
@@ -395,7 +405,7 @@ func (t *target) compare(ctx context.Context, o *talos.Observation) ([]byte, err
 		return nil, err
 	}
 	topologyChanged := !reflect.DeepEqual(before.Topology, t.node.Topology)
-	if !topologyChanged && !discoveryChanged && !ingressChanged && !componentsChanged {
+	if !withdrawn && !topologyChanged && !discoveryChanged && !ingressChanged && !componentsChanged {
 		return nil, checkLink(o, t.node, true)
 	}
 	if topologyChanged {

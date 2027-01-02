@@ -32,6 +32,7 @@ func New() base.Reconciler {
 type reconciler struct {
 	boots     map[string]*attempt
 	uncertain map[string]string
+	rebooting map[string]string
 }
 
 func (r *reconciler) Reconcile(ctx context.Context) (base.Result, error) {
@@ -46,6 +47,7 @@ func (r *reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 	var results []base.Result
 	var failures []error
 	groups := map[string][]*memberCheck{}
+	transitions := map[string]*demotion{}
 	for i := range all {
 		if ctx.Err() != nil {
 			return base.Result{}, ctx.Err()
@@ -60,6 +62,17 @@ func (r *reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 		start := time.Now()
 		err := r.reconcile(ctx, check, all)
 		slog.DebugContext(ctx, "Talos enrollment finished", "machine", req.Machine, "duration", time.Since(start))
+		if move, ok := err.(*demotion); ok {
+			cluster := req.selection.Cluster
+			if prior := transitions[cluster]; prior != nil && prior.address != move.address {
+				move.address = "" // ambiguous withdrawal
+			}
+			if _, exists := groups[cluster]; !exists {
+				groups[cluster] = nil
+			}
+			transitions[cluster] = move
+			continue
+		}
 		got, err := result(ctx, "TalosEnrollment/"+req.name, err)
 		if err != nil {
 			failures = append(failures, err)
@@ -68,7 +81,12 @@ func (r *reconciler) Reconcile(ctx context.Context) (base.Result, error) {
 		results = append(results, got)
 	}
 	for _, cluster := range slices.Sorted(maps.Keys(groups)) {
-		err := r.reconcileEtcd(ctx, cluster, groups[cluster])
+		var err error
+		if move := transitions[cluster]; move != nil {
+			err = r.demote(ctx, all, cluster, move)
+		} else {
+			err = r.reconcileEtcd(ctx, cluster, groups[cluster])
+		}
 		got, err := result(ctx, "Cluster/"+cluster, err)
 		if err != nil {
 			failures = append(failures, err)
@@ -103,6 +121,9 @@ func (r *reconciler) reconcile(ctx context.Context, req *memberCheck, all reques
 	// provisioning. A timeout alone cannot justify a disk operation.
 	if !errors.Is(err, errNoConnection) || ctx.Err() != nil {
 		return err
+	}
+	if r.rebooting[req.Machine] != "" {
+		return unknown("waiting for worker reboot on Machine/%s", req.Machine)
 	}
 	if boot != nil {
 		return unknown("approved handoff dispatched, waiting for Talos on the declared management network")
