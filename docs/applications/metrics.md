@@ -8,10 +8,10 @@ measurements for autoscaling.
 
 ## Access and prerequisites
 
-**Before installing or upgrading**, decide who may query cluster-wide
-history. Anyone who can reach `prometheus.chomage-metrics.svc:9090` can
-query it over HTTP without signing in. Restrict network access to trusted
-clients and limit who can query the optional Grafana data source.
+**Anyone who can reach `prometheus.chomage-metrics.svc:9090` can query
+cluster-wide history over HTTP without signing in.** Restrict network
+access to trusted clients and limit who can query the optional Grafana
+data source.
 
 Prometheus can list and watch nodes and read kubelet
 metrics for **all namespaces**. The `namespaces` setting limits only
@@ -38,26 +38,6 @@ Prometheus uses its service account token and verifies the kubelet’s
 Network access alone grants no permission to read kubelet metrics.
 Keep the operator running to maintain firewall rules and approve
 certificate renewals.
-
-## Before upgrading
-
-Review these settings before [updating the existing Package](README.md#upgrade-or-roll-back).
-If kubelets still use self-signed certificates, follow the serving
-certificate upgrade steps linked above before relying on node metrics.
-
-Set `storageClassName` before applying the new chart.
-History in an old ephemeral volume is lost when the pod is replaced.
-To continue using an existing PVC, keep `existingClaim`, leave `claimName`
-empty and enter the existing class. The chart does not resize or change
-the class of an externally managed claim.
-
-Search your ConfigMaps and Grafana data sources for
-the UID `chomage-prometheus` and name `Chomage Prometheus`. Older examples
-used this UID in `prometheus-source`. If that declaration points to the
-same server, remove it first and wait for its removal before upgrading
-Metrics. Dependent panels can briefly lose data. If it points elsewhere,
-give it a separate UID and update its dashboards first. After upgrading,
-verify that each dashboard still queries its intended server.
 
 ## Install
 
@@ -170,6 +150,10 @@ The default release `metrics` uses `metrics-data`. Pod replacements reuse
 the same claim. The filesystem must be writable by UID/GID 65534.
 Changing the name selects different storage and does not migrate data.
 To change the StorageClass, provision a new claim with a different name.
+
+To reuse an existing PVC, set `existingClaim`, leave `claimName` empty and
+set `storageClassName` to the claim’s class. Metrics leaves its size and
+class unchanged.
 
 Removing the Package stops collection and deletes its FirewallPolicy.
 Talos retains the grants until the operator removes them. Keep the operator
