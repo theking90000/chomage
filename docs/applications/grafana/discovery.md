@@ -118,8 +118,9 @@ short enough for the resulting filename to fit in 255 bytes.
 
 Grafana waits for both sidecars to finish their initial lists, then
 starts with the files already present. Dashboard changes use Grafana's
-file scanner. Data source changes trigger a local API reload without
-restarting Grafana. Invalid provisioning files can block startup or reload.
+file scanner. If data source files exist at startup, the sidecar reloads
+them once Grafana is healthy so Grafana records their pruning settings.
+Later changes trigger a local API reload without restarting Grafana. Invalid provisioning files can block startup or reload.
 
 ```sh
 kubectl -n chomage-grafana logs deployment/grafana -c dashboards

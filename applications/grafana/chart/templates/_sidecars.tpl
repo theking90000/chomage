@@ -11,6 +11,21 @@
     httpGet: {path: /healthz, port: {{ add 8080 $index }}}
     periodSeconds: 2
     failureThreshold: 60
+  {{- if eq $type "datasource" }}
+  # Grafana 13.4.1 can lose the prune flag on initial provisioning.
+  # Defer one reload until Grafana is up. Blocking the first LIST here
+  # would deadlock startup because Grafana waits for both sidecars.
+  command: [/bin/sh, -ec]
+  args:
+    - |
+      (
+        until wget -q -T 3 -O /dev/null http://127.0.0.1:3000/api/health; do sleep 2; done
+        if ls /files/*.yaml /files/*.yml 2>/dev/null | grep -q .; then
+          python -c 'import os, helpers; helpers.request(os.environ["REQ_URL"], "POST")'
+        fi
+      ) &
+      exec python -u -m sidecar
+  {{- end }}
   env:
     - {name: HEALTH_PORT, value: {{ add 8080 $index | quote }}}
     - {name: RESOURCE, value: configmap}
