@@ -1,17 +1,25 @@
 # Metrics
 
 Run one standalone Prometheus per cluster to query historical measurements
-from kubelets and annotated pods. Each node’s kubelet reports resource use
-for workloads even when their pods publish no metrics.
+from kubelets, API servers and annotated pods. The kubelet on each node
+reports resource use even when the pods publish no metrics.
 [Metrics Server](metrics-server.md) independently supplies CPU and memory
 measurements for autoscaling.
 
 ## Install
 
 **Before installing or upgrading**, restrict access to Prometheus and its
-Grafana data source. Prometheus can list and watch nodes and read kubelet
-metrics for **all namespaces**. The `namespaces` setting limits only
-annotated pod discovery and its permissions.
+Grafana data source. Prometheus can list and watch nodes, read API server
+metrics and collect kubelet metrics for **all namespaces**. The
+`namespaces` setting limits only annotated pod discovery and its permissions.
+
+Any client that can reach the Prometheus Pod on TCP 9090 can query it
+without authentication. On shared clusters, restrict connections to trusted
+clients with an enforced network policy. Include Grafana if it needs access.
+
+If Grafana already has a data source named `Chomage Prometheus` or with
+UID `chomage-prometheus`, resolve the conflict before publishing Metrics.
+Removing a duplicate can interrupt dashboards that depend on it.
 
 The [FirewallPolicy](../resources/networking.chomage.dev/firewall-policy.md)
 allows TCP 10250 on every node from pods labelled `app=prometheus` in
@@ -26,7 +34,9 @@ Check that the operator manages firewall rules and that each kubelet
 has a trusted certificate.
 
 Choose a filesystem StorageClass such as [local storage](storage/README.md).
-Enter its name when prompted. The CLI saves it in `spec.values.storageClassName`.
+Kubernetes can place Prometheus on any eligible node that can mount the
+volume. The firewall rules do not determine placement. Enter the class
+name when prompted. The CLI saves it in `spec.values.storageClassName`.
 The chart creates a ReadWriteOnce PVC in `chomage-metrics` and mounts it
 at `/prometheus`.
 
@@ -48,6 +58,32 @@ spec:
   values:
     storageClassName: local-ssd
 ```
+
+## View metrics in Grafana
+
+From a trusted client inside the cluster, use
+`http://prometheus.chomage-metrics.svc:9090` to query Prometheus directly.
+
+Metrics publishes two ConfigMaps in `chomage-metrics`. When
+[Grafana](grafana/README.md) watches this namespace, open **Dashboards → Chomage → Prometheus overview**. The
+dashboard shows target availability, scrape duration, ingestion rate,
+head series, resident memory and disk usage for TSDB blocks.
+
+For Linux host details, install [Node Exporter](node-exporter.md).
+For Kubernetes object state and declared resources, install
+[kube-state-metrics](kube-state-metrics.md). Neither exporter is required
+for the **Workloads** dashboard.
+
+In Explore, select **Chomage Prometheus** and run `up`. Other dashboards
+can reference its stable UID `chomage-prometheus`. If you scope
+[Grafana discovery](grafana/discovery.md), include `chomage-metrics`.
+If you scope Prometheus scraping, include that namespace for Prometheus
+self-monitoring. A missing target produces no series. A failed scrape
+reports `up = 0`.
+
+Removing Metrics or excluding its ConfigMaps from discovery removes
+the dashboards and their data source. Dashboards that use this source will
+stop returning data.
 
 ## Collect workload history
 
@@ -83,32 +119,51 @@ sidecars once Kubernetes reports their status. The estimates exclude
 one-shot init containers, pod overhead and pod-level budgets. The
 scheduler considers additional constraints when placing a pod.
 
-## View metrics in Grafana
+## Storage capacity
 
-**Before upgrading**, search your ConfigMaps and Grafana data sources for
-the UID `chomage-prometheus` and name `Chomage Prometheus`. Older examples
-used this UID in `prometheus-source`. If that declaration points to the
-same server, remove it first and wait for its removal before upgrading
-Metrics. Dependent panels can briefly lose data. If it points elsewhere,
-give it a separate UID and update its dashboards first. After upgrading,
-verify that each dashboard still queries its intended server.
+**Volume capacity** shows usage for mounted
+claims whose drivers supply kubelet volume statistics. A missing measurement
+does not mean a volume is empty. [kube-state-metrics](kube-state-metrics.md)
+adds the requested size. The 24-hour projection extends the trend from the
+previous six hours. Changes in write rate or retention can invalidate it.
 
-Metrics publishes two ConfigMaps in `chomage-metrics`. Prometheus works
-independently of [Grafana](grafana/README.md). When Grafana watches this
-namespace, open **Dashboards → Chomage → Prometheus overview**. The
-dashboard shows target availability, scrape duration, ingestion rate,
-head series, resident memory and disk usage for TSDB blocks.
+[Portable Storage](portable-storage/README.md#monitor-portable-volumes)
+reports filesystem capacity at pool level. Include `chomage-portable` in
+pod discovery for these panels. They cover all pools regardless of the PVC
+filter. Pools can share a disk, so adding their free space can count it twice.
 
-In Explore, select **Chomage Prometheus** and run `up`. Other dashboards
-can reference its stable UID `chomage-prometheus`. If you scope
-[Grafana discovery](grafana/discovery.md), include `chomage-metrics`.
-If you scope Prometheus scraping, include that namespace for Prometheus
-self-monitoring. A missing target produces no series. A failed scrape
-reports `up = 0`.
+## Control plane
 
-Removing Metrics or excluding its ConfigMaps from discovery removes
-the dashboards and their data source. Dashboards that use this source will
-stop returning data.
+Prometheus has read access to the API server's
+`/metrics` endpoint. **Control plane** shows request rates, latency,
+kubelet activity and etcd latency as seen by the API servers. Prometheus
+connects to each control-plane node's internal IP over TCP 6443 and checks
+the serving certificate against `kubernetes.default.svc`.
+
+The optional panels for scheduler queues, controller retries and etcd
+database size need separate HTTPS metrics endpoints. The Package does
+not expose Talos services or open their ports. Leave these panels empty
+if the services listen only on loopback or lack a dedicated read-only
+metrics identity. **Never supply an etcd administration key.**
+
+For each reachable metrics service, provision a Secret in `chomage-metrics`
+with `ca.crt` for server verification, `tls.crt` and `tls.key` for client
+authentication. A missing Secret or key prevents Prometheus from starting.
+Add the following under `spec.values`, replacing the address and Secret name.
+
+```yaml
+controlPlaneEndpoints:
+  scheduler:
+    targets: ["scheduler.example.org:10259"]
+    secretName: scheduler-metrics
+```
+
+The supported entries are `scheduler`, `controllerManager` and `etcd`.
+Each accepts a list of host and port pairs and one Secret name.
+All targets must serve `/metrics`. Remove an entry before retiring its
+Secret. In Grafana, check **Dedicated metrics endpoints** for a value
+of 1 per target. If a target reports 0, check that Prometheus can reach
+it and that the server certificate covers the configured host or IP.
 
 ## Publish a target
 
@@ -150,6 +205,7 @@ Configure these fields under `Package.spec.values`.
 
 | Field | Default | Effect |
 | --- | --- | --- |
+| `controlPlaneEndpoints` | `{}` | Additional [control plane](#control-plane) metrics targets with mutual TLS. |
 | `namespaces` | `[]` | Watch all namespaces. Supply a list of existing trusted namespaces to scope pod discovery and its RBAC. |
 | `retentionTime` | `15d` | Maximum age of stored blocks |
 | `retentionSize` | `2GB` | Size threshold for deleting old blocks. Leave extra room for the write-ahead log and active data. |

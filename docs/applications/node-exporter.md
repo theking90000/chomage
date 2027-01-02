@@ -50,9 +50,9 @@ image with a SHA-256 digest to override it.
 
 ## View node history
 
-Host collection works independently of kubelet scraping. Use a
-[Metrics](metrics.md#publish-a-target) version that adds `scrape_node` to
-Pod scrapes. If you limit discovery, include `chomage-node-exporter` in
+Host collection works independently of kubelet scraping.
+[Metrics](metrics.md#publish-a-target) adds the node name as `scrape_node`
+to each Pod scrape. If you limit discovery, include `chomage-node-exporter` in
 Metrics `spec.values.namespaces`. In [Grafana](grafana/discovery.md), include
 both `chomage-node-exporter` and `chomage-metrics` in
 `spec.values.discoveryNamespaces` for the dashboard and its data source.
