@@ -189,7 +189,12 @@ func chain(hosts []object) object {
 }
 
 func secureChain(s site) object {
-	c := chain([]object{virtualHost(s, false)})
+	// A client can reuse an HTTP/2 connection for another host covered by
+	// the certificate. Ask it to retry with the correct SNI.
+	misdirected := object{"name": "*", "domains": []string{"*"}, "routes": []object{
+		{"match": object{"prefix": "/"}, "direct_response": object{"status": 421}},
+	}}
+	c := chain([]object{virtualHost(s, false), misdirected})
 	c["filter_chain_match"] = object{"server_names": []string{s.host}}
 	c["transport_socket"] = object{"name": "envoy.transport_sockets.tls", "typed_config": object{
 		"@type": typePrefix + "transport_sockets.tls.v3.DownstreamTlsContext",

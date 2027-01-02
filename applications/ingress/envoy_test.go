@@ -218,7 +218,7 @@ func TestEnvoy(t *testing.T) {
 	if _, err := stream.Recv(); status.Code(err) != codes.PermissionDenied {
 		t.Fatalf("expected cross-node access denial, got %v", err)
 	}
-	httpClient := &http.Client{Timeout: time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{ServerName: host, RootCAs: pool}}}
+	httpClient := &http.Client{Timeout: time.Second, Transport: &http.Transport{ForceAttemptHTTP2: true, TLSClientConfig: &tls.Config{ServerName: host, RootCAs: pool}}}
 	defer httpClient.CloseIdleConnections()
 	for range 100 {
 		req, err := http.NewRequest("GET", "https://127.0.0.1/", nil)
@@ -369,6 +369,13 @@ func TestEnvoy(t *testing.T) {
 				other := &http.Client{Timeout: time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{ServerName: second.host, RootCAs: pool}}}
 				defer other.CloseIdleConnections()
 				req.Host = second.host
+				// Reuse the first site's TLS connection before retrying with the second SNI.
+				misdirected, err := httpClient.Do(req)
+				check(t, err)
+				misdirected.Body.Close()
+				if misdirected.ProtoMajor != 2 || misdirected.StatusCode != http.StatusMisdirectedRequest {
+					t.Fatalf("cross-host request returned %s %s", misdirected.Proto, misdirected.Status)
+				}
 				shared, err := other.Do(req)
 				check(t, err)
 				shared.Body.Close()
