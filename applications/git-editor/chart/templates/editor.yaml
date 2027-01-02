@@ -76,6 +76,8 @@ spec:
       containers:
         - name: git-editor
           image: {{ required "set image to the published Git Editor image" .Values.image | quote }}
+          resources:
+            requests: {cpu: 5m, memory: 24Mi}
           ports:
             - name: http
               containerPort: 8080

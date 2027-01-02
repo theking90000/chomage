@@ -50,6 +50,8 @@ spec:
       containers:
         - name: cleanup
           image: {{ required "set image" .Values.image | quote }}
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
           args: [pre-delete]
           env:
             - {name: POD_NAMESPACE, value: {{ .Release.Namespace | quote }}}

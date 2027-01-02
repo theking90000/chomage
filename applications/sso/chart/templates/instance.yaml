@@ -43,6 +43,8 @@ metadata:
   namespace: {{ .Release.Namespace }}
 spec:
   image: ghcr.io/pocket-id/pocket-id:v3.6.0@sha256:ac9641f9d6edf9f98f02aa946706206fea63ffe18e8d7c05fe142c8f03b9de21
+  resources:
+    requests: {cpu: 10m, memory: 48Mi}
   appUrl: {{ printf "https://%s" $domain | quote }}
   encryptionKey:
     valueFrom:

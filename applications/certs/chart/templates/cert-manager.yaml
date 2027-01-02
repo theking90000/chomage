@@ -2,5 +2,10 @@
 {{- if ne (sha256sum $manifest) "5f6a499b8c1857d57f560f536e0dcc830914b45c420899fe7ad0692c8624e408" -}}
 {{- fail "unexpected cert-manager v1.21.1 manifest checksum" -}}
 {{- end -}}
+{{/* Add scheduling requests to the three pinned cert-manager containers. */}}
+{{- range $component, $memory := dict "controller" "40Mi" "cainjector" "32Mi" "webhook" "24Mi" -}}
+{{- $name := printf "        - name: cert-manager-%s\n" $component -}}
+{{- $manifest = replace $name (printf "%s          resources:\n            requests: {cpu: 10m, memory: %s}\n" $name $memory) $manifest -}}
+{{- end -}}
 {{/* Retain the namespace and its account Secrets on uninstall. */}}
 {{ $manifest | replace "kind: Namespace\nmetadata:\n  name: cert-manager\n" "kind: Namespace\nmetadata:\n  name: cert-manager\n  annotations:\n    helm.sh/resource-policy: keep\n" }}

@@ -37,6 +37,21 @@ func TestPackageBootstrap(t *testing.T) {
 			t.Fatal(err)
 		}
 		switch obj.GetKind() {
+		case "Deployment":
+			containers, _, _ := u.NestedSlice(obj.Object, "spec", "template", "spec", "containers")
+			for _, c := range containers {
+				container := c.(map[string]any)
+				name := container["name"].(string)
+				requests, _, _ := u.NestedStringMap(container, "resources", "requests")
+				cpu, memory := "5m", "24Mi"
+				if strings.HasPrefix(name, "cert-manager-") {
+					cpu = "10m"
+					memory = map[string]string{"cert-manager-controller": "40Mi", "cert-manager-cainjector": "32Mi", "cert-manager-webhook": "24Mi"}[name]
+				}
+				if requests["cpu"] != cpu || requests["memory"] != memory {
+					t.Errorf("%s has unexpected requests: %v", name, requests)
+				}
+			}
 		case "HelmRelease", "OCIRepository", "Issuer", "ClusterIssuer", "Certificate":
 			t.Fatalf("unexpected install-time resource %s", obj.GetKind())
 		}

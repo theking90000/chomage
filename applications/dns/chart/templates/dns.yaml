@@ -83,6 +83,8 @@ spec:
       containers:
         - name: dns
           image: {{ required "set image to the published DNS image" .Values.image | quote }}
+          resources:
+            requests: {cpu: 25m, memory: 48Mi}
           env:
             - name: POD_NAMESPACE
               valueFrom:

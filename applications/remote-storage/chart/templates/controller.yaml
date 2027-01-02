@@ -87,6 +87,8 @@ spec:
       containers:
         - name: controller
           image: {{ $image | quote }}
+          resources:
+            requests: {cpu: 5m, memory: 16Mi}
           env:
             - name: WORKER_NAMESPACE
               value: chomage-remote-storage

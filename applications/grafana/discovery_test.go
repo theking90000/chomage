@@ -68,6 +68,14 @@ func TestDiscoveryContainers(t *testing.T) {
 		}
 		return values
 	}
+	checkResources := func(c corev1.Container, cpu, memory string) {
+		t.Helper()
+		r := c.Resources
+		if r.Requests.Cpu().String() != cpu || r.Requests.Memory().String() != memory {
+			t.Errorf("%s: expected %s CPU request and %s memory request, got %+v", c.Name, cpu, memory, r)
+		}
+	}
+	checkResources(pod.Containers[0], "100m", "256Mi")
 	main := env(pod.Containers[0])
 	if main["GF_AUTH_JWT_EXPECT_CLAIMS"] != `{"aud":["grafana-reload"],"sub":"system:serviceaccount:chomage-grafana:grafana-discovery"}` || main["GF_AUTH_JWT_ROLE_ATTRIBUTE_STRICT"] != "true" || main["GF_AUTH_BASIC_ENABLED"] != "false" {
 		t.Fatal("reload must require the dedicated service account and audience even in SSO-only mode")
@@ -89,6 +97,7 @@ func TestDiscoveryContainers(t *testing.T) {
 	pinned := regexp.MustCompile(`^kiwigrid/k8s-sidecar:2[.]20[.]1@sha256:[a-f0-9]{64}$`)
 	for i, kind := range []string{"dashboard", "datasource"} {
 		c := pod.InitContainers[i]
+		checkResources(c, "10m", "64Mi")
 		v := env(c)
 		if !pinned.MatchString(c.Image) || c.RestartPolicy == nil || *c.RestartPolicy != "Always" || c.StartupProbe == nil || c.StartupProbe.HTTPGet == nil || c.StartupProbe.HTTPGet.Path != "/healthz" || c.StartupProbe.HTTPGet.Port.IntValue() != 8080+i {
 			t.Fatalf("invalid startup for %s", kind)

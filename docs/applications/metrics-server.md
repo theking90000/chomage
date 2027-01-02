@@ -31,7 +31,7 @@ Install once per cluster. Metrics Server needs [kubelet serving certificates](..
 | `metricResolution` | 15s |
 
 The chart schedules one replica on a control-plane node, tolerates the
-control-plane NoSchedule taint and requests 100m CPU and 200Mi memory.
+control-plane NoSchedule taint and requests 20m CPU and 64Mi memory.
 It always installs a FirewallPolicy for kubelet access on TCP 10250.
 
 Use a duration such as `15s`, `30s` or `1m` for `metricResolution`. With

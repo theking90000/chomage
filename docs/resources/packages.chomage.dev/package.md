@@ -34,7 +34,11 @@ For an operator created by `chomage init` in cluster `prod`, the identity creden
 | --- | --- | --- |
 | `identity.credential` | Empty | Select a Credential containing the operator age private key. Without it, the operator cannot decrypt shared credentials. |
 | `image` | Published image | Override the operator image. |
-| `resources` | Requests 100m CPU and 128Mi memory | Set Kubernetes resource requests and limits. |
+| `resources` | Requests 50m CPU and 96Mi memory | Set Kubernetes resource requests and limits. |
+
+During a rolling upgrade the old operator stays running until its replacement
+is ready. Allow room for one extra Pod with the new requests. Explicit
+`spec.values.resources.requests` entries take precedence over the chart defaults.
 
 The operator has Kubernetes `cluster-admin` and Talos `os:admin` even without an age key. Restrict access to `chomage-system`. Anyone who can create Talos ServiceAccounts there, read their Secrets or mount them in a pod can gain full Talos access. Use only trusted charts, repositories and declarations.
 

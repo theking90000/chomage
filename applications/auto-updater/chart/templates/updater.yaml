@@ -80,6 +80,8 @@ spec:
       containers:
         - name: auto-updater
           image: {{ required "set image to the published Auto Updater image" .Values.image | quote }}
+          resources:
+            requests: {cpu: 5m, memory: 16Mi}
           env:
             - name: NAMESPACE
               value: {{ .Release.Namespace | quote }}

@@ -85,6 +85,8 @@ spec:
       containers:
         - name: git-watch
           image: {{ required "set image to the published GitWatch image" .Values.image | quote }}
+          resources:
+            requests: {cpu: 5m, memory: 24Mi}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
