@@ -111,6 +111,10 @@ spec:
               containerPort: 9808
 ```
 
+Set the optional `prometheus.io/node-label: "true"` annotation to include the
+node name as `scrape_node` on these series. [Node Exporter](node-exporter.md)
+uses this label for its node selector.
+
 Prometheus scrapes running pods every 30 seconds. The annotation must match
 a declared TCP port on a regular container. The port name is optional.
 Use `prometheus.io/path` to override `/metrics` and `prometheus.io/scheme`

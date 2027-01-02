@@ -8,7 +8,7 @@ import (
 )
 
 func TestChartIntegrations(t *testing.T) {
-	for _, chart := range []string{"metrics", "metrics-server", "backup-scheduler"} {
+	for _, chart := range []string{"metrics", "node-exporter", "metrics-server", "backup-scheduler"} {
 		t.Run(chart, func(t *testing.T) {
 			repo(t)
 			_, err := git(nil, "init", "-b", "main")

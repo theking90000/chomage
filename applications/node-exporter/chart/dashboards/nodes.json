@@ -1,0 +1,396 @@
+{
+  "uid": "chomage-nodes",
+  "title": "Nodes",
+  "description": "",
+  "tags": [
+    "chomage",
+    "node-exporter"
+  ],
+  "schemaVersion": 39,
+  "timezone": "browser",
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "refresh": "30s",
+  "editable": false,
+  "templating": {
+    "list": [
+      {
+        "name": "node",
+        "label": "Node",
+        "query": "label_values(up{job=\"kubernetes-pods\",namespace=\"chomage-node-exporter\"}, scrape_node)",
+        "type": "query",
+        "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+        "refresh": 1,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": {"text": "All", "value": "$__all"},
+        "sort": 1
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "CPU busy",
+      "description": "",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 0, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "1 - avg by(scrape_node) (rate(node_cpu_seconds_total{job=\"kubernetes-pods\",namespace=\"chomage-node-exporter\",scrape_node=~\"$node\",mode=\"idle\"}[5m]))",
+          "legendFormat": "{{scrape_node}}",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "color": {"mode": "palette-classic"}
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      }
+    },
+    {
+      "id": 2,
+      "title": "CPU by mode",
+      "description": "",
+      "type": "timeseries",
+      "gridPos": {"x": 12, "y": 0, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "avg by(scrape_node,mode) (rate(node_cpu_seconds_total{job=\"kubernetes-pods\",namespace=\"chomage-node-exporter\",scrape_node=~\"$node\"}[5m]))",
+          "legendFormat": "{{scrape_node}} \u00b7 {{mode}}",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "color": {"mode": "palette-classic"}
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      }
+    },
+    {
+      "id": 3,
+      "title": "Available and total memory",
+      "description": "",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 8, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "node_memory_MemAvailable_bytes{job=\"kubernetes-pods\",namespace=\"chomage-node-exporter\",scrape_node=~\"$node\"}",
+          "legendFormat": "{{scrape_node}} available",
+          "range": true
+        },
+        {
+          "refId": "B",
+          "expr": "node_memory_MemTotal_bytes{job=\"kubernetes-pods\",namespace=\"chomage-node-exporter\",scrape_node=~\"$node\"}",
+          "legendFormat": "{{scrape_node}} total",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "color": {"mode": "palette-classic"}
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      }
+    },
+    {
+      "id": 4,
+      "title": "Cache and buffers",
+      "description": "",
+      "type": "timeseries",
+      "gridPos": {"x": 12, "y": 8, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "node_memory_Cached_bytes{job=\"kubernetes-pods\",namespace=\"chomage-node-exporter\",scrape_node=~\"$node\"}",
+          "legendFormat": "{{scrape_node}} cached",
+          "range": true
+        },
+        {
+          "refId": "B",
+          "expr": "node_memory_Buffers_bytes{job=\"kubernetes-pods\",namespace=\"chomage-node-exporter\",scrape_node=~\"$node\"}",
+          "legendFormat": "{{scrape_node}} buffers",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "color": {"mode": "palette-classic"}
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      }
+    },
+    {
+      "id": 5,
+      "title": "Load average",
+      "description": "",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 16, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "node_load1{job=\"kubernetes-pods\",namespace=\"chomage-node-exporter\",scrape_node=~\"$node\"}",
+          "legendFormat": "{{scrape_node}} \u00b7 1 min",
+          "range": true
+        },
+        {
+          "refId": "B",
+          "expr": "node_load5{job=\"kubernetes-pods\",namespace=\"chomage-node-exporter\",scrape_node=~\"$node\"}",
+          "legendFormat": "{{scrape_node}} \u00b7 5 min",
+          "range": true
+        },
+        {
+          "refId": "C",
+          "expr": "node_load15{job=\"kubernetes-pods\",namespace=\"chomage-node-exporter\",scrape_node=~\"$node\"}",
+          "legendFormat": "{{scrape_node}} \u00b7 15 min",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {"mode": "palette-classic"}
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      }
+    },
+    {
+      "id": 6,
+      "title": "Uptime",
+      "description": "",
+      "type": "timeseries",
+      "gridPos": {"x": 12, "y": 16, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "time() - node_boot_time_seconds{job=\"kubernetes-pods\",namespace=\"chomage-node-exporter\",scrape_node=~\"$node\"}",
+          "legendFormat": "{{scrape_node}}",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "color": {"mode": "palette-classic"}
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      }
+    },
+    {
+      "id": 7,
+      "title": "Available filesystem space",
+      "description": "",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 24, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "node_filesystem_avail_bytes{job=\"kubernetes-pods\",namespace=\"chomage-node-exporter\",scrape_node=~\"$node\"}",
+          "legendFormat": "{{scrape_node}} \u00b7 {{mountpoint}}",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "color": {"mode": "palette-classic"}
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      }
+    },
+    {
+      "id": 8,
+      "title": "Filesystem used",
+      "description": "",
+      "type": "timeseries",
+      "gridPos": {"x": 12, "y": 24, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "1 - node_filesystem_avail_bytes{job=\"kubernetes-pods\",namespace=\"chomage-node-exporter\",scrape_node=~\"$node\"} / (node_filesystem_size_bytes{job=\"kubernetes-pods\",namespace=\"chomage-node-exporter\",scrape_node=~\"$node\"} > 0)",
+          "legendFormat": "{{scrape_node}} \u00b7 {{mountpoint}}",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "color": {"mode": "palette-classic"}
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      }
+    },
+    {
+      "id": 9,
+      "title": "Disk operations",
+      "description": "",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 32, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rate(node_disk_reads_completed_total{job=\"kubernetes-pods\",namespace=\"chomage-node-exporter\",scrape_node=~\"$node\"}[5m])",
+          "legendFormat": "{{scrape_node}} \u00b7 {{device}} read",
+          "range": true
+        },
+        {
+          "refId": "B",
+          "expr": "rate(node_disk_writes_completed_total{job=\"kubernetes-pods\",namespace=\"chomage-node-exporter\",scrape_node=~\"$node\"}[5m])",
+          "legendFormat": "{{scrape_node}} \u00b7 {{device}} write",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "iops",
+          "color": {"mode": "palette-classic"}
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      }
+    },
+    {
+      "id": 10,
+      "title": "Mean disk latency",
+      "description": "",
+      "type": "timeseries",
+      "gridPos": {"x": 12, "y": 32, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rate(node_disk_read_time_seconds_total{job=\"kubernetes-pods\",namespace=\"chomage-node-exporter\",scrape_node=~\"$node\"}[5m]) / (rate(node_disk_reads_completed_total{job=\"kubernetes-pods\",namespace=\"chomage-node-exporter\",scrape_node=~\"$node\"}[5m]) > 0)",
+          "legendFormat": "{{scrape_node}} \u00b7 {{device}} read",
+          "range": true
+        },
+        {
+          "refId": "B",
+          "expr": "rate(node_disk_write_time_seconds_total{job=\"kubernetes-pods\",namespace=\"chomage-node-exporter\",scrape_node=~\"$node\"}[5m]) / (rate(node_disk_writes_completed_total{job=\"kubernetes-pods\",namespace=\"chomage-node-exporter\",scrape_node=~\"$node\"}[5m]) > 0)",
+          "legendFormat": "{{scrape_node}} \u00b7 {{device}} write",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "color": {"mode": "palette-classic"}
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      }
+    },
+    {
+      "id": 11,
+      "title": "Network receive",
+      "description": "",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 40, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rate(node_network_receive_bytes_total{job=\"kubernetes-pods\",namespace=\"chomage-node-exporter\",scrape_node=~\"$node\"}[5m])",
+          "legendFormat": "{{scrape_node}} \u00b7 {{device}}",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Bps",
+          "color": {"mode": "palette-classic"}
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      }
+    },
+    {
+      "id": 12,
+      "title": "Network transmit",
+      "description": "",
+      "type": "timeseries",
+      "gridPos": {"x": 12, "y": 40, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rate(node_network_transmit_bytes_total{job=\"kubernetes-pods\",namespace=\"chomage-node-exporter\",scrape_node=~\"$node\"}[5m])",
+          "legendFormat": "{{scrape_node}} \u00b7 {{device}}",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Bps",
+          "color": {"mode": "palette-classic"}
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      }
+    }
+  ]
+}
