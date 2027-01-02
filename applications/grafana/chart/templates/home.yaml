@@ -1,0 +1,58 @@
+{{- if .Values.home.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-home
+  namespace: chomage-grafana
+data:
+  home.json: |
+    {
+      "title": {{ required "set home.title" .Values.home.title | toJson }},
+      "schemaVersion": 39,
+      "editable": false,
+      "timepicker": {"hidden": true},
+      "panels": [
+        {
+          "id": 1,
+          "type": "text",
+          "transparent": true,
+          "gridPos": {"x": 0, "y": 0, "w": 24, "h": 4},
+          "options": {
+            "mode": "markdown",
+            "content": {{ printf "## %s\n\nOpen an application dashboard or select its star to keep it on this page.\n\n[Browse all dashboards](/dashboards) · [Explore data](/explore)" .Values.home.title | toJson }}
+          }
+        },
+        {
+          "id": 2,
+          "type": "dashlist",
+          "title": "Application dashboards",
+          "gridPos": {"x": 0, "y": 4, "w": 14, "h": 12},
+          "options": {
+            "showSearch": true, "tags": ["chomage"], "maxItems": 100,
+            "showHeadings": false, "showFolderNames": true,
+            "showStarred": false, "showRecentlyViewed": false
+          }
+        },
+        {
+          "id": 3,
+          "type": "dashlist",
+          "title": "Starred",
+          "gridPos": {"x": 14, "y": 4, "w": 10, "h": 6},
+          "options": {
+            "showStarred": true, "showRecentlyViewed": false,
+            "showSearch": false, "showHeadings": false
+          }
+        },
+        {
+          "id": 4,
+          "type": "dashlist",
+          "title": "Recently viewed",
+          "gridPos": {"x": 14, "y": 10, "w": 10, "h": 6},
+          "options": {
+            "showRecentlyViewed": true, "showStarred": false,
+            "showSearch": false, "showHeadings": false
+          }
+        }
+      ]
+    }
+{{- end }}

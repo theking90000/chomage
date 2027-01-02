@@ -1,6 +1,16 @@
 {
   "type": "object",
   "properties": {
+    "theme": {"type": "string", "enum": ["dark", "light", "system"]},
+    "home": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled"],
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "title": {"type": "string", "maxLength": 120, "pattern": "\\S"}
+      }
+    },
     "discoveryNamespaces": {
       "type": "array",
       "uniqueItems": true,

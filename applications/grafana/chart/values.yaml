@@ -10,3 +10,7 @@ ingress:
 # Trust ConfigMap publishers here as Grafana administrators.
 # ALL watches every namespace. List trusted namespaces to restrict access or [] to disable.
 discoveryNamespaces: [ALL]
+theme: dark
+home:
+  enabled: true
+  title: Chomage

@@ -55,10 +55,15 @@ data:
     {
       "uid": "chomage-storage",
       "title": "Storage overview",
+      "tags": ["chomage", "storage"],
       "schemaVersion": 39,
       "panels": []
     }
 ```
+
+Include the `chomage` tag to list the dashboard on the
+[default home page](README.md#customize-the-home-page). The ConfigMap
+label controls discovery independently of dashboard tags.
 
 Use one JSON dashboard per `.json` key. The optional folder annotation
 selects a relative folder inside the dashboard directory. Omit it for
