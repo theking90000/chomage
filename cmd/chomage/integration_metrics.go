@@ -35,6 +35,13 @@ func addChartPackage(w *wizard, chart, hint string) error {
 		}
 		fields["values"] = values
 	}
+	if chart == "grafana" {
+		values, err := grafanaValues(w)
+		if err != nil {
+			return err
+		}
+		fields["values"] = values
+	}
 	fmt.Fprintln(w.out, hint)
 	return w.add(key, fields)
 }
@@ -55,6 +62,12 @@ func doctorChartPackage(w *wizard, chart string) error {
 	if chart == "metrics" {
 		values, _ := fields["values"].(spec)
 		if err := validateMetricsStorage(values); err != nil {
+			return err
+		}
+	}
+	if chart == "grafana" {
+		values, _ := fields["values"].(spec)
+		if err := checkGrafana(w, values, false); err != nil {
 			return err
 		}
 	}

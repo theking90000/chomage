@@ -19,10 +19,10 @@ spec:
     requests:
       storage: 5Gi
 ---
-{{- /* Keep the encryption key and initial password with the database across upgrades. */}}
-{{- $secret := lookup "v1" "Secret" "chomage-grafana" "grafana-security" }}
-{{- if and (not $secret) (lookup "v1" "PersistentVolumeClaim" "chomage-grafana" "grafana-data") }}
-{{- fail "restore grafana-security before reusing grafana-data" }}
+{{- $key := required "set credentialsRef.name" (trim .Values.credentialsRef.name) }}
+{{- $password := required "set adminPasswordRef.name" (trim .Values.adminPasswordRef.name) }}
+{{- if and $key (eq $key $password) }}
+{{- fail "use different Credentials for encryption and admin login" }}
 {{- end }}
 apiVersion: v1
 kind: Secret
@@ -30,12 +30,6 @@ metadata:
   name: grafana-security
   namespace: chomage-grafana
   annotations:
-    helm.sh/resource-policy: keep
-data:
-{{- if $secret }}
-  admin-password: {{ required "missing admin-password" (index $secret.data "admin-password") | quote }}
-  secret-key: {{ required "missing secret-key" (index $secret.data "secret-key") | quote }}
-{{- else }}
-  admin-password: {{ randAlphaNum 32 | b64enc | quote }}
-  secret-key: {{ randAlphaNum 48 | b64enc | quote }}
-{{- end }}
+    credentials.chomage.dev/secret-key: {{ $key | quote }}
+    credentials.chomage.dev/admin-password: {{ $password | quote }}
+type: Opaque

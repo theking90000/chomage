@@ -6,9 +6,25 @@ and dashboards in the UI. [Metrics](../metrics.md) is optional.
 
 ## Install
 
-Declare the Package in Git using the [Repository and digest instructions](../README.md#declare-a-package-in-yaml).
-Replace the digest and choose a filesystem [StorageClass](../storage/README.md)
-that supports ReadWriteOnce.
+Run the helper in your cluster repository.
+
+```sh
+chomage add grafana
+```
+
+Choose the chart repository and tag, a filesystem [StorageClass](../storage/README.md)
+that supports ReadWriteOnce and an optional HTTPS hostname. Leave the hostname
+empty for internal access. With a hostname, choose an [Edge](../edge/README.md).
+
+Select two different [Credentials](../../credentials.md). The helper offers
+to generate missing values and encrypt them for you and the cluster operator.
+**When restoring a database, stop if the original encryption key is missing.**
+Review the commit and publish it to the tracked branch. Run `chomage doctor`
+to check the references in your checkout.
+
+For YAML, follow the [Repository and digest instructions](../README.md#declare-a-package-in-yaml).
+Replace the digest, storage class and Credential names. Both Credentials
+must already exist and be readable by the operator.
 
 ```yaml package
 apiVersion: packages.chomage.dev/v1
@@ -20,10 +36,21 @@ spec:
   digest: "sha256:<64 hexadecimal characters>"
   values:
     storageClassName: local-ssd
+    credentialsRef: {name: grafana-encryption}
+    adminPasswordRef: {name: grafana-admin}
 ```
 
-With only the required `storageClassName`, Grafana stays inside the cluster.
-Use [administrative access](../../access.md) to retrieve the initial password
+The three settings above are required. Chomage fills the
+[annotated Secret](../../resources/packages.chomage.dev/package.md#annotated-secrets)
+`chomage-grafana/grafana-security`. Grafana waits for both keys before starting.
+
+- `credentialsRef.name` supplies the stable key for encrypting data source credentials.
+- `adminPasswordRef.name` supplies the initial local administrator password.
+  Changing this Credential does not reset a password stored in SQLite.
+
+## First local sign-in
+
+With the default internal access, use [administrative access](../../access.md) to retrieve the initial password
 in a private terminal and forward the Service.
 
 ```sh
@@ -33,34 +60,42 @@ kubectl -n chomage-grafana port-forward service/grafana 3000:3000
 ```
 
 Open http://localhost:3000 and sign in as `admin`. Change the password
-and store it securely. The Secret holds only the initial password.
+and store it securely. The Secret retains the initial password.
 Local sign-in remains available with SSO enabled.
 
-**Back up both the 5 GiB claim `grafana-data` and the Secret `grafana-security`.**
-Grafana needs the original key to decrypt stored data source credentials.
-Uninstalling retains the namespace, claim and Secret. Restore them together
-before reinstalling. Changing the storage class requires a data migration.
+## Back up and restore
+
+Back up the 5 GiB claim `grafana-data`, the encrypted Credentials and the
+means to decrypt them. Uninstalling retains the namespace and claim. The
+Package recreates the Secret from the Credentials on reinstall. Restore
+the volume and the original Credentials first. Replacing the encryption
+key breaks access to saved data source credentials. Changing the storage
+class requires a data migration.
 
 ## Publish over HTTPS
 
-Add this under `spec.values`, replacing the hostname. By default
-`ingress.enabled` is false and `ingress.edge` is `internet`.
-Enabling it requires a dedicated `ingress.domain` and publishes an
+Add this under `spec.values`, replacing the hostname. A nonempty
+`ingress.domain` must be a dedicated lowercase DNS hostname without a
+scheme, port, path or wildcard. The default `ingress.edge` is `internet`.
+Setting the domain publishes an
 [HTTPRoute](../ingress/http-route.md) through the selected [Edge](../edge/README.md).
 Wait for DNS and the certificate before using the HTTPS URL.
 
 ```yaml
 ingress:
-  enabled: true
   edge: internet
   domain: grafana.example.com
 ```
 
 ## Grant access with Pocket ID
 
-Enabling ingress also publishes an [SSO ConfigMap](../sso/oidc-client.md#register-before-installing-sso).
+Omit `ingress.domain` or set it to `""` to withdraw the route and the SSO
+registration. This can remove the generated OIDC Secret.
+
+Setting a hostname also publishes an [SSO ConfigMap](../sso/oidc-client.md#register-before-installing-sso).
 It stays idle until [SSO](../sso/README.md) is installed. Grafana reads
-the optional `grafana-oidc` Secret at startup. If credentials arrive later
+the optional `grafana-oidc` Secret at startup. With missing or incomplete
+OIDC credentials, only local sign-in is available. If credentials arrive later
 or change, restart Grafana after the client is ready. This briefly interrupts
 service. Restart it after withdrawing credentials too.
 

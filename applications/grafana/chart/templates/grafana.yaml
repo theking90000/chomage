@@ -37,21 +37,25 @@ spec:
             httpGet: {path: /api/health, port: 3000}
           volumeMounts:
             - {name: data, mountPath: /var/lib/grafana}
-          {{- if .Values.ingress.enabled }}
+          {{- if .Values.ingress.domain }}
           envFrom:
             - prefix: OIDC_
               secretRef: {name: grafana-oidc, optional: true}
           command: [/bin/sh, -ec]
           args:
             - |
-              if [ -n "$OIDC_client_id" ]; then
+              if [ -n "$OIDC_client_id" ] && [ -n "$OIDC_client_secret" ] &&
+                 [ -n "$OIDC_authorization_url" ] && [ -n "$OIDC_token_url" ] &&
+                 [ -n "$OIDC_userinfo_url" ] && [ -n "$OIDC_jwks_url" ]; then
                 export GF_AUTH_GENERIC_OAUTH_CLIENT_ID="$OIDC_client_id"
-                export GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET="${OIDC_client_secret:?}"
-                export GF_AUTH_GENERIC_OAUTH_AUTH_URL="${OIDC_authorization_url:?}"
-                export GF_AUTH_GENERIC_OAUTH_TOKEN_URL="${OIDC_token_url:?}"
-                export GF_AUTH_GENERIC_OAUTH_API_URL="${OIDC_userinfo_url:?}"
-                export GF_AUTH_GENERIC_OAUTH_JWK_SET_URL="${OIDC_jwks_url:?}"
+                export GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET="$OIDC_client_secret"
+                export GF_AUTH_GENERIC_OAUTH_AUTH_URL="$OIDC_authorization_url"
+                export GF_AUTH_GENERIC_OAUTH_TOKEN_URL="$OIDC_token_url"
+                export GF_AUTH_GENERIC_OAUTH_API_URL="$OIDC_userinfo_url"
+                export GF_AUTH_GENERIC_OAUTH_JWK_SET_URL="$OIDC_jwks_url"
                 export GF_AUTH_GENERIC_OAUTH_ENABLED=true
+              elif [ -n "$OIDC_client_id$OIDC_client_secret$OIDC_authorization_url$OIDC_token_url$OIDC_userinfo_url$OIDC_jwks_url" ]; then
+                echo "Incomplete grafana-oidc Secret. SSO disabled until restart." >&2
               fi
               exec /run.sh
           {{- end }}
@@ -62,8 +66,8 @@ spec:
             - name: GF_SECURITY_SECRET_KEY
               valueFrom:
                 secretKeyRef: {name: grafana-security, key: secret-key}
-            {{- if .Values.ingress.enabled }}
-            - {name: GF_SERVER_ROOT_URL, value: {{ printf "https://%s/" (trim .Values.ingress.domain) | quote }}}
+            {{- if .Values.ingress.domain }}
+            - {name: GF_SERVER_ROOT_URL, value: {{ printf "https://%s/" .Values.ingress.domain | quote }}}
             - {name: GF_SECURITY_COOKIE_SECURE, value: "true"}
             - {name: GF_AUTH_GENERIC_OAUTH_NAME, value: SSO}
             - {name: GF_AUTH_GENERIC_OAUTH_SCOPES, value: "openid profile email"}

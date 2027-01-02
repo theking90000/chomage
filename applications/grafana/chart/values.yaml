@@ -1,6 +1,9 @@
 # Required filesystem StorageClass for the 5 GiB SQLite volume.
 storageClassName: ""
+credentialsRef:
+  name: "" # Stable encryption key
+adminPasswordRef:
+  name: "" # Initial local admin password
 ingress:
-  enabled: false
   edge: internet
   domain: ""

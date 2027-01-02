@@ -1,5 +1,5 @@
-{{- if .Values.ingress.enabled }}
-{{- $domain := required "set ingress.domain" (trim .Values.ingress.domain) }}
+{{- if .Values.ingress.domain }}
+{{- $domain := .Values.ingress.domain }}
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
