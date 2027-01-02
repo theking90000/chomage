@@ -91,6 +91,11 @@ The example stores `photos/library-disk` as the Restic host and
 survive a rebuild when reapplied from Git. The `backup-<UID>` tag identifies
 one request.
 
+Restic uses the latest snapshot with the same host and source path as
+the parent. It can skip reading file contents when the size, modification
+time, change time and inode match. Each snapshot can still be restored
+independently. This requires no extra volume or persistent cache.
+
 Reusing a namespace and PVC name in the same repository continues the same
 history, even across clusters. Use separate repositories for unrelated data
 with identical names. Existing snapshots keep their original metadata.

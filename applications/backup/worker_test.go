@@ -46,24 +46,35 @@ func TestResticRoundTrip(t *testing.T) {
 	if b.Reason != "Completed" || b.BytesProcessed != 5 || b.BytesAdded < 1 || b.FilesProcessed != 1 || !resticID.MatchString(b.Snapshot) || len(b.Warnings) > 0 {
 		t.Fatal(b)
 	}
-	cmd := exec.Command("restic", "--no-cache", "cat", "snapshot", b.Snapshot)
+	// A newer snapshot at the same path for another claim must not become the parent.
+	t.Setenv("BACKUP_VOLUME", "photos/other")
+	if other := execute("Backup", "", "other", src, env); other.Reason != "Completed" {
+		t.Fatal(other)
+	}
+	t.Setenv("BACKUP_VOLUME", "photos/library-disk")
+	next := execute("Backup", "", "repeat", src, env)
+	if next.Reason != "Completed" || !resticID.MatchString(next.Snapshot) {
+		t.Fatal(next)
+	}
+	cmd := exec.Command("restic", "--no-cache", "cat", "snapshot", next.Snapshot)
 	cmd.Env = env
 	data, err := cmd.Output()
 	var snapshot struct {
+		Parent   string
 		Hostname string
 		Tags     []string
 	}
-	if err != nil || json.Unmarshal(data, &snapshot) != nil || snapshot.Hostname != "photos/library-disk" || !slices.Contains(snapshot.Tags, "chomage-volume=photos/library-disk") || !slices.Contains(snapshot.Tags, "backup-uid") {
+	if err != nil || json.Unmarshal(data, &snapshot) != nil || snapshot.Parent != b.Snapshot || snapshot.Hostname != "photos/library-disk" || !slices.Contains(snapshot.Tags, "chomage-volume=photos/library-disk") || !slices.Contains(snapshot.Tags, "backup-repeat") {
 		t.Fatalf("snapshot metadata %s, error %v", data, err)
 	}
-	r := execute("Restore", b.Snapshot, "", dst, env)
+	r := execute("Restore", next.Snapshot, "", dst, env)
 	if r.Reason != "Completed" || r.BytesProcessed != 5 || r.FilesProcessed != 1 {
 		t.Fatal(r)
 	}
 	if data, err := os.ReadFile(filepath.Join(dst, "hello")); err != nil || string(data) != "hello" {
 		t.Fatalf("%v: %s", err, data)
 	}
-	if r := execute("Restore", b.Snapshot, "", dst, env); r.Reason != "DestinationNotEmpty" {
+	if r := execute("Restore", next.Snapshot, "", dst, env); r.Reason != "DestinationNotEmpty" {
 		t.Fatal(r)
 	}
 	env[1] = "RESTIC_PASSWORD=wrong"
