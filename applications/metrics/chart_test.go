@@ -33,6 +33,7 @@ func TestPodDiscovery(t *testing.T) {
 		"__meta_kubernetes_pod_annotation_prometheus_io_scrape",
 		"__meta_kubernetes_pod_annotation_prometheus_io_port",
 		"target_label: __meta_kubernetes_pod_container_port_number",
+		"source_labels: [__meta_kubernetes_pod_node_name]\n            target_label: scrape_node",
 	} {
 		if !strings.Contains(manifest, want) {
 			t.Errorf("missing %q", want)

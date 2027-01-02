@@ -1,0 +1,86 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: chomage-node-exporter
+  labels:
+    pod-security.kubernetes.io/enforce: privileged
+  annotations:
+    helm.sh/resource-policy: keep
+---
+apiVersion: networking.chomage.dev/v1
+kind: FirewallPolicy
+metadata: {name: node-exporter}
+spec:
+  nodeSelector:
+    matchLabels: {kubernetes.io/os: linux}
+  protocol: tcp
+  ports: [9100]
+  sources:
+    - namespace: chomage-metrics
+      podSelector:
+        matchLabels: {app: prometheus}
+    # Flannel can masquerade remote Pod traffic behind the node address.
+    - nodeSelector:
+        matchLabels: {kubernetes.io/os: linux}
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: node-exporter
+  namespace: chomage-node-exporter
+spec:
+  selector:
+    matchLabels: {app: node-exporter}
+  template:
+    metadata:
+      labels: {app: node-exporter}
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9100"
+    spec:
+      automountServiceAccountToken: false
+      nodeSelector: {kubernetes.io/os: linux}
+      tolerations:
+        - {key: node-role.kubernetes.io/control-plane, operator: Exists, effect: NoSchedule}
+      hostNetwork: true
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: node-exporter
+          image: {{ .Values.image | quote }}
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          env:
+            - name: HOST_IP
+              valueFrom:
+                fieldRef: {fieldPath: status.hostIP}
+          args:
+            - "--web.listen-address=[$(HOST_IP)]:9100"
+            - --path.rootfs=/host
+            - --path.procfs=/host/proc
+            - --path.sysfs=/host/sys
+            - --collector.disable-defaults
+            - --collector.cpu
+            - --collector.meminfo
+            - --collector.loadavg
+            - --collector.stat
+            - --collector.filesystem
+            - --collector.diskstats
+            - --collector.netdev
+            - --collector.netdev.device-exclude=^(veth.*|lo|cni.*|flannel.*)$
+          ports:
+            - {name: http, containerPort: 9100, hostPort: 9100}
+          readinessProbe:
+            httpGet: {port: http, path: /}
+          volumeMounts:
+            - {name: host, mountPath: /host, readOnly: true, recursiveReadOnly: Enabled}
+      volumes:
+        - name: host
+          hostPath: {path: /, type: Directory}

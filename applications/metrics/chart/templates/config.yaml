@@ -39,6 +39,8 @@ data:
             target_label: namespace
           - source_labels: [__meta_kubernetes_pod_name]
             target_label: pod
+          - source_labels: [__meta_kubernetes_pod_node_name]
+            target_label: scrape_node
       {{- range $job, $path := dict "kubelet" "/metrics" "cadvisor" "/metrics/cadvisor" "kubelet-resource" "/metrics/resource" }}
       - job_name: {{ $job }}
         scrape_interval: 30s

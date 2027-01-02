@@ -55,6 +55,7 @@ The Package selects the chart. The published chart pins its container image.
 | [Git Editor](../../applications/git-editor.md) | `charts/git-editor` | `images/git-editor` |
 | [Single sign-on](../../applications/sso/README.md) | `charts/sso` | `images/sso` |
 | [Backup Scheduler](../../applications/backup-scheduler/README.md) | `charts/backup-scheduler` | `images/backup-scheduler` |
+| [Node Exporter](../../applications/node-exporter.md) | `charts/node-exporter` | Upstream `quay.io/prometheus/node-exporter` |
 | [Metrics Server](../../applications/metrics-server.md) | `charts/metrics-server` | Upstream `registry.k8s.io/metrics-server/metrics-server` |
 | [Metrics](../../applications/metrics.md) | `charts/metrics` | Upstream `quay.io/prometheus/prometheus` |
 | [Grafana](../../applications/grafana/README.md) | `charts/grafana` | Upstream `grafana/grafana` and `kiwigrid/k8s-sidecar` |

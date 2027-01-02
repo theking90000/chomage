@@ -125,6 +125,12 @@ spec:
               containerPort: 9808
 ```
 
+Prometheus labels each annotated pod target with its namespace
+(`namespace`), pod name (`pod`) and Kubernetes node name (`scrape_node`).
+The [Nodes dashboard](node-exporter.md#view-node-history) uses `scrape_node`
+to filter by machine. A change to these labels starts a new time series.
+Stored samples keep their original labels until they expire.
+
 Prometheus scrapes running pods every 30 seconds. The annotation must match
 a declared TCP port on a regular container. The port name is optional.
 Use `prometheus.io/path` to override `/metrics` and `prometheus.io/scheme`

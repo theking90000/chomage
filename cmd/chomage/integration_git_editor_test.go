@@ -50,7 +50,7 @@ func TestGitEditorIntegration(t *testing.T) {
 
 func TestUnknownIntegration(t *testing.T) {
 	err := run("add missing", strings.NewReader(""), &bytes.Buffer{})
-	if err == nil || !strings.Contains(err.Error(), "git-editor, git-watch, grafana, ingress, metrics, metrics-server, operator") {
+	if err == nil || !strings.Contains(err.Error(), strings.Join(integrationNames(), ", ")) {
 		t.Fatal(err)
 	}
 }

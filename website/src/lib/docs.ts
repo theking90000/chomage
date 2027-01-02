@@ -56,6 +56,7 @@ const groups = {
     "docs/applications/auto-updater.md",
     "docs/applications/metrics-server.md",
     "docs/applications/metrics.md",
+    "docs/applications/node-exporter.md",
     application("grafana"),
   ],
   Reference: ["docs/commands.md"],
