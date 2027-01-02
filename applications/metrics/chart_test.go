@@ -1,9 +1,13 @@
 package metrics
 
 import (
+	"encoding/json"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
+
+	"sigs.k8s.io/yaml"
 )
 
 func render(t *testing.T, flags ...string) string {
@@ -78,6 +82,61 @@ func TestInvalidStorage(t *testing.T) {
 		out, err := exec.Command("helm", append([]string{"template", "metrics", "chart"}, tc.flags...)...).CombinedOutput()
 		if err == nil || !strings.Contains(string(out), tc.want) {
 			t.Errorf("expected error mentioning %s, got %s", tc.want, out)
+		}
+	}
+}
+
+func TestGrafanaProvisioning(t *testing.T) {
+	var dashboard struct {
+		UID    string
+		Tags   []string
+		Panels []struct {
+			Datasource struct{ UID string }
+			Targets    []struct{ Expr string }
+		}
+	}
+	var source struct {
+		Prune       bool
+		Datasources []struct{ UID, Type, URL string }
+	}
+	for _, doc := range strings.Split(render(t), "\n---\n") {
+		if !strings.Contains(doc, "grafana.chomage.dev/") {
+			continue
+		}
+		var cm struct {
+			Metadata struct {
+				Namespace string
+				Labels    map[string]string
+			}
+			Data map[string]string
+		}
+		if err := yaml.Unmarshal([]byte(doc), &cm); err != nil || cm.Metadata.Namespace != "chomage-metrics" {
+			t.Fatalf("invalid Grafana ConfigMap: %v", err)
+		}
+		if cm.Metadata.Labels["grafana.chomage.dev/dashboard"] == "true" {
+			if err := json.Unmarshal([]byte(cm.Data["metrics.json"]), &dashboard); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if cm.Metadata.Labels["grafana.chomage.dev/datasource"] == "true" {
+			if err := yaml.Unmarshal([]byte(cm.Data["prometheus.yaml"]), &source); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if !source.Prune || len(source.Datasources) != 1 {
+		t.Fatal("missing prunable Prometheus data source")
+	}
+	ds := source.Datasources[0]
+	if ds.UID != "chomage-prometheus" || ds.Type != "prometheus" || ds.URL != "http://prometheus.chomage-metrics.svc:9090" {
+		t.Fatal(ds)
+	}
+	if dashboard.UID != "chomage-metrics" || !slices.Contains(dashboard.Tags, "chomage") || len(dashboard.Panels) == 0 {
+		t.Fatal("missing Metrics dashboard")
+	}
+	for _, p := range dashboard.Panels {
+		if p.Datasource.UID != ds.UID || len(p.Targets) == 0 || p.Targets[0].Expr == "" {
+			t.Fatal(p)
 		}
 	}
 }

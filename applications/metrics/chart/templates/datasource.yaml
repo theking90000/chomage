@@ -1,0 +1,20 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: chomage-prometheus-datasource
+  namespace: chomage-metrics
+  labels:
+    grafana.chomage.dev/datasource: "true"
+data:
+  prometheus.yaml: |
+    apiVersion: 1
+    prune: true
+    datasources:
+      - name: Chomage Prometheus
+        uid: chomage-prometheus
+        type: prometheus
+        access: proxy
+        url: http://prometheus.chomage-metrics.svc:9090
+        editable: false
+        jsonData:
+          timeInterval: 30s
