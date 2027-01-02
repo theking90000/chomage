@@ -10,8 +10,6 @@
     }
   },
   "properties": {
-    "clusterMetrics": {"type": "boolean"},
-    "scraperNodeSelector": {"type": "object", "maxProperties": 32, "additionalProperties": {"type": "string"}},
     "namespaces": {
       "type": "array",
       "uniqueItems": true,

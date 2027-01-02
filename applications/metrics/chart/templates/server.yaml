@@ -27,9 +27,6 @@ spec:
         checksum/config: {{ include (print $.Template.BasePath "/config.yaml") . | sha256sum | quote }}
     spec:
       serviceAccountName: prometheus
-      {{- if .Values.clusterMetrics }}
-      nodeSelector: {{ include "metrics.scraperNodes" . }}
-      {{- end }}
       terminationGracePeriodSeconds: 120
       tolerations:
         - key: node-role.kubernetes.io/control-plane
