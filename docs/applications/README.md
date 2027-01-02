@@ -30,7 +30,7 @@ Applications extend a cluster independently. Installing [DNS](dns/README.md), fo
 | [Git Editor](git-editor.md) | Let trusted applications review and publish changes to Git | Writes to the branch selected by GitSync. |
 | [Auto Updater](auto-updater.md) | Update selected packages automatically | Uses Git Editor to commit new chart digests. |
 | [Metrics Server](metrics-server.md) | Report CPU and memory usage for pods and nodes | Supplies measurements to Kubernetes autoscalers. |
-| [Metrics](metrics.md) | Query historical measurements | Prometheus discovers annotated pods automatically. |
+| [Metrics](metrics.md) | Query historical measurements | Prometheus collects metrics from kubelets and annotated pods. |
 | [Grafana](grafana/README.md) | Build and share dashboards | Uses persistent storage and supports optional Pocket ID sign-in. |
 
 ## Install an application

@@ -41,3 +41,36 @@ subjects:
     name: prometheus
     namespace: chomage-metrics
 {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: chomage-metrics-kubelet}
+rules:
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [list, watch]
+  - apiGroups: [""]
+    resources: [nodes/metrics]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: chomage-metrics-kubelet}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: chomage-metrics-kubelet}
+subjects:
+  - {kind: ServiceAccount, name: prometheus, namespace: chomage-metrics}
+---
+apiVersion: networking.chomage.dev/v1
+kind: FirewallPolicy
+metadata: {name: metrics-kubelet}
+spec:
+  nodeSelector: {}
+  protocol: tcp
+  ports: [10250]
+  sources:
+    - namespace: chomage-metrics
+      podSelector:
+        matchLabels: {app: prometheus}
+    # Remote kubelets may see the source node after Flannel masquerading.
+    - nodeSelector:
+        matchLabels: {kubernetes.io/os: linux}

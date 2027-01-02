@@ -29,7 +29,7 @@ All three storage classes use the `Retain` reclaim policy to preserve volumes af
 ## 4. See and manage the installation
 
 - [x] **[Metrics Server](../docs/applications/metrics-server.md)** — Provide pod and node CPU and memory measurements for autoscaling.
-- [x] **[Metrics](../docs/applications/metrics.md)** — Collect and query historical metrics from annotated pods with standalone Prometheus.
+- [x] **[Metrics](../docs/applications/metrics.md)** — Collect and query historical metrics from kubelets and annotated pods with standalone Prometheus.
 - [ ] **Monitoring and alerts** — Surface stalled syncs, failed updates, expiring certificates and overdue backups across the installation.
 - [ ] **Metrics dashboards** — Show health and trends over time, potentially in Grafana.
 - [ ] **User identities and SSO** — Let operators sign in and manage frontend accounts.
@@ -38,6 +38,8 @@ All three storage classes use the `Retain` reclaim policy to preserve volumes af
 ## Ongoing and later work
 
 **Ongoing — Application integrations** — Add support for applications as the capabilities they need become available.
+
+- [ ] **[Prometheus query authentication](../docs/applications/metrics.md#access-and-prerequisites)** — Deferred for an estimated 2–3 months as of January 2027. Grafana sign-in does not protect direct queries.
 
 ### Much later
 
