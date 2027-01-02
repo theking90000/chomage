@@ -52,6 +52,22 @@ The solver deletes its temporary DNSBinding after validation.
 binding is deleted. Check for stale challenge values at the provider.
 Preserve any TXT values still in use.
 
+## Monitor certificates
+
+The chart publishes **Certificates** in Grafana's **Chomage** folder.
+The dashboard uses [Chomage Prometheus](../metrics.md#view-metrics-in-grafana).
+Include `cert-manager` in both Prometheus scraping and
+[Grafana discovery](../grafana/discovery.md) if you restrict their scope.
+Grafana also needs to watch `chomage-metrics` for the shared data source.
+Certificate issuance works without either application.
+
+Check readiness, expiry and scheduled renewal for the certificates observed
+by cert-manager. The dashboard identifies each certificate by its own
+namespace and name. **Next expiry** turns orange below 14 days and red
+below 7 days. Missing dates do not contribute to the countdowns. Run
+`up{namespace="cert-manager"}` in Explore to check scrape health before
+interpreting an empty panel.
+
 ## Removal
 
 Delete Chomage Certificates and wait for pending Challenges and temporary

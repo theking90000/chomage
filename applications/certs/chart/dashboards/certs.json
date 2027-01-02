@@ -1,0 +1,98 @@
+{
+  "uid": "chomage-certs",
+  "title": "Certificates",
+  "tags": [
+    "chomage",
+    "certs"
+  ],
+  "schemaVersion": 39,
+  "timezone": "browser",
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "refresh": "30s",
+  "editable": false,
+  "panels": [
+    {
+      "id": 1,
+      "title": "Certificates",
+      "type": "stat",
+      "gridPos": {"x": 0, "y": 0, "w": 6, "h": 4},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [{"refId": "A", "expr": "count(certmanager_certificate_ready_status{job=\"kubernetes-pods\",namespace=\"cert-manager\",condition=\"True\"})", "legendFormat": "Certificates", "instant": true, "range": false}],
+      "fieldConfig": {"defaults": {"unit": "short", "color": {"mode": "fixed", "fixedColor": "blue"}}, "overrides": []},
+      "options": {"graphMode": "none", "textMode": "value", "colorMode": "value", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}}
+    },
+    {
+      "id": 2,
+      "title": "Ready",
+      "type": "stat",
+      "gridPos": {"x": 6, "y": 0, "w": 6, "h": 4},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [{"refId": "A", "expr": "sum(certmanager_certificate_ready_status{job=\"kubernetes-pods\",namespace=\"cert-manager\",condition=\"True\"})", "legendFormat": "Ready", "instant": true, "range": false}],
+      "fieldConfig": {"defaults": {"unit": "short", "color": {"mode": "fixed", "fixedColor": "purple"}}, "overrides": []},
+      "options": {"graphMode": "none", "textMode": "value", "colorMode": "value", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}}
+    },
+    {
+      "id": 3,
+      "title": "Not ready or unknown",
+      "type": "stat",
+      "gridPos": {"x": 12, "y": 0, "w": 6, "h": 4},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [{"refId": "A", "expr": "sum(1 - certmanager_certificate_ready_status{job=\"kubernetes-pods\",namespace=\"cert-manager\",condition=\"True\"})", "legendFormat": "Not ready", "instant": true, "range": false}],
+      "fieldConfig": {"defaults": {"unit": "short", "color": {"mode": "thresholds"}, "thresholds": {"mode": "absolute", "steps": [{"value": null, "color": "green"}, {"value": 1, "color": "red"}]}}, "overrides": []},
+      "options": {"graphMode": "none", "textMode": "value", "colorMode": "value", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}}
+    },
+    {
+      "id": 4,
+      "title": "Next expiry",
+      "type": "stat",
+      "gridPos": {"x": 18, "y": 0, "w": 6, "h": 4},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [{"refId": "A", "expr": "min(certmanager_certificate_expiration_timestamp_seconds{job=\"kubernetes-pods\",namespace=\"cert-manager\"} > 0) - time()", "legendFormat": "Next expiry", "instant": true, "range": false}],
+      "fieldConfig": {"defaults": {"unit": "s", "color": {"mode": "thresholds"}, "thresholds": {"mode": "absolute", "steps": [{"value": null, "color": "red"}, {"value": 604800, "color": "orange"}, {"value": 1209600, "color": "green"}]}}, "overrides": []},
+      "options": {"graphMode": "none", "textMode": "value", "colorMode": "value", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}}
+    },
+    {
+      "id": 5,
+      "title": "Readiness by condition",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 4, "w": 12, "h": 9},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [{"refId": "A", "expr": "sum by (condition) (certmanager_certificate_ready_status{job=\"kubernetes-pods\",namespace=\"cert-manager\"})", "legendFormat": "{{condition}}", "instant": false, "range": true}],
+      "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []},
+      "options": {"legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull"]}, "tooltip": {"mode": "multi", "sort": "desc"}}
+    },
+    {
+      "id": 6,
+      "title": "Time until expiry",
+      "type": "timeseries",
+      "gridPos": {"x": 12, "y": 4, "w": 12, "h": 9},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [{"refId": "A", "expr": "(certmanager_certificate_expiration_timestamp_seconds{job=\"kubernetes-pods\",namespace=\"cert-manager\"} > 0) - time()", "legendFormat": "{{exported_namespace}} / {{name}}", "instant": false, "range": true}],
+      "fieldConfig": {"defaults": {"unit": "s"}, "overrides": []},
+      "options": {"legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull"]}, "tooltip": {"mode": "multi", "sort": "desc"}}
+    },
+    {
+      "id": 7,
+      "title": "Time until scheduled renewal",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 13, "w": 12, "h": 9},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [{"refId": "A", "expr": "(certmanager_certificate_renewal_timestamp_seconds{job=\"kubernetes-pods\",namespace=\"cert-manager\"} > 0) - time()", "legendFormat": "{{exported_namespace}} / {{name}}", "instant": false, "range": true}],
+      "fieldConfig": {"defaults": {"unit": "s"}, "overrides": []},
+      "options": {"legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull"]}, "tooltip": {"mode": "multi", "sort": "desc"}}
+    },
+    {
+      "id": 8,
+      "title": "Scrape health",
+      "type": "timeseries",
+      "gridPos": {"x": 12, "y": 13, "w": 12, "h": 9},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [{"refId": "A", "expr": "up{job=\"kubernetes-pods\",namespace=\"cert-manager\"}", "legendFormat": "{{pod}}", "instant": false, "range": true}],
+      "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []},
+      "options": {"legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull"]}, "tooltip": {"mode": "multi", "sort": "desc"}}
+    }
+  ]
+}
