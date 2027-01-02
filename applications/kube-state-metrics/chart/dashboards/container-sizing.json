@@ -1,0 +1,315 @@
+{
+  "uid": "chomage-container-sizing",
+  "title": "Container sizing",
+  "description": "Select a workload to compare usage with requests and limits from kube-state-metrics. Rolling statistics use up to 24 hours of available history.",
+  "tags": [
+    "chomage",
+    "metrics"
+  ],
+  "schemaVersion": 39,
+  "timezone": "browser",
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "refresh": "5m",
+  "editable": false,
+  "templating": {
+    "list": [
+      {
+        "name": "node",
+        "label": "Node",
+        "query": "label_values(up{job=\"cadvisor\"}, node)",
+        "type": "query",
+        "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+        "refresh": 1,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": {"text": "All", "value": "$__all"},
+        "sort": 1
+      },
+      {
+        "name": "namespace",
+        "label": "Namespace",
+        "query": "label_values(container_memory_working_set_bytes{job=\"cadvisor\",container!=\"\",container!=\"POD\",pod!=\"\",node=~\"$node\"}, namespace)",
+        "type": "query",
+        "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+        "refresh": 1,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": {"text": "All", "value": "$__all"},
+        "sort": 1
+      },
+      {
+        "name": "pod",
+        "label": "Pod",
+        "query": "label_values(container_memory_working_set_bytes{job=\"cadvisor\",container!=\"\",container!=\"POD\",pod!=\"\",node=~\"$node\",namespace=~\"$namespace\"}, pod)",
+        "type": "query",
+        "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+        "refresh": 1,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": {"text": "All", "value": "$__all"},
+        "sort": 1
+      },
+      {
+        "name": "container",
+        "label": "Container",
+        "query": "label_values(container_memory_working_set_bytes{job=\"cadvisor\",container!=\"\",container!=\"POD\",pod!=\"\",node=~\"$node\",namespace=~\"$namespace\",pod=~\"$pod\"}, container)",
+        "type": "query",
+        "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+        "refresh": 1,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": {"text": "All", "value": "$__all"},
+        "sort": 1
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "CPU and declared resources",
+      "description": "Absent requests or limits have no series.",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 0, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{{ include \"ksm.cpuUsage\" . }}",
+          "legendFormat": "{{node}} / {{namespace}} / {{pod}} \u00b7 {{container}} usage",
+          "range": true
+        },
+        {
+          "refId": "B",
+          "expr": "{{ include \"ksm.resources\" (list \"requests\" \"cpu\" true) }}",
+          "legendFormat": "{{node}} / {{namespace}} / {{pod}} \u00b7 {{container}} request",
+          "range": true
+        },
+        {
+          "refId": "C",
+          "expr": "{{ include \"ksm.resources\" (list \"limits\" \"cpu\" true) }}",
+          "legendFormat": "{{node}} / {{namespace}} / {{pod}} \u00b7 {{container}} limit",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "cores",
+          "color": {"mode": "palette-classic"}
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      }
+    },
+    {
+      "id": 2,
+      "title": "CPU relative to request",
+      "description": "",
+      "type": "timeseries",
+      "gridPos": {"x": 12, "y": 0, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{{ include \"ksm.cpuUsage\" . }} / ignoring(resource) ({{ include \"ksm.resources\" (list \"requests\" \"cpu\" true) }} > 0)",
+          "legendFormat": "{{node}} / {{namespace}} / {{pod}} \u00b7 {{container}}",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "color": {"mode": "palette-classic"}
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      }
+    },
+    {
+      "id": 3,
+      "title": "CPU \u00b7 P95 over 24 hours",
+      "description": "Five-minute samples. Select a workload to limit query cost.",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 8, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "quantile_over_time(0.95, ({{ include \"ksm.cpuUsage\" . }})[24h:5m])",
+          "legendFormat": "{{node}} / {{namespace}} / {{pod}} \u00b7 {{container}}",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "cores",
+          "color": {"mode": "palette-classic"}
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      }
+    },
+    {
+      "id": 4,
+      "title": "CPU \u00b7 peak over 24 hours",
+      "description": "Five-minute samples can miss brief peaks.",
+      "type": "timeseries",
+      "gridPos": {"x": 12, "y": 8, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max_over_time(({{ include \"ksm.cpuUsage\" . }})[24h:5m])",
+          "legendFormat": "{{node}} / {{namespace}} / {{pod}} \u00b7 {{container}}",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "cores",
+          "color": {"mode": "palette-classic"}
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      }
+    },
+    {
+      "id": 5,
+      "title": "Memory working set and declared resources",
+      "description": "Absent requests or limits have no series.",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 16, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (node,namespace,pod,container) (container_memory_working_set_bytes{job=\"cadvisor\",node=~\"$node\",namespace=~\"$namespace\",pod=~\"$pod\",container=~\"$container\",container!=\"\",container!=\"POD\",pod!=\"\"})",
+          "legendFormat": "{{node}} / {{namespace}} / {{pod}} \u00b7 {{container}} usage",
+          "range": true
+        },
+        {
+          "refId": "B",
+          "expr": "{{ include \"ksm.resources\" (list \"requests\" \"memory\" true) }}",
+          "legendFormat": "{{node}} / {{namespace}} / {{pod}} \u00b7 {{container}} request",
+          "range": true
+        },
+        {
+          "refId": "C",
+          "expr": "{{ include \"ksm.resources\" (list \"limits\" \"memory\" true) }}",
+          "legendFormat": "{{node}} / {{namespace}} / {{pod}} \u00b7 {{container}} limit",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "color": {"mode": "palette-classic"}
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      }
+    },
+    {
+      "id": 6,
+      "title": "Memory working set relative to request",
+      "description": "",
+      "type": "timeseries",
+      "gridPos": {"x": 12, "y": 16, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (node,namespace,pod,container) (container_memory_working_set_bytes{job=\"cadvisor\",node=~\"$node\",namespace=~\"$namespace\",pod=~\"$pod\",container=~\"$container\",container!=\"\",container!=\"POD\",pod!=\"\"}) / ignoring(resource) ({{ include \"ksm.resources\" (list \"requests\" \"memory\" true) }} > 0)",
+          "legendFormat": "{{node}} / {{namespace}} / {{pod}} \u00b7 {{container}}",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "color": {"mode": "palette-classic"}
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      }
+    },
+    {
+      "id": 7,
+      "title": "Memory working set \u00b7 P95 over 24 hours",
+      "description": "Five-minute samples. Select a workload to limit query cost.",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 24, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "quantile_over_time(0.95, (sum by (node,namespace,pod,container) (container_memory_working_set_bytes{job=\"cadvisor\",node=~\"$node\",namespace=~\"$namespace\",pod=~\"$pod\",container=~\"$container\",container!=\"\",container!=\"POD\",pod!=\"\"}))[24h:5m])",
+          "legendFormat": "{{node}} / {{namespace}} / {{pod}} \u00b7 {{container}}",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "color": {"mode": "palette-classic"}
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      }
+    },
+    {
+      "id": 8,
+      "title": "Memory working set \u00b7 peak over 24 hours",
+      "description": "Five-minute samples can miss brief peaks.",
+      "type": "timeseries",
+      "gridPos": {"x": 12, "y": 24, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max_over_time((sum by (node,namespace,pod,container) (container_memory_working_set_bytes{job=\"cadvisor\",node=~\"$node\",namespace=~\"$namespace\",pod=~\"$pod\",container=~\"$container\",container!=\"\",container!=\"POD\",pod!=\"\"}))[24h:5m])",
+          "legendFormat": "{{node}} / {{namespace}} / {{pod}} \u00b7 {{container}}",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "color": {"mode": "palette-classic"}
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      }
+    }
+  ]
+}

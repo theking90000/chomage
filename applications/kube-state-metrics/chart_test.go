@@ -2,10 +2,13 @@ package kubestatemetrics
 
 import (
 	"encoding/json"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -85,9 +88,35 @@ func TestStateExporter(t *testing.T) {
 		t.Error("missing telemetry readiness probe")
 	}
 
-	data := dashboard.Data["kubernetes-resources.json"]
-	if dashboard.Labels["grafana.chomage.dev/dashboard"] != "true" || !json.Valid([]byte(data)) || !strings.Contains(data, "exported_namespace") || !strings.Contains(data, "chomage-prometheus") {
-		t.Fatal("invalid dashboard")
+	if dashboard.Labels["grafana.chomage.dev/dashboard"] != "true" {
+		t.Fatal("missing discovery label")
+	}
+	for _, name := range []string{"kubernetes-resources", "cluster-overview", "container-sizing"} {
+		data := dashboard.Data[name+".json"]
+		var d grafanaDashboard
+		if err := json.Unmarshal([]byte(data), &d); err != nil {
+			t.Fatal(name, err)
+		}
+		if d.UID != "chomage-"+name || !slices.Contains(d.Tags, "chomage") || len(d.Panels) == 0 {
+			t.Fatal(name, "invalid dashboard")
+		}
+		for _, panel := range d.Panels {
+			if panel.Datasource.UID != "chomage-prometheus" || len(panel.Targets) == 0 {
+				t.Fatal(name, "invalid panel")
+			}
+			for _, target := range panel.Targets {
+				if target.Expr == "" || strings.Contains(target.Expr, "{{") || strings.Contains(target.Expr, "chomage:") {
+					t.Fatal(name, "expected a self-contained query", target.Expr)
+				}
+			}
+		}
+		if name == "container-sizing" {
+			t.Run("capacity", func(t *testing.T) { testCapacity(t, d) })
+		}
+	}
+	data := ""
+	for _, contents := range dashboard.Data {
+		data += contents
 	}
 	for _, arg := range container.Args {
 		if filter, ok := strings.CutPrefix(arg, "--metric-allowlist="); ok {
@@ -111,5 +140,46 @@ func TestRejectUnsupportedNamespaceFilter(t *testing.T) {
 	out, err := exec.Command(helm, "template", "kube-state-metrics", "chart", "--set", "namespaces={private}").CombinedOutput()
 	if err == nil || !strings.Contains(string(out), "namespaces") {
 		t.Fatalf("expected rejection of ineffective namespace filter, got %s", out)
+	}
+}
+
+type grafanaDashboard struct {
+	UID    string
+	Tags   []string
+	Panels []struct {
+		ID         int
+		Datasource struct{ UID string }
+		Targets    []struct{ RefID, Expr string }
+	}
+}
+
+func testCapacity(t *testing.T, dashboard grafanaDashboard) {
+	tool, err := exec.LookPath("promtool")
+	if err != nil {
+		t.Skip("promtool is unavailable")
+	}
+	raw, err := os.ReadFile("capacity_test.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := string(raw)
+	// Simulate Grafana's All selection without changing label_replace captures.
+	all := regexp.MustCompile(`\$(node|namespace|pod|container)\b`)
+	for _, panel := range dashboard.Panels {
+		for _, target := range panel.Targets {
+			key := "sizing." + strconv.Itoa(panel.ID) + "." + target.RefID
+			expr, err := json.Marshal(all.ReplaceAllString(target.Expr, ".*"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			tests = strings.ReplaceAll(tests, "expr: "+key+"\n", "expr: "+string(expr)+"\n")
+		}
+	}
+	path := filepath.Join(t.TempDir(), "capacity.yml")
+	if err := os.WriteFile(path, []byte(tests), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command(tool, "test", "rules", path).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
 	}
 }

@@ -1,0 +1,76 @@
+# sizing.<panel ID>.<query ID> refers to the rendered Container sizing dashboard.
+evaluation_interval: 30s
+tests:
+  - interval: 30s
+    input_series:
+      - series: 'kube_pod_info{job="kubernetes-pods",namespace="chomage-kube-state-metrics",pod="exporter",exported_namespace="apps",exported_pod="web",node="one",uid="active"}'
+        values: '1 1'
+      - series: 'kube_pod_status_phase{job="kubernetes-pods",namespace="chomage-kube-state-metrics",phase="Running",uid="active"}'
+        values: '1 0'
+      - series: 'kube_pod_container_resource_requests{job="kubernetes-pods",namespace="chomage-kube-state-metrics",pod="exporter",exported_namespace="apps",exported_pod="web",uid="active",container="main",node="one",resource="cpu"}'
+        values: '0.1 0.1'
+      - series: 'kube_pod_init_container_resource_requests{job="kubernetes-pods",namespace="chomage-kube-state-metrics",pod="exporter",exported_namespace="apps",exported_pod="web",uid="active",container="sidecar",resource="cpu"}'
+        values: '0.01 0.01'
+      - series: 'kube_pod_init_container_info{job="kubernetes-pods",namespace="chomage-kube-state-metrics",uid="active",container="sidecar",restart_policy="Always"}'
+        values: '1 1'
+      - series: 'kube_pod_init_container_resource_requests{job="kubernetes-pods",namespace="chomage-kube-state-metrics",exported_namespace="apps",exported_pod="web",uid="active",container="setup",resource="cpu"}'
+        values: '1 1'
+      - series: 'kube_pod_container_resource_limits{job="kubernetes-pods",namespace="chomage-kube-state-metrics",exported_namespace="apps",exported_pod="web",uid="active",container="main",node="one",resource="memory"}'
+        values: '1024 1024'
+      - series: 'kube_pod_init_container_resource_limits{job="kubernetes-pods",namespace="chomage-kube-state-metrics",uid="active",container="sidecar",resource="memory"}'
+        values: '512 512'
+      - series: 'kube_pod_status_phase{job="kubernetes-pods",namespace="chomage-kube-state-metrics",phase="Pending",uid="unscheduled"}'
+        values: '1 1'
+      - series: 'kube_pod_info{job="kubernetes-pods",namespace="chomage-kube-state-metrics",exported_namespace="apps",exported_pod="waiting",uid="unscheduled"}'
+        values: '1 1'
+      - series: 'kube_pod_container_resource_requests{job="kubernetes-pods",namespace="chomage-kube-state-metrics",uid="unscheduled",container="main",resource="cpu"}'
+        values: '2 2'
+    promql_expr_test:
+      - expr: sizing.1.B
+        eval_time: 0s
+        exp_samples:
+          - labels: '{container="main",namespace="apps",node="one",pod="web",resource="cpu"}'
+            value: 0.1
+          - labels: '{container="sidecar",namespace="apps",node="one",pod="web",resource="cpu"}'
+            value: 0.01
+      - expr: sizing.5.C
+        eval_time: 0s
+        exp_samples:
+          - labels: '{container="main",namespace="apps",node="one",pod="web",resource="memory"}'
+            value: 1024
+          - labels: '{container="sidecar",namespace="apps",node="one",pod="web",resource="memory"}'
+            value: 512
+      - expr: sizing.1.B
+        eval_time: 30s
+        exp_samples: []
+  - name: A replacement pod must not inherit requests or limits from the old UID
+    interval: 30s
+    input_series:
+      - series: 'kube_pod_info{job="kubernetes-pods",namespace="chomage-kube-state-metrics",exported_namespace="apps",exported_pod="web",node="one",uid="new"}'
+        values: '1+0x10'
+      - series: 'kube_pod_status_phase{job="kubernetes-pods",namespace="chomage-kube-state-metrics",phase="Pending",uid="new"}'
+        values: '1+0x10'
+      - series: 'kube_pod_container_resource_requests{job="kubernetes-pods",namespace="chomage-kube-state-metrics",exported_namespace="apps",exported_pod="web",node="one",uid="old",container="main",resource="cpu"}'
+        values: '2'
+      - series: 'kube_pod_container_resource_limits{job="kubernetes-pods",namespace="chomage-kube-state-metrics",exported_namespace="apps",exported_pod="web",node="one",uid="old",container="main",resource="cpu"}'
+        values: '4'
+      - series: 'kube_pod_container_resource_requests{job="kubernetes-pods",namespace="chomage-kube-state-metrics",exported_namespace="apps",exported_pod="web",node="one",uid="new",container="main",resource="cpu"}'
+        values: '0.5+0x10'
+      - series: 'container_cpu_usage_seconds_total{job="cadvisor",node="one",namespace="apps",pod="web",container="main",id="old"}'
+        values: '0 30 60 90 120 150 stale _ _ _ _'
+      - series: 'container_cpu_usage_seconds_total{job="cadvisor",node="one",namespace="apps",pod="web",container="main",id="new"}'
+        values: '_ _ _ _ _ _ 0 15 30 45 60'
+    promql_expr_test:
+      - expr: sizing.2.A
+        eval_time: 5m
+        exp_samples:
+          - labels: '{container="main",namespace="apps",node="one",pod="web"}'
+            value: 1
+      - expr: sizing.1.B
+        eval_time: 0s
+        exp_samples:
+          - labels: '{container="main",namespace="apps",node="one",pod="web",resource="cpu"}'
+            value: 0.5
+      - expr: sizing.1.C
+        eval_time: 0s
+        exp_samples: []
