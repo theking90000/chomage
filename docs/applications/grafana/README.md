@@ -4,9 +4,10 @@ Build dashboards in Grafana and keep them on a persistent volume. This
 Package runs one Grafana instance per cluster with SQLite. Add data sources
 and dashboards in the UI or [publish ConfigMaps](discovery.md). [Metrics](../metrics.md) is optional.
 
-By default Grafana discovers ConfigMaps in `chomage-grafana`. Only trusted
-administrators should publish there. Review [discovery permissions](discovery.md#choose-trusted-publishers)
-before adding namespaces.
+**By default Grafana watches ConfigMaps in every namespace.** Anyone who
+can publish them can configure Grafana. On a shared cluster, set
+[`discoveryNamespaces`](discovery.md#choose-trusted-publishers) before
+publishing or upgrading the Package.
 
 ## Choose how people sign in
 
@@ -63,8 +64,8 @@ spec:
 
 ### Package settings
 
-- `discoveryNamespaces` defaults to `[chomage-grafana]`. Choose trusted
-  namespaces, `[ALL]` for cluster-wide discovery or `[]` to disable the
+- `discoveryNamespaces` defaults to `[ALL]` for cluster-wide discovery. List
+  trusted namespaces to restrict access or use `[]` to disable the
   [dashboard and data source sidecars](discovery.md).
 - `storageClassName` is required for the 5 GiB SQLite volume.
 - `credentialsRef.name` is required. It supplies the stable key for

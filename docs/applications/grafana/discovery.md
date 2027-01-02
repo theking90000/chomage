@@ -12,22 +12,23 @@ Use Kubernetes 1.33 or later for stable native sidecar support.
 Anyone who can start Pods as that account or request its tokens can
 obtain [Grafana server administrator access](#check-synchronization).
 
-**Treat ConfigMap writers in watched namespaces as Grafana administrators.**
+**Grafana watches every namespace by default, including on upgrade.**
+Treat ConfigMap writers in watched namespaces as Grafana administrators.
 They can replace dashboards and configure destinations for requests from
 Grafana. Provisioning can expand Grafana environment variables. The sidecar
 can also fetch remote files from keys ending in `.url`. Use inline files
 only and keep passwords, tokens and credentials out of these ConfigMaps.
 
-By default Grafana watches only `chomage-grafana`. To include a trusted
-application namespace, set this list under `Package/grafana` → `spec.values`.
+To limit discovery to trusted namespaces, set this list under
+`Package/grafana` → `spec.values` before publishing.
 Create the additional namespaces before installing or upgrading the Package.
 
 ```yaml
 discoveryNamespaces: [chomage-grafana, chomage-metrics]
 ```
 
-The list replaces the default. Use distinct namespace names, `[ALL]` alone
-for a fully trusted cluster, or `[]` to disable discovery. The service
+The list replaces the default `[ALL]`. Use distinct namespace names,
+`[ALL]` alone for a fully trusted cluster, or `[]` to disable discovery. The service
 account can list and watch **all ConfigMaps** in the selected namespaces,
 including unlabeled ones. It gets no Secret permissions. Narrowing the
 list can remove provisioned resources.

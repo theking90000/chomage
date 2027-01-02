@@ -19,7 +19,8 @@ func TestDiscoveryScope(t *testing.T) {
 		set, namespaces string
 		bindings        int
 	}{
-		{"", "chomage-grafana", 1},
+		{"", "ALL", 0},
+		{",discoveryNamespaces={chomage-grafana}", "chomage-grafana", 1},
 		{",discoveryNamespaces={apps,infra}", "apps,infra", 2},
 		{",discoveryNamespaces={ALL}", "ALL", 0},
 		{"", "", 0},
