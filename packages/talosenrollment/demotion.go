@@ -3,7 +3,9 @@ package talosenrollment
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"reflect"
 	"slices"
 	"time"
@@ -137,15 +139,20 @@ func (r *reconciler) demote(ctx context.Context, all requests, cluster string, m
 		action = "stage worker configuration"
 		err = client.Apply(probe, data, talos.Staged, false)
 	default:
-		if r.rebooting[worker.Machine] == o.BootID {
+		if time.Now().Before(r.rebootAfter[worker.Machine]) {
 			return unknown("waiting for worker reboot on Machine/%s", worker.Machine)
 		}
-		if r.rebooting == nil {
-			r.rebooting = map[string]string{}
-		}
-		r.rebooting[worker.Machine] = o.BootID
 		action = "reboot as worker"
 		err = client.Reboot(probe)
+		if denied(err) || errors.Is(err, fs.ErrInvalid) {
+			return blocked("Talos rejected worker reboot on Machine/%s: %v", worker.Machine, err)
+		}
+		// Talos starts the reboot asynchronously, even if the reply is lost.
+		// Retry only after a grace period and a fresh verification above.
+		if r.rebootAfter == nil {
+			r.rebootAfter = map[string]time.Time{}
+		}
+		r.rebootAfter[worker.Machine] = time.Now().Add(90 * time.Second)
 	}
 	if err != nil {
 		return unknown("%s on Machine/%s unconfirmed, rechecking Talos", action, worker.Machine)
@@ -238,7 +245,7 @@ func (r *reconciler) finishDemotion(probe context.Context, all, controls request
 	if err = worker.finishNode(probe, o); err != nil {
 		return err
 	}
-	delete(r.rebooting, worker.Machine)
+	delete(r.rebootAfter, worker.Machine)
 	// Only after the new boot and verified absence from etcd may peers
 	// withdraw the exact generated host record and reconcile their firewall.
 	peer, err := move.peer.resolve(probe, all)

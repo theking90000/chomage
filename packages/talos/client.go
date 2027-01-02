@@ -131,5 +131,12 @@ func (c *Client) Apply(ctx context.Context, data []byte, mode ApplyMode, dryRun 
 
 // Reboot requests a normal shutdown, including volume teardown.
 func (c *Client) Reboot(ctx context.Context) error {
-	return c.api.Reboot(ctx)
+	err := c.api.Reboot(ctx)
+	switch status.Code(err) {
+	case codes.PermissionDenied, codes.Unauthenticated:
+		return fs.ErrPermission
+	case codes.InvalidArgument, codes.FailedPrecondition, codes.Unimplemented:
+		return fs.ErrInvalid
+	}
+	return err
 }

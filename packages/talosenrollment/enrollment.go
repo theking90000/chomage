@@ -30,9 +30,9 @@ func New() base.Reconciler {
 // A boot is remembered only to verify an approved handoff or prevent a replay.
 // No pass inherits permission to start a new handoff.
 type reconciler struct {
-	boots     map[string]*attempt
-	uncertain map[string]string
-	rebooting map[string]string
+	boots       map[string]*attempt
+	uncertain   map[string]string
+	rebootAfter map[string]time.Time
 }
 
 func (r *reconciler) Reconcile(ctx context.Context) (base.Result, error) {
@@ -122,7 +122,7 @@ func (r *reconciler) reconcile(ctx context.Context, req *memberCheck, all reques
 	if !errors.Is(err, errNoConnection) || ctx.Err() != nil {
 		return err
 	}
-	if r.rebooting[req.Machine] != "" {
+	if !r.rebootAfter[req.Machine].IsZero() {
 		return unknown("waiting for worker reboot on Machine/%s", req.Machine)
 	}
 	if boot != nil {
