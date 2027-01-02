@@ -86,10 +86,12 @@ spec:
 
 The default home page lists up to 100 dashboards tagged `chomage` that
 the signed-in user can view, plus their starred and recently viewed
-dashboards. Installed Packages without a dashboard do not appear. It works without a data source. Use **Browse all
-dashboards** to find untagged dashboards.
+dashboards. Installed Packages without a dashboard do not appear. The
+home page works without a data source. Use **Browse all dashboards**
+to find untagged dashboards.
 
-To change the default appearance, add these settings under `spec.values`.
+To change the default appearance, add these settings under `spec.values`
+in the Grafana Package.
 
 ```yaml
 theme: system
