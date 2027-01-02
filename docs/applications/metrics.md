@@ -61,28 +61,32 @@ throttling by node, namespace, pod and container. Network traffic belongs
 to the pod. OOM counters and CPU quota metrics depend on the runtime.
 The jobs `kubelet`, `kubelet-resource` and `cadvisor` collect selected
 series every 30 seconds. More containers increase memory and storage use.
-Turning collection off removes the cluster dashboards and stops new samples.
+Turning collection off removes the dashboard and stops new samples.
 Existing samples expire with retention.
 
 ## Compare usage with requests
 
-Enable cluster metrics and install [kube-state-metrics](kube-state-metrics.md).
-If pod discovery is restricted, include `chomage-kube-state-metrics`.
-In Grafana, **Cluster overview** compares whole-node usage with allocatable
-capacity and requests. A cordoned node can have spare capacity while
-remaining unavailable for new placements.
+In Grafana, open **Chomage → Cluster overview** to compare whole-node usage
+with the CPU and memory Kubernetes makes available to pods. Subtracting
+requests from that capacity estimates how much remains on each node.
+A cordoned node can have spare capacity and still reject new placements.
 
-**Container sizing** compares usage, requests and limits. Select a namespace,
-pod and container before choosing a long time range. The 24-hour peak and
-95th percentile use five-minute samples and can miss brief spikes.
-Missing limits or requests leave gaps. Without the state exporter, only
-usage and kubelet data are available.
+Open **Chomage → Container sizing** and select a namespace, pod and
+container to compare usage with requests and limits. The rolling peak and
+95th percentile use available samples from the preceding 24 hours. They
+can miss brief spikes because they sample memory and average CPU usage
+every five minutes.
 
-Prometheus calculates estimates every 30 seconds for scheduled Running and
-Pending pods. They include regular containers and native sidecars once
-reported. One-shot init containers, Pod overhead and Pod-level budgets
-are excluded. The estimates cannot predict whether a Pod will fit.
-Longer history requires sufficient retention time and disk capacity.
+If you see usage alone, check that [kube-state-metrics](kube-state-metrics.md)
+is installed and that Metrics can discover pods in
+`chomage-kube-state-metrics`. Missing requests or limits leave gaps.
+A usage percentage requires a positive request.
+
+Every 30 seconds, Prometheus records requests and limits for regular
+containers in scheduled Running and Pending pods. It includes native
+sidecars once Kubernetes reports their status. The estimates exclude
+one-shot init containers, pod overhead and pod-level budgets. The
+scheduler considers additional constraints when placing a pod.
 
 ## View metrics in Grafana
 
@@ -148,7 +152,7 @@ Configure these fields under `Package.spec.values`.
 
 | Field | Default | Effect |
 | --- | --- | --- |
-| `clusterMetrics` | `false` | Collect cluster-wide kubelet metrics and publish cluster dashboards. |
+| `clusterMetrics` | `false` | Collect cluster-wide kubelet metrics and publish Workloads. |
 | `scraperNodeSelector` | `{}` | With cluster metrics enabled, an empty map selects control-plane nodes. A nonempty map replaces that selector. |
 | `namespaces` | `[]` | Watch all namespaces. Supply a list of existing trusted namespaces to scope pod discovery and its RBAC. |
 | `retentionTime` | `15d` | Maximum age of stored blocks |

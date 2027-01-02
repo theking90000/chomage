@@ -88,7 +88,8 @@ func TestInvalidStorage(t *testing.T) {
 }
 
 func TestGrafanaProvisioning(t *testing.T) {
-	var dashboard struct {
+	var dashboards map[string]string
+	type dashboard struct {
 		UID    string
 		Tags   []string
 		Panels []struct {
@@ -115,9 +116,7 @@ func TestGrafanaProvisioning(t *testing.T) {
 			t.Fatalf("invalid Grafana ConfigMap: %v", err)
 		}
 		if cm.Metadata.Labels["grafana.chomage.dev/dashboard"] == "true" {
-			if err := json.Unmarshal([]byte(cm.Data["metrics.json"]), &dashboard); err != nil {
-				t.Fatal(err)
-			}
+			dashboards = cm.Data
 		}
 		if cm.Metadata.Labels["grafana.chomage.dev/datasource"] == "true" {
 			if err := yaml.Unmarshal([]byte(cm.Data["prometheus.yaml"]), &source); err != nil {
@@ -132,12 +131,23 @@ func TestGrafanaProvisioning(t *testing.T) {
 	if ds.UID != "chomage-prometheus" || ds.Type != "prometheus" || ds.URL != "http://prometheus.chomage-metrics.svc:9090" {
 		t.Fatal(ds)
 	}
-	if dashboard.UID != "chomage-metrics" || !slices.Contains(dashboard.Tags, "chomage") || len(dashboard.Panels) == 0 {
-		t.Fatal("missing Metrics dashboard")
-	}
-	for _, p := range dashboard.Panels {
-		if p.Datasource.UID != ds.UID || len(p.Targets) == 0 || p.Targets[0].Expr == "" {
-			t.Fatal(p)
+	for _, name := range []string{"metrics", "cluster-overview", "container-sizing"} {
+		var d dashboard
+		if err := json.Unmarshal([]byte(dashboards[name+".json"]), &d); err != nil {
+			t.Fatal(name, err)
+		}
+		if d.UID != "chomage-"+name || !slices.Contains(d.Tags, "chomage") || len(d.Panels) == 0 {
+			t.Fatal(name, "invalid dashboard")
+		}
+		for _, p := range d.Panels {
+			if p.Datasource.UID != ds.UID || len(p.Targets) == 0 {
+				t.Fatal(name, p)
+			}
+			for _, target := range p.Targets {
+				if target.Expr == "" {
+					t.Fatal(name, "empty query")
+				}
+			}
 		}
 	}
 }
@@ -187,50 +197,16 @@ func TestClusterMetrics(t *testing.T) {
 	}
 }
 
-func TestCapacityDashboards(t *testing.T) {
-	manifest := render(t, "--set", "clusterMetrics=true")
+func TestCapacityRules(t *testing.T) {
+	manifest := render(t)
 	for _, want := range []string{"rule_files: [/etc/prometheus/capacity.yml]", "capacity.yml: |", "chomage:active_pod", "chomage:container_requests", "chomage:container_limits"} {
 		if !strings.Contains(manifest, want) {
 			t.Errorf("missing %s", want)
 		}
 	}
-	for _, doc := range strings.Split(manifest, "\n---\n") {
-		if !strings.Contains(doc, "cluster-overview.json:") {
-			continue
-		}
-		var cm struct{ Data map[string]string }
-		if err := yaml.Unmarshal([]byte(doc), &cm); err != nil {
-			t.Fatal(err)
-		}
-		seen := map[string]bool{}
-		for _, name := range []string{"metrics", "workloads", "cluster-overview", "container-sizing"} {
-			var d struct {
-				UID    string
-				Tags   []string
-				Panels []struct {
-					Datasource struct{ UID string }
-					Targets    []struct{ Expr string }
-				}
-			}
-			if err := json.Unmarshal([]byte(cm.Data[name+".json"]), &d); err != nil {
-				t.Fatal(name, err)
-			}
-			if d.UID == "" || seen[d.UID] || !slices.Contains(d.Tags, "chomage") || len(d.Panels) == 0 {
-				t.Fatal(name, "missing or duplicate dashboard")
-			}
-			seen[d.UID] = true
-			for _, p := range d.Panels {
-				if p.Datasource.UID != "chomage-prometheus" || len(p.Targets) == 0 || p.Targets[0].Expr == "" {
-					t.Fatal(name, "invalid panel")
-				}
-			}
-		}
-		return
-	}
-	t.Fatal("missing capacity dashboards")
 }
 
-func TestCapacityRules(t *testing.T) {
+func TestCapacityEstimates(t *testing.T) {
 	tool, err := exec.LookPath("promtool")
 	if err != nil {
 		t.Skip("promtool is unavailable")

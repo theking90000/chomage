@@ -12,6 +12,9 @@ metrics across **all namespaces** to clients that can reach the Pod on
 TCP 8080. Restrict access to the namespace and its consumers. A namespace
 filter in Prometheus only controls discovery of the exporter itself.
 
+The exported data includes pod and host IP addresses, init container
+images and container IDs.
+
 Run the helper once per cluster to declare the Package.
 
 ```sh
@@ -45,6 +48,8 @@ availability and claim status. Node conditions always cover the cluster.
 The last termination reason can remain OOMKilled after a successful restart.
 Resource totals here include regular containers on objects still present
 in the API, including completed pods. They exclude init containers.
+For requests on scheduled Running and Pending pods, see
+[Cluster overview](metrics.md#compare-usage-with-requests).
 
 In Prometheus, `namespace` and `pod` identify the exporter.
 `exported_namespace` and `exported_pod` identify the observed workload.
