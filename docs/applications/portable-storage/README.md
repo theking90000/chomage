@@ -197,6 +197,22 @@ PVC with the same requested size and the destination portable class.
 
 The [recovery manifest helper](../../../applications/portable-storage/recover.sh) prepares a record for the new claim UID using the full snapshot ID. Review the generated manifest before including it in the synchronized configuration. Keep consumers stopped until the record exists. Confirm the restored files and a new successful backup before retiring the original.
 
+## Monitor portable volumes
+
+The chart publishes **Portable Storage** in Grafana's **Chomage** folder.
+The dashboard uses [Chomage Prometheus](../metrics.md#view-metrics-in-grafana).
+Include `chomage-portable` in both Prometheus scraping and
+[Grafana discovery](../grafana/discovery.md) if you restrict their scope.
+Grafana also needs to watch `chomage-metrics` for the shared data source.
+The driver works without either application.
+
+Check volumes by phase, reservations, unreachable placements and quarantined
+copies. A volume without a completed backup contributes to **No completed
+backup** and has no backup age. A recent backup alone does not establish
+that recovery works. If every panel is empty, run
+`up{namespace="chomage-portable",pod=~"controller-.+"}` in Explore. The controller
+should report 1 before you interpret missing volume series.
+
 ## Operations
 
 For retirement, stop all consumers and confirm Detached and a verified

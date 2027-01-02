@@ -1,0 +1,98 @@
+{
+  "uid": "chomage-portable-storage",
+  "title": "Portable Storage",
+  "tags": [
+    "chomage",
+    "storage"
+  ],
+  "schemaVersion": 39,
+  "timezone": "browser",
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "refresh": "30s",
+  "editable": false,
+  "panels": [
+    {
+      "id": 1,
+      "title": "Volumes",
+      "type": "stat",
+      "gridPos": {"x": 0, "y": 0, "w": 6, "h": 4},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [{"refId": "A", "expr": "sum(portable_volume_phase{job=\"kubernetes-pods\",namespace=\"chomage-portable\"})", "legendFormat": "Volumes", "instant": true, "range": false}],
+      "fieldConfig": {"defaults": {"unit": "short", "color": {"mode": "fixed", "fixedColor": "blue"}}, "overrides": []},
+      "options": {"graphMode": "none", "textMode": "value", "colorMode": "value", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}}
+    },
+    {
+      "id": 2,
+      "title": "No completed backup",
+      "type": "stat",
+      "gridPos": {"x": 6, "y": 0, "w": 6, "h": 4},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [{"refId": "A", "expr": "sum(portable_volume_last_backup_timestamp_seconds{job=\"kubernetes-pods\",namespace=\"chomage-portable\"} == bool 0)", "legendFormat": "No backup", "instant": true, "range": false}],
+      "fieldConfig": {"defaults": {"unit": "short", "color": {"mode": "thresholds"}, "thresholds": {"mode": "absolute", "steps": [{"value": null, "color": "green"}, {"value": 1, "color": "red"}]}}, "overrides": []},
+      "options": {"graphMode": "none", "textMode": "value", "colorMode": "value", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}}
+    },
+    {
+      "id": 3,
+      "title": "Unreachable",
+      "type": "stat",
+      "gridPos": {"x": 12, "y": 0, "w": 6, "h": 4},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [{"refId": "A", "expr": "sum(portable_volume_unreachable_since_seconds{job=\"kubernetes-pods\",namespace=\"chomage-portable\"} > bool 0)", "legendFormat": "Unreachable", "instant": true, "range": false}],
+      "fieldConfig": {"defaults": {"unit": "short", "color": {"mode": "thresholds"}, "thresholds": {"mode": "absolute", "steps": [{"value": null, "color": "green"}, {"value": 1, "color": "red"}]}}, "overrides": []},
+      "options": {"graphMode": "none", "textMode": "value", "colorMode": "value", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}}
+    },
+    {
+      "id": 4,
+      "title": "Quarantined copies",
+      "type": "stat",
+      "gridPos": {"x": 18, "y": 0, "w": 6, "h": 4},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [{"refId": "A", "expr": "sum(portable_volume_quarantined_copies{job=\"kubernetes-pods\",namespace=\"chomage-portable\"})", "legendFormat": "Quarantined", "instant": true, "range": false}],
+      "fieldConfig": {"defaults": {"unit": "short", "color": {"mode": "thresholds"}, "thresholds": {"mode": "absolute", "steps": [{"value": null, "color": "green"}, {"value": 1, "color": "red"}]}}, "overrides": []},
+      "options": {"graphMode": "none", "textMode": "value", "colorMode": "value", "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false}}
+    },
+    {
+      "id": 5,
+      "title": "Volumes by phase",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 4, "w": 12, "h": 9},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [{"refId": "A", "expr": "sum by (phase) (portable_volume_phase{job=\"kubernetes-pods\",namespace=\"chomage-portable\"})", "legendFormat": "{{phase}}", "instant": false, "range": true}],
+      "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []},
+      "options": {"legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull"]}, "tooltip": {"mode": "multi", "sort": "desc"}}
+    },
+    {
+      "id": 6,
+      "title": "Time since last completed backup",
+      "type": "timeseries",
+      "gridPos": {"x": 12, "y": 4, "w": 12, "h": 9},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [{"refId": "A", "expr": "time() - (portable_volume_last_backup_timestamp_seconds{job=\"kubernetes-pods\",namespace=\"chomage-portable\"} > 0)", "legendFormat": "{{volume}}", "instant": false, "range": true}],
+      "fieldConfig": {"defaults": {"unit": "s"}, "overrides": []},
+      "options": {"legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull"]}, "tooltip": {"mode": "multi", "sort": "desc"}}
+    },
+    {
+      "id": 7,
+      "title": "Reservations per volume",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 13, "w": 12, "h": 9},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [{"refId": "A", "expr": "portable_volume_reservations{job=\"kubernetes-pods\",namespace=\"chomage-portable\"}", "legendFormat": "{{volume}}", "instant": false, "range": true}],
+      "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []},
+      "options": {"legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull"]}, "tooltip": {"mode": "multi", "sort": "desc"}}
+    },
+    {
+      "id": 8,
+      "title": "Time since placement became unreachable",
+      "type": "timeseries",
+      "gridPos": {"x": 12, "y": 13, "w": 12, "h": 9},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [{"refId": "A", "expr": "time() - (portable_volume_unreachable_since_seconds{job=\"kubernetes-pods\",namespace=\"chomage-portable\"} > 0)", "legendFormat": "{{volume}}", "instant": false, "range": true}],
+      "fieldConfig": {"defaults": {"unit": "s"}, "overrides": []},
+      "options": {"legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull"]}, "tooltip": {"mode": "multi", "sort": "desc"}}
+    }
+  ]
+}

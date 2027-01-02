@@ -2,9 +2,11 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"io"
 	"os/exec"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/theking90000/chomage/base"
@@ -43,6 +45,19 @@ func TestPackageBootstrap(t *testing.T) {
 	for _, key := range []string{"Deployment/cert-manager", "Deployment/cert-manager-webhook", "Deployment/cert-manager-cainjector", "CustomResourceDefinition/certificates.cert-manager.io", "CustomResourceDefinition/certificates.certs.chomage.dev", "Deployment/chomage-certs-controller", "Deployment/chomage-certs-solver", "APIService/v1alpha1.acme.chomage.dev"} {
 		if objects[key] == nil {
 			t.Fatal("missing", key)
+		}
+	}
+	dashboard := objects["ConfigMap/chomage-certs-dashboard"]
+	if dashboard == nil || dashboard.GetNamespace() != "cert-manager" || dashboard.GetLabels()["grafana.chomage.dev/dashboard"] != "true" {
+		t.Fatal("missing certificate dashboard")
+	}
+	raw, _, err := u.NestedString(dashboard.Object, "data", "certs.json")
+	if err != nil || !json.Valid([]byte(raw)) {
+		t.Fatal("invalid dashboard JSON", err)
+	}
+	for _, want := range []string{"chomage-prometheus", "certmanager_certificate_ready_status", "certmanager_certificate_expiration_timestamp_seconds", "certmanager_certificate_renewal_timestamp_seconds", "{{exported_namespace}}"} {
+		if !strings.Contains(raw, want) {
+			t.Errorf("certificate dashboard missing %s", want)
 		}
 	}
 	controller := objects["Deployment/chomage-certs-controller"]

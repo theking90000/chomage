@@ -295,6 +295,7 @@ func TestSharedNodeChart(t *testing.T) {
 	if err != nil || bytes.Contains(disabled, []byte("portable-routing")) || bytes.Contains(disabled, []byte("POD_ROUTING")) || bytes.Contains(disabled, []byte("MutatingWebhookConfiguration")) {
 		t.Fatal("unexpected disabled routing configuration", err)
 	}
+	var dashboard string
 	count := 0
 	decoder := yaml.NewYAMLOrJSONDecoder(bytes.NewReader(out), 4096)
 	for {
@@ -306,6 +307,9 @@ func TestSharedNodeChart(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if o.GetKind() == "ConfigMap" && o.GetLabels()["grafana.chomage.dev/dashboard"] == "true" && o.GetNamespace() == "chomage-portable" {
+			dashboard = str(&o, "data", "portable-storage.json")
+		}
 		if o.GetKind() == "DaemonSet" {
 			count++
 			if str(&o, "spec", "template", "spec", "serviceAccountName") != "node" {
@@ -315,6 +319,14 @@ func TestSharedNodeChart(t *testing.T) {
 	}
 	if count != 1 {
 		t.Fatal(count)
+	}
+	if !json.Valid([]byte(dashboard)) {
+		t.Fatal("missing or invalid Portable Storage dashboard")
+	}
+	for _, want := range []string{"chomage-prometheus", "portable_volume_phase", "portable_volume_last_backup_timestamp_seconds", "portable_volume_reservations", "portable_volume_quarantined_copies", "portable_volume_unreachable_since_seconds"} {
+		if !strings.Contains(dashboard, want) {
+			t.Errorf("portable dashboard missing %s", want)
+		}
 	}
 }
 
