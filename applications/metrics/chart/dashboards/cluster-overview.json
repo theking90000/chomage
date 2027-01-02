@@ -1,0 +1,330 @@
+{
+  "uid": "chomage-cluster-overview",
+  "title": "Cluster overview",
+  "description": "Requires kube-state-metrics and cluster metrics. Capacity estimates do not account for all placement constraints.",
+  "tags": [
+    "chomage",
+    "metrics"
+  ],
+  "schemaVersion": 39,
+  "timezone": "browser",
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "refresh": "30s",
+  "editable": false,
+  "templating": {
+    "list": [
+      {
+        "name": "node",
+        "label": "Node",
+        "query": "label_values(kube_node_status_allocatable{job=\"kubernetes-pods\",namespace=\"chomage-kube-state-metrics\"}, node)",
+        "type": "query",
+        "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+        "refresh": 1,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": {"text": "All", "value": "$__all"},
+        "sort": 1
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "CPU by node",
+      "description": "Node usage includes system processes. Requests include regular containers and reported native sidecars.",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 0, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rate(node_cpu_usage_seconds_total{job=\"kubelet-resource\",node=~\"$node\"}[5m])",
+          "legendFormat": "{{node}} usage",
+          "range": true
+        },
+        {
+          "refId": "B",
+          "expr": "sum by(node) (chomage:container_requests{node=~\"$node\",resource=\"cpu\"})",
+          "legendFormat": "{{node}} requested",
+          "range": true
+        },
+        {
+          "refId": "C",
+          "expr": "max by(node) (kube_node_status_allocatable{job=\"kubernetes-pods\",namespace=\"chomage-kube-state-metrics\",node=~\"$node\",resource=\"cpu\"})",
+          "legendFormat": "{{node}} allocatable",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "cores",
+          "color": {"mode": "palette-classic"}
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      }
+    },
+    {
+      "id": 2,
+      "title": "CPU after requests \u00b7 estimate",
+      "description": "Excludes pod overhead, pod-level budgets and one-shot init containers. No value when requests are absent.",
+      "type": "timeseries",
+      "gridPos": {"x": 12, "y": 0, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max by(node) (kube_node_status_allocatable{job=\"kubernetes-pods\",namespace=\"chomage-kube-state-metrics\",node=~\"$node\",resource=\"cpu\"}) - sum by(node) (chomage:container_requests{node=~\"$node\",resource=\"cpu\"})",
+          "legendFormat": "{{node}}",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "cores",
+          "color": {"mode": "palette-classic"}
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      }
+    },
+    {
+      "id": 3,
+      "title": "Memory by node",
+      "description": "Node usage includes system processes. Requests include regular containers and reported native sidecars.",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 8, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "node_memory_working_set_bytes{job=\"kubelet-resource\",node=~\"$node\"}",
+          "legendFormat": "{{node}} usage",
+          "range": true
+        },
+        {
+          "refId": "B",
+          "expr": "sum by(node) (chomage:container_requests{node=~\"$node\",resource=\"memory\"})",
+          "legendFormat": "{{node}} requested",
+          "range": true
+        },
+        {
+          "refId": "C",
+          "expr": "max by(node) (kube_node_status_allocatable{job=\"kubernetes-pods\",namespace=\"chomage-kube-state-metrics\",node=~\"$node\",resource=\"memory\"})",
+          "legendFormat": "{{node}} allocatable",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "color": {"mode": "palette-classic"}
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      }
+    },
+    {
+      "id": 4,
+      "title": "Memory after requests \u00b7 estimate",
+      "description": "Excludes pod overhead, pod-level budgets and one-shot init containers. No value when requests are absent.",
+      "type": "timeseries",
+      "gridPos": {"x": 12, "y": 8, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max by(node) (kube_node_status_allocatable{job=\"kubernetes-pods\",namespace=\"chomage-kube-state-metrics\",node=~\"$node\",resource=\"memory\"}) - sum by(node) (chomage:container_requests{node=~\"$node\",resource=\"memory\"})",
+          "legendFormat": "{{node}}",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "color": {"mode": "palette-classic"}
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      }
+    },
+    {
+      "id": 5,
+      "title": "Node readiness and pressure",
+      "description": "",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 16, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "kube_node_status_condition{job=\"kubernetes-pods\",namespace=\"chomage-kube-state-metrics\",node=~\"$node\",status=\"true\",condition=~\"Ready|MemoryPressure|DiskPressure|PIDPressure\"}",
+          "legendFormat": "{{node}} \u00b7 {{condition}}",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {"mode": "palette-classic"}
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      }
+    },
+    {
+      "id": 6,
+      "title": "Cordoned nodes",
+      "description": "",
+      "type": "timeseries",
+      "gridPos": {"x": 12, "y": 16, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "kube_node_spec_unschedulable{job=\"kubernetes-pods\",namespace=\"chomage-kube-state-metrics\",node=~\"$node\"}",
+          "legendFormat": "{{node}}",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {"mode": "palette-classic"}
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      }
+    },
+    {
+      "id": 7,
+      "title": "Pod phases \u00b7 whole cluster",
+      "description": "",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 24, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by(phase) (kube_pod_status_phase{job=\"kubernetes-pods\",namespace=\"chomage-kube-state-metrics\"})",
+          "legendFormat": "{{phase}}",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {"mode": "palette-classic"}
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      }
+    },
+    {
+      "id": 8,
+      "title": "Restarts in 15 minutes \u00b7 whole cluster",
+      "description": "",
+      "type": "timeseries",
+      "gridPos": {"x": 12, "y": 24, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by(exported_namespace) (increase(kube_pod_container_status_restarts_total{job=\"kubernetes-pods\",namespace=\"chomage-kube-state-metrics\"}[15m]))",
+          "legendFormat": "{{exported_namespace}}",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {"mode": "palette-classic"}
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      }
+    },
+    {
+      "id": 9,
+      "title": "CrashLoopBackOff \u00b7 whole cluster",
+      "description": "",
+      "type": "timeseries",
+      "gridPos": {"x": 0, "y": 32, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by(exported_namespace) (kube_pod_container_status_waiting_reason{job=\"kubernetes-pods\",namespace=\"chomage-kube-state-metrics\",reason=\"CrashLoopBackOff\"})",
+          "legendFormat": "{{exported_namespace}}",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {"mode": "palette-classic"}
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      }
+    },
+    {
+      "id": 10,
+      "title": "OOM events over 15 minutes",
+      "description": "",
+      "type": "timeseries",
+      "gridPos": {"x": 12, "y": 32, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "chomage-prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by(node) (increase(container_oom_events_total{job=\"cadvisor\",node=~\"$node\",container!=\"\",container!=\"POD\",pod!=\"\"}[15m]))",
+          "legendFormat": "{{node}}",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {"mode": "palette-classic"}
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      }
+    }
+  ]
+}

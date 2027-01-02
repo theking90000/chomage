@@ -11,6 +11,10 @@ data:
   metrics.json: |
 {{ .Files.Get "dashboards/metrics.json" | indent 4 }}
 {{- if .Values.clusterMetrics }}
+  cluster-overview.json: |
+{{ .Files.Get "dashboards/cluster-overview.json" | indent 4 }}
+  container-sizing.json: |
+{{ .Files.Get "dashboards/container-sizing.json" | indent 4 }}
   workloads.json: |
 {{ .Files.Get "dashboards/workloads.json" | indent 4 }}
 {{- end }}

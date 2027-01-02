@@ -186,3 +186,56 @@ func TestClusterMetrics(t *testing.T) {
 		}
 	}
 }
+
+func TestCapacityDashboards(t *testing.T) {
+	manifest := render(t, "--set", "clusterMetrics=true")
+	for _, want := range []string{"rule_files: [/etc/prometheus/capacity.yml]", "capacity.yml: |", "chomage:active_pod", "chomage:container_requests", "chomage:container_limits"} {
+		if !strings.Contains(manifest, want) {
+			t.Errorf("missing %s", want)
+		}
+	}
+	for _, doc := range strings.Split(manifest, "\n---\n") {
+		if !strings.Contains(doc, "cluster-overview.json:") {
+			continue
+		}
+		var cm struct{ Data map[string]string }
+		if err := yaml.Unmarshal([]byte(doc), &cm); err != nil {
+			t.Fatal(err)
+		}
+		seen := map[string]bool{}
+		for _, name := range []string{"metrics", "workloads", "cluster-overview", "container-sizing"} {
+			var d struct {
+				UID    string
+				Tags   []string
+				Panels []struct {
+					Datasource struct{ UID string }
+					Targets    []struct{ Expr string }
+				}
+			}
+			if err := json.Unmarshal([]byte(cm.Data[name+".json"]), &d); err != nil {
+				t.Fatal(name, err)
+			}
+			if d.UID == "" || seen[d.UID] || !slices.Contains(d.Tags, "chomage") || len(d.Panels) == 0 {
+				t.Fatal(name, "missing or duplicate dashboard")
+			}
+			seen[d.UID] = true
+			for _, p := range d.Panels {
+				if p.Datasource.UID != "chomage-prometheus" || len(p.Targets) == 0 || p.Targets[0].Expr == "" {
+					t.Fatal(name, "invalid panel")
+				}
+			}
+		}
+		return
+	}
+	t.Fatal("missing capacity dashboards")
+}
+
+func TestCapacityRules(t *testing.T) {
+	tool, err := exec.LookPath("promtool")
+	if err != nil {
+		t.Skip("promtool is unavailable")
+	}
+	if out, err := exec.Command(tool, "test", "rules", "capacity_test.yml").CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+}

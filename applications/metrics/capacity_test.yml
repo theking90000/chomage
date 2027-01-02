@@ -1,0 +1,36 @@
+rule_files:
+  - chart/rules/capacity.yml
+evaluation_interval: 30s
+tests:
+  - interval: 30s
+    input_series:
+      - series: 'kube_pod_info{job="kubernetes-pods",namespace="chomage-kube-state-metrics",node="one",uid="active"}'
+        values: '1 1'
+      - series: 'kube_pod_status_phase{job="kubernetes-pods",namespace="chomage-kube-state-metrics",phase="Running",uid="active"}'
+        values: '1 0'
+      - series: 'kube_pod_container_resource_requests{job="kubernetes-pods",namespace="chomage-kube-state-metrics",pod="exporter",exported_namespace="apps",exported_pod="web",uid="active",container="main",node="one",resource="cpu"}'
+        values: '0.1 0.1'
+      - series: 'kube_pod_init_container_resource_requests{job="kubernetes-pods",namespace="chomage-kube-state-metrics",pod="exporter",exported_namespace="apps",exported_pod="web",uid="active",container="sidecar",resource="cpu"}'
+        values: '0.01 0.01'
+      - series: 'kube_pod_init_container_info{job="kubernetes-pods",namespace="chomage-kube-state-metrics",uid="active",container="sidecar",restart_policy="Always"}'
+        values: '1 1'
+      - series: 'kube_pod_init_container_resource_requests{job="kubernetes-pods",namespace="chomage-kube-state-metrics",exported_namespace="apps",exported_pod="web",uid="active",container="setup",resource="cpu"}'
+        values: '1 1'
+      - series: 'kube_pod_container_resource_limits{job="kubernetes-pods",namespace="chomage-kube-state-metrics",exported_namespace="apps",exported_pod="web",uid="active",container="main",node="one",resource="memory"}'
+        values: '1024 1024'
+    promql_expr_test:
+      - expr: chomage:container_requests
+        eval_time: 0s
+        exp_samples:
+          - labels: 'chomage:container_requests{container="main",namespace="apps",node="one",pod="web",resource="cpu"}'
+            value: 0.1
+          - labels: 'chomage:container_requests{container="sidecar",namespace="apps",node="one",pod="web",resource="cpu"}'
+            value: 0.01
+      - expr: chomage:container_limits
+        eval_time: 0s
+        exp_samples:
+          - labels: 'chomage:container_limits{container="main",namespace="apps",node="one",pod="web",resource="memory"}'
+            value: 1024
+      - expr: chomage:container_requests
+        eval_time: 30s
+        exp_samples: []

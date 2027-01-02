@@ -10,6 +10,9 @@ data:
         retention:
           time: {{ .Values.retentionTime | quote }}
           size: {{ .Values.retentionSize | quote }}
+    {{- if .Values.clusterMetrics }}
+    rule_files: [/etc/prometheus/capacity.yml]
+    {{- end }}
     scrape_configs:
       - job_name: kubernetes-pods
         scrape_interval: 30s
@@ -71,3 +74,7 @@ data:
             {{- end }}
       {{- end }}
       {{- end }}
+  {{- if .Values.clusterMetrics }}
+  capacity.yml: |
+{{ .Files.Get "rules/capacity.yml" | indent 4 }}
+  {{- end }}
