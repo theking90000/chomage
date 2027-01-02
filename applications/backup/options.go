@@ -34,7 +34,7 @@ func backupArgs(volume, uid, raw string) (args, forget []string, ok bool) {
 		return nil, nil, false
 	}
 	tag := "chomage-volume=" + volume
-	args = []string{"backup", "--force", "--host", volume, "--tag", tag, "--tag", "backup-" + uid}
+	args = []string{"backup", "--host", volume, "--tag", tag, "--tag", "backup-" + uid}
 	for _, t := range opts.Tags {
 		if !tagName.MatchString(t) || strings.HasPrefix(t, "backup-") || strings.HasPrefix(t, "chomage-") {
 			return nil, nil, false
