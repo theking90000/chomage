@@ -255,7 +255,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "1 - node_filesystem_avail_bytes{job=\"kubernetes-pods\",namespace=\"chomage-node-exporter\",scrape_node=~\"$node\"} / (node_filesystem_size_bytes{job=\"kubernetes-pods\",namespace=\"chomage-node-exporter\",scrape_node=~\"$node\"} > 0)",
+          "expr": "1 - node_filesystem_free_bytes{job=\"kubernetes-pods\",namespace=\"chomage-node-exporter\",scrape_node=~\"$node\"} / (node_filesystem_size_bytes{job=\"kubernetes-pods\",namespace=\"chomage-node-exporter\",scrape_node=~\"$node\"} > 0)",
           "legendFormat": "{{scrape_node}} \u00b7 {{mountpoint}}",
           "range": true
         }

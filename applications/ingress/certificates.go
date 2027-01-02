@@ -183,6 +183,7 @@ func (p *pass) loadTLS(s *site, c candidate) error {
 	if time.Now().Before(leaf.NotBefore) || !time.Now().Before(leaf.NotAfter) || leaf.VerifyHostname(s.host) != nil {
 		return fmt.Errorf("invalid TLS Secret %s/%s for %s", c.namespace, c.name, s.host)
 	}
+	s.leaf = leaf
 	s.cert, s.key, s.secret = m.cert, m.key, c.namespace+"/"+c.name
 	return nil
 }

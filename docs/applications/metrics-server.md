@@ -1,6 +1,6 @@
 # Metrics Server
 
-Metrics Server provides recent pod and node CPU and memory measurements for resource-based autoscaling. Samples live in memory. Use a separate monitoring system for historical data.
+Metrics Server provides recent pod and node CPU and memory measurements for resource-based autoscaling. Samples live in memory. Use [Metrics](metrics.md) for historical data.
 
 ## Installation
 

@@ -204,3 +204,14 @@ func (c *Client) Bootstrap(ctx context.Context) error {
 		return errors.New("unconfirmed Talos bootstrap request")
 	}
 }
+
+// ForfeitLeadership asks the local leader to transfer leadership to a peer.
+func (c *Client) ForfeitLeadership(ctx context.Context) error {
+	_, err := c.api.EtcdForfeitLeadership(ctx, &machine.EtcdForfeitLeadershipRequest{})
+	return err
+}
+
+// LeaveEtcd delegates local member removal and data cleanup to Talos.
+func (c *Client) LeaveEtcd(ctx context.Context) error {
+	return c.api.EtcdLeaveCluster(ctx, &machine.EtcdLeaveClusterRequest{})
+}

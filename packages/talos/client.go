@@ -93,12 +93,13 @@ type ApplyMode int32
 const (
 	Auto     ApplyMode = ApplyMode(machine.ApplyConfigurationRequest_AUTO)
 	NoReboot ApplyMode = ApplyMode(machine.ApplyConfigurationRequest_NO_REBOOT)
+	Staged   ApplyMode = ApplyMode(machine.ApplyConfigurationRequest_STAGED)
 )
 
 // Apply sends the exact validated bytes. A successful response acknowledges
 // the request. The caller must observe the resulting state separately.
 func (c *Client) Apply(ctx context.Context, data []byte, mode ApplyMode, dryRun bool) error {
-	if mode != Auto && mode != NoReboot {
+	if mode != Auto && mode != NoReboot && mode != Staged {
 		return errors.New("invalid Talos apply mode")
 	}
 	if err := Validate(data); err != nil {
@@ -122,8 +123,20 @@ func (c *Client) Apply(ctx context.Context, data []byte, mode ApplyMode, dryRun 
 	}
 	m := reply.Messages[0]
 	if m.Metadata.GetError() != "" || m.Metadata.GetStatus() != nil || len(m.Warnings) != 0 ||
-		mode == NoReboot && m.Mode != machine.ApplyConfigurationRequest_NO_REBOOT {
+		mode != Auto && ApplyMode(m.Mode) != mode {
 		return errors.New("Talos did not confirm the requested configuration mode without warnings")
 	}
 	return nil
+}
+
+// Reboot requests a normal shutdown, including volume teardown.
+func (c *Client) Reboot(ctx context.Context) error {
+	err := c.api.Reboot(ctx)
+	switch status.Code(err) {
+	case codes.PermissionDenied, codes.Unauthenticated:
+		return fs.ErrPermission
+	case codes.InvalidArgument, codes.FailedPrecondition, codes.Unimplemented:
+		return fs.ErrInvalid
+	}
+	return err
 }
